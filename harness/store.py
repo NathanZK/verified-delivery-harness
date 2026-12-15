@@ -242,6 +242,11 @@ class Store:
                 return None
             d = dict(r); d["extra"] = json.loads(d["extra"] or "{}"); return d
 
+    def approvals_for_ticket(self, ticket):
+        with self._lock:
+            rows = self.db.execute("SELECT approval_id, line, action, decision FROM approvals WHERE ticket=?", (ticket,)).fetchall()
+            return [dict(r) for r in rows]
+
     def approvals_with_decision(self, prefix):
         frag, params = prefix_match("approval_id", prefix)
         with self._lock:
