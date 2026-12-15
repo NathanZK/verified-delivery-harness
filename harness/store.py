@@ -22,11 +22,11 @@ CREATE TABLE IF NOT EXISTS orders(order_id TEXT PRIMARY KEY, run_id TEXT, kind T
 CREATE TABLE IF NOT EXISTS steps(key TEXT PRIMARY KEY, ticket TEXT, line TEXT, action TEXT, amount TEXT,
   version TEXT, state TEXT, response TEXT, refunded_before TEXT, at REAL, updated REAL);
 CREATE TABLE IF NOT EXISTS policy_schedule(id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT UNIQUE,
-  effective_from TEXT, version TEXT, params TEXT);
+  run_id TEXT DEFAULT '', effective_from TEXT, version TEXT, params TEXT);
 CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY, version TEXT, opened TEXT, state TEXT DEFAULT '', data TEXT DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS approvals(approval_id TEXT PRIMARY KEY, ticket TEXT, line TEXT, action TEXT,
-  amount TEXT, version TEXT, decision TEXT);
-CREATE TABLE IF NOT EXISTS orphans(approval_id TEXT PRIMARY KEY, decision TEXT);
+  amount TEXT, version TEXT, decision TEXT, extra TEXT DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS orphans(approval_id TEXT PRIMARY KEY, decision TEXT, amount TEXT);
 CREATE TABLE IF NOT EXISTS events(kind TEXT, event_id TEXT, PRIMARY KEY(kind, event_id));
 CREATE TABLE IF NOT EXISTS webhook_events(msg_id TEXT PRIMARY KEY, body TEXT, processed INT DEFAULT 0, at REAL);
 CREATE TABLE IF NOT EXISTS diagnostics(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, payload TEXT, at REAL);
@@ -56,12 +56,18 @@ class Store:
         return self.db.execute(sql, args).rowcount == 1
 
     # -- webhook ids (MCP side) -----------------------------------------------------------
-    def claim_webhook(self, msg_id):
+    def claim_webhook(self, msg_id, stale_before=None):
+        """stale_before: an in-progress claim older than this (a previous process died) is reclaimed."""
         with self._lock:
             if self._insert_ignore("INSERT OR IGNORE INTO webhook_ids(msg_id, at) VALUES(?,?)", (msg_id, time.time())):
                 return ("new", None)
             r = self._one("SELECT * FROM webhook_ids WHERE msg_id=?", (msg_id,))
-            return ("done", (r["status"], r["body"])) if r["done"] else ("in_progress", None)
+            if r["done"]:
+                return ("done", (r["status"], r["body"]))
+            if stale_before is not None and r["at"] < stale_before:
+                self.db.execute("UPDATE webhook_ids SET at=? WHERE msg_id=?", (time.time(), msg_id))
+                return ("new", None)
+            return ("in_progress", None)
 
     def finish_webhook(self, msg_id, status, body):
         with self._lock:
@@ -142,21 +148,26 @@ class Store:
             self.db.execute("UPDATE steps SET state=?, response=COALESCE(?, response), updated=? "
                             "WHERE key=? AND state NOT IN ('DONE','FAILED')", (state, response, time.time(), key))
 
+    def flag_step(self, key, state="NEEDS_REVIEW"):
+        """Force a state even on a finished step: used when the world later reports that a settled refund failed."""
+        with self._lock:
+            self.db.execute("UPDATE steps SET state=?, updated=? WHERE key=?", (state, time.time(), key))
+
     def stuck_steps(self):
         with self._lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM steps WHERE state IN ('INTENT','SENT')")]
 
     # -- policy schedule ------------------------------------------------------------------
-    def add_policy_change(self, effective_from, version, params, order_id=None) -> bool:
+    def add_policy_change(self, effective_from, version, params, order_id=None, run_id="") -> bool:
         with self._lock:
             return self._insert_ignore(
-                "INSERT OR IGNORE INTO policy_schedule(order_id, effective_from, version, params) VALUES(?,?,?,?)",
-                (order_id, effective_from, version, json.dumps(params)))
+                "INSERT OR IGNORE INTO policy_schedule(order_id, run_id, effective_from, version, params) VALUES(?,?,?,?,?)",
+                (order_id, run_id, effective_from, version, json.dumps(params)))
 
-    def version_for(self, virtual_time) -> str:
+    def version_for(self, virtual_time, run_id="") -> str:
         t = parse_virtual(virtual_time)
         with self._lock:
-            rows = [dict(r) for r in self.db.execute("SELECT * FROM policy_schedule")]
+            rows = [dict(r) for r in self.db.execute("SELECT * FROM policy_schedule WHERE run_id=?", (run_id,))]
         best, best_t = "1", None
         for r in rows:
             et = parse_virtual(r["effective_from"])
@@ -164,9 +175,9 @@ class Store:
                 best, best_t = r["version"], et
         return best
 
-    def policy_params(self, version):
+    def policy_params(self, version, run_id=""):
         with self._lock:
-            r = self._one("SELECT params FROM policy_schedule WHERE version=? ORDER BY id DESC", (version,))
+            r = self._one("SELECT params FROM policy_schedule WHERE version=? AND run_id=? ORDER BY id DESC", (version, run_id))
             return json.loads(r["params"]) if r else None
 
     # -- ticket pin -----------------------------------------------------------------------
@@ -190,21 +201,29 @@ class Store:
                 self.db.execute("UPDATE tickets SET data=? WHERE ticket=?", (json.dumps(data), ticket))
 
     # -- approvals ------------------------------------------------------------------------
-    def record_approval(self, approval_id, ticket, line, action, amount, version):
+    def record_approval(self, approval_id, ticket, line, action, amount, version, extra=None):
         with self._lock:
-            self._insert_ignore("INSERT OR IGNORE INTO approvals(approval_id,ticket,line,action,amount,version) VALUES(?,?,?,?,?,?)",
-                                (approval_id, ticket, line, action, amount, version))
+            self._insert_ignore("INSERT OR IGNORE INTO approvals(approval_id,ticket,line,action,amount,version,extra) VALUES(?,?,?,?,?,?,?)",
+                                (approval_id, ticket, line, action, amount, version, json.dumps(extra or {})))
 
     def get_approval(self, approval_id):
         with self._lock:
             r = self._one("SELECT * FROM approvals WHERE approval_id=?", (approval_id,))
-            return dict(r) if r else None
+            if not r:
+                return None
+            d = dict(r); d["extra"] = json.loads(d["extra"] or "{}"); return d
 
-    def claim_approval_decision(self, approval_id, decision) -> str:
+    def approvals_with_decision(self, prefix):
+        with self._lock:
+            rows = self.db.execute("SELECT approval_id, decision, amount FROM approvals WHERE approval_id LIKE ? AND decision IS NOT NULL",
+                                   (prefix + "%",)).fetchall()
+            return [dict(r) for r in rows]
+
+    def claim_approval_decision(self, approval_id, decision, amount=None) -> str:
         with self._lock:
             a = self._one("SELECT * FROM approvals WHERE approval_id=?", (approval_id,))
             if a is None:
-                self.db.execute("INSERT OR REPLACE INTO orphans(approval_id, decision) VALUES(?,?)", (approval_id, decision))
+                self.db.execute("INSERT OR REPLACE INTO orphans(approval_id, decision, amount) VALUES(?,?,?)", (approval_id, decision, amount))
                 return "orphan"
             if a["decision"] is None:
                 self.db.execute("UPDATE approvals SET decision=? WHERE approval_id=?", (decision, approval_id))
@@ -212,11 +231,12 @@ class Store:
             return "duplicate" if a["decision"] == decision else "conflict"
 
     def pop_orphan_decision(self, approval_id):
+        """(decision, amount) of a decision that arrived before we recorded the approval, or None."""
         with self._lock:
-            r = self._one("SELECT decision FROM orphans WHERE approval_id=?", (approval_id,))
+            r = self._one("SELECT decision, amount FROM orphans WHERE approval_id=?", (approval_id,))
             if r:
                 self.db.execute("DELETE FROM orphans WHERE approval_id=?", (approval_id,))
-            return r["decision"] if r else None
+            return (r["decision"], r["amount"]) if r else None
 
     def claim_event(self, kind, event_id) -> bool:
         with self._lock:

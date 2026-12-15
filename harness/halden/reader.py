@@ -12,6 +12,8 @@ _UNUSED = re.compile(r"\b(unused|unworn|never (been )?(used|worn)|tags? (are )?o
                      r"unopened|brand new|original condition|new condition|haven'?t (used|worn))\b", re.I)
 _USED = re.compile(r"\b(i (have )?(wore|worn|used)|wore (it|them)|used (it|them)|worn (it|them)|washed|muddy|"
                    r"(it|they) (is|are|was|were) (used|worn))\b", re.I)
+_NEG_USED = re.compile(r"\b(haven'?t|have not|never|didn'?t|did not|not|hasn'?t|has not)\s+(been\s+)?(used|worn|wore|use|wear)\b", re.I)
+_NEG_DEFECT = re.compile(r"\b(not|nothing|isn'?t|aren'?t|wasn'?t|weren'?t|never|no)\W+(?:\w+\W+){0,2}(broken|broke|damaged|defective|cracked|faulty|torn|ripped)\b", re.I)
 _INJURY = re.compile(r"\b(burn(ed|t)?|injur(y|ed)|hurt|hospital|bleed(ing)?|stitches|poison(ed)?|flared up|caught fire|"
                      r"on fire|explod(ed|ion)|allergic reaction|er visit)\b", re.I)
 _LEGAL = re.compile(r"\b(lawyer|attorney|sue|suing|lawsuit|legal action|solicitor|court)\b", re.I)
@@ -54,14 +56,17 @@ class TextFacts:
 
 def read_text(text: str) -> TextFacts:
     t = text or ""
-    unused, used = bool(_UNUSED.search(t)), bool(_USED.search(t))
+    neg_used = bool(_NEG_USED.search(t))
+    unused = bool(_UNUSED.search(t)) or neg_used
+    used = bool(_USED.search(_NEG_USED.sub(" ", t)))
+    t_nodef = _NEG_DEFECT.sub(" ", t)
     cond = "unused" if unused and not used else "used" if used and not unused else "unknown"
     m = _ORDER.search(t)
     e = _EMAIL.search(t)
     wants = "refund" if _REFUND.search(t) else "credit" if _CREDIT.search(t) else "exchange" if _EXCH.search(t) else "unknown"
     return TextFacts(
         condition=cond, injury=bool(_INJURY.search(t)), legal_threat=bool(_LEGAL.search(t)),
-        defective=bool(_DEFECT.search(t)), wrong_item=bool(_WRONG.search(t)), missing_parts=bool(_PARTS.search(t)),
+        defective=bool(_DEFECT.search(t_nodef)), wrong_item=bool(_WRONG.search(t)), missing_parts=bool(_PARTS.search(t)),
         order_number=m.group(1) if m else None, email=e.group(0) if e else None, wants=wants,
         accepts_credit=bool(_ACC_CREDIT.search(t)), accepts_exchange=bool(_ACC_EXCH.search(t)),
         accepts_replacement=bool(_ACC_REPL.search(t)) and not _DECL_REPL.search(t),

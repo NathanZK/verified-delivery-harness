@@ -143,7 +143,10 @@ def decide(p: Policy, f: Facts) -> Decision:
             return out(Outcome.DECLINE, clauses=["R3"], note="outside one-year defect cover")
         if not (f.replacement_declined or f.out_of_stock):
             return out(Outcome.OFFER_REPLACEMENT, clauses=["R3", "R5"], free_label=True)
-        amount = q(min(ln.price_paid + ship - ln.already_refunded, ln.price_paid + ship))
+        base = ln.price_paid
+        if ln.part_list_price is not None and ln.kit_list_total:
+            base = q(ln.price_paid * ln.part_list_price / ln.kit_list_total)   # R12: a defective kit part is refunded at its share
+        amount = q(min(base + ship, ln.price_paid + ship - ln.already_refunded))
         if amount <= 0:
             return out(Outcome.DECLINE, clauses=["R6"])
         kind = Outcome.CREDIT if f.is_gift else Outcome.REFUND  # DEFAULT: gift + defect = credit
@@ -152,9 +155,12 @@ def decide(p: Policy, f: Facts) -> Decision:
 
     if ln.final_sale:
         return out(Outcome.DECLINE, clauses=["R4"])
-    if f.condition == "unknown":
+    # DEFAULT: a gift recipient who states no condition is treated as unused. The outcome is store credit
+    # only (R8), the low-risk direction, and the brief's own E7 gives no condition yet expects the credit.
+    condition = "unused" if f.condition == "unknown" and f.is_gift else f.condition
+    if condition == "unknown":
         return out(Outcome.ASK_CUSTOMER, clauses=["R1"], note="need to know if the item is unused")
-    if f.condition != "unused":
+    if condition != "unused":
         return out(Outcome.DECLINE, clauses=["R1"], note="item not unused")
     if days > LATE_LAST_DAY:
         return out(Outcome.DECLINE, clauses=["R2"])

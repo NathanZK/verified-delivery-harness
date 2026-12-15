@@ -135,7 +135,7 @@ def test_event_dedupe_on_event_ids(db):
 def test_orphan_decision_kept_until_approval_recorded(db):
     assert db.claim_approval_decision("A9", "approved") == "orphan"
     db.record_approval("A9", ticket="T9", line="L", action="refund", amount="1", version="1")
-    assert db.pop_orphan_decision("A9") == "approved"
+    assert db.pop_orphan_decision("A9") == ("approved", None)
     assert db.pop_orphan_decision("A9") is None
 
 

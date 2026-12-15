@@ -27,7 +27,7 @@ class Rig:
         self.fw.add_order("A-1001", "e1@x.com", "2025-12-01", [line("L1", "Rain jacket", 180)])
         self.fw.add_order("A-1002", "e2@x.com", "2025-11-28", [line("L1", "Two-person tent", 420)])
         self.cfg = Config(signing_secret=REG_SECRET, public_base_url="https://harness.example", db_path=str(tmp_path / "h.db"),
-                          evidence_dir=str(tmp_path / "ev"), repo_url="https://github.com/x/y", deliver_budget_s=5, webhook_wait_s=2)
+                          evidence_dir=str(tmp_path / "ev"), repo_url="https://github.com/x/y", deliver_budget_s=5, webhook_wait_s=2, retry_base_s=0.01, change_deadline_s=6)
         self.start()
 
     def start(self):

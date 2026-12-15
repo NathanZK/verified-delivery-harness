@@ -8,7 +8,7 @@ from __future__ import annotations
 import threading
 from decimal import Decimal as D
 
-from harness.world import Refused, Transient, WorldPair
+from harness.world import Refused, Transient, Unavailable, WorldPair
 
 
 class FakeWorld:
@@ -44,7 +44,7 @@ class FakeWorld:
             mode = self.fail[tool].pop(0) if self.fail.get(tool) else None
             key = args.get("idempotency_key")
             if mode == "503":
-                raise Transient("503 service unavailable")
+                raise Unavailable("503 service unavailable")
             if mode == "refuse":
                 raise Refused("refused")
             if key and self.honours and key in self._seen:
@@ -59,7 +59,9 @@ class FakeWorld:
 
     def _apply(self, tool, a):
         if tool == "__list_tools__":
-            return {"tools": {"payments_refund": {}, "helpdesk_reply": {}}}
+            from harness.halden.adapters import EXPECTED_ARGS, WITH_KEY
+            return {"tools": {n: {"type": "object", "properties": {a: {} for a in (args | ({"idempotency_key"} if n in WITH_KEY else set()))},
+                                  "required": sorted(args)} for n, args in EXPECTED_ARGS.items()}}
         if tool == "view":
             self.view_hook()
             return {"phase": "build", "people": [{"id": p, "name": p} for p in ("rosa", "tomas", "ivy", "sam")]}

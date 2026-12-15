@@ -17,7 +17,7 @@ for r in con.execute("SELECT ticket, version, opened, state, data FROM tickets W
     d = json.loads(r["data"])
     print(f"state={r['state']} policy_version={r['version']} opened={r['opened']} summary={d.get('summary')}")
 print("== steps (write-ahead rows: INTENT -> SENT -> DONE)")
-for r in con.execute("SELECT action, state, amount, key, version FROM steps WHERE ticket=? ORDER BY at", (ticket,)):
+for r in con.execute("SELECT action, state, amount, key, version FROM steps WHERE ticket LIKE ? ORDER BY at", (f"%:{ticket}",)):
     print(f"{r['action']:<22} {r['state']:<12} amount={r['amount']:<8} policy={r['version']} key={r['key'][:12]}")
 print("== approvals")
 for r in con.execute("SELECT approval_id, action, amount, decision FROM approvals WHERE ticket LIKE ?", (f"%:{ticket}",)):

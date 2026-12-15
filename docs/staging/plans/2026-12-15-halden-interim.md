@@ -7,4 +7,5 @@
 - [x] Reader, adapters, desk workflows incl. recovery and approvals — `tests/test_reader.py`, `tests/test_desk.py` (every desk test runs against a world that honours and one that ignores idempotency keys)
 - [x] Front door, pipeline, deliver, webhooks, change order — `tests/test_frontdoor.py`
 - [x] Reuse boundary and secrets hygiene — `tests/test_boundaries.py`
+- [x] Opus implementation review applied: recovery of SENT steps, executors, approval persistence, run scoping, order resume, change retries — `tests/test_review_fixes.py`, `tests/test_resilience.py`
 - [ ] Real traffic: contract check, then the run (owner-driven)

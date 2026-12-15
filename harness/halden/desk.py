@@ -1,13 +1,16 @@
 """Halden refund-desk workflows: tickets, approvals, refund settlement, crash recovery.
 
 Every world mutation goes through `_step`: a write-ahead row keyed by business identity
-(run, ticket, line, action) is committed before the call, so a retry, a duplicate event, a
-replay under a new request id or a restart can never produce a second effect.
+(run, ticket, line, action) is committed before the call. A row found in SENT (a crash, or an
+earlier uncertain answer) is never resent blindly: `_recover` first establishes what happened
+(refunds are read back against the amount refunded before the call). Retries, duplicate events,
+replays under new request ids and restarts therefore cannot repeat an effect.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 from collections import defaultdict
 from dataclasses import dataclass, replace
@@ -20,21 +23,28 @@ from harness.halden.policy import (Decision, Facts, Line, Outcome, Policy, V1, d
 from harness.halden.reader import read_text
 from harness.store import Store, scope
 from harness.vtime import parse_virtual, to_date
-from harness.world import Refused, Transient, Uncertain, WorldPair
+from harness.world import Refused, Transient, Uncertain
 
 APPROVAL_CHANNEL = "#refund-approvals"
-VERSION_LABEL = {"1": "1.0.0", "2": "1.1.0"}
+NOT_FOUND = re.compile(r"not found|no such|unknown|does not exist|404|no order|no matching", re.I)
+SOFT_TOOLS = {"helpdesk_reply", "helpdesk_note", "helpdesk_set_status", "teamchat_post"}
+MAX_ATTEMPTS = 6
 
 
 class NeedsReview(Exception):
     """A money step whose outcome cannot be established: hand the ticket to a person."""
 
 
+class LookupFailed(Exception):
+    """The order lookup failed for a reason other than 'not found'; never read as 'no order'."""
+
+
 @dataclass(frozen=True)
 class Result:
     status: str      # handled | deferred | rejected
     summary: str
-    version: str     # policy version that served it ("1"/"2"); mapped to a release label by the caller
+    version: str     # policy version that served it ("1"/"2"); the caller maps it to a release label
+    clauses: tuple = ()
 
 
 def _h(text: str) -> str:
@@ -58,7 +68,7 @@ def _facts_from_json(d: dict) -> Facts:
 
 
 class Desk:
-    def __init__(self, store: Store, world: WorldPair, run_id: str, emit=lambda rec: None):
+    def __init__(self, store: Store, world, run_id: str, emit=lambda rec: None):
         self.s, self.w, self.run, self.emit = store, world, run_id, emit
         self._locks: dict[str, threading.RLock] = defaultdict(threading.RLock)
         self._guard = threading.Lock()
@@ -68,9 +78,12 @@ class Desk:
         with self._guard:
             return self._locks[tk]
 
+    def _tid(self, tk: str) -> str:
+        return tk[len(self.run) + 1:]          # tk is scope(run, ticket); run ids may contain ':'
+
     def policy(self, version: str) -> Policy:
         if version == "2":
-            params = self.s.policy_params("2") or {}
+            params = self.s.policy_params("2", self.run) or {}
             return policy_v2(int(params.get("year", 2025)))
         return V1
 
@@ -82,23 +95,27 @@ class Desk:
         return next((l.already_refunded for l in o.lines if l.line_id == line_id), D("0"))
 
     # ---- the write-ahead step runner -----------------------------------------------------
-    def _step(self, ticket, line, action, tool, args, *, amount=None, version="", order_id=None, soft=False):
+    def _step(self, ticket, line, action, tool, args, *, amount=None, version="", order_id=None):
         key = self._key(ticket, line, action)
-        before = None
-        if tool == "payments_refund" and self.s.get_step(scope(self.run, key)) is None:
-            before = self._refunded(order_id, line)
-        row, _ = self.s.begin_step(scope(self.run, key), ticket, line, action, str(amount) if amount is not None else "",
-                                   version, str(before) if before is not None else None)
         sk = scope(self.run, key)
+        before = None
+        if tool == "payments_refund" and self.s.get_step(sk) is None:
+            before = self._refunded(order_id, line)
+        row, _ = self.s.begin_step(sk, scope(self.run, ticket), line, action, str(amount) if amount is not None else "",
+                                   version, str(before) if before is not None else None)
         if row["state"] == "DONE":
             return json.loads(row["response"] or "{}")
         if row["state"] in ("NEEDS_REVIEW", "FAILED"):
             raise NeedsReview(f"{action} blocked ({row['state']})")
-        self.s.mark_step(sk, "SENT")
         try:
-            resp = self.w.call(tool, args, key=key)
-        except Uncertain:
-            resp = self._recover(sk, row, tool, args, key, order_id)
+            if row["state"] == "SENT":      # a crash or earlier uncertain answer: establish facts before any resend
+                resp = self._recover(sk, row, tool, args, key, order_id)
+            else:
+                self.s.mark_step(sk, "SENT")
+                try:
+                    resp = self.w.call(tool, args, key=key)
+                except Uncertain:
+                    resp = self._recover(sk, row, tool, args, key, order_id)
         except Refused as e:
             self.s.mark_step(sk, "FAILED", response=json.dumps({"refused": str(e)[:200]}))
             raise NeedsReview(f"{action} refused: {e}") from None
@@ -108,14 +125,17 @@ class Desk:
     def _recover(self, sk, row, tool, args, key, order_id):
         """The world may or may not have executed the call. Establish the facts before any resend."""
         if tool == "payments_refund":
-            before = D(row["refunded_before"] or "0")
-            delta = self._refunded(order_id, row["line"]) - before
-            want = D(row["amount"])
-            if delta >= want:
-                return {"recovered": "read-back confirms refund", "amount": str(delta)}
+            delta = self._refunded(order_id, row["line"]) - D(row["refunded_before"] or "0")
+            if delta == D(row["amount"]):
+                return {"recovered": "read-back confirms the refund", "amount": str(delta)}
             if delta != 0:
                 self.s.mark_step(sk, "NEEDS_REVIEW")
-                raise NeedsReview("partial refund observed")
+                raise NeedsReview(f"refund read-back shows {delta}, intended {row['amount']}")
+        elif tool in SOFT_TOOLS:
+            try:                               # replies, notes and statuses: one resend with the same key is acceptable
+                return self.w.call(tool, args, key=key)
+            except Uncertain:
+                raise Transient(f"{tool} still uncertain") from None
         elif tool != "teamchat_request_approval" and self.s.kv_get(f"key_honoured:{tool}") != "yes":
             self.s.mark_step(sk, "NEEDS_REVIEW")
             raise NeedsReview(f"{tool} outcome unknown and key behaviour unverified")
@@ -138,6 +158,18 @@ class Desk:
         self._soft(tid, "status:handoff", "helpdesk_set_status", {"ticket_id": tid, "status": "with_person"}, version)
 
     # ---- tickets ------------------------------------------------------------------------
+    def _complete_ref(self, ref: ad.TicketRef) -> ad.TicketRef:
+        """A payload that carries only an id: fetch the ticket text from the help desk."""
+        if ref.text.strip():
+            return ref
+        try:
+            got = self.w.call("helpdesk_get_ticket", {"ticket_id": ref.ticket_id})
+            f = ad.ticket_from_payload(got if ("ticket" in got or "id" in got) else {"ticket": {**got, "id": ref.ticket_id}})
+            return replace(f, ticket_id=ref.ticket_id, order_number=ref.order_number or f.order_number,
+                           email=ref.email or f.email, opened=ref.opened or f.opened)
+        except (Refused, ad.AdapterError):
+            return ref
+
     def handle_ticket(self, request_id: str, payload: dict, virtual_now: str) -> Result:
         try:
             ref = ad.ticket_from_payload(payload)
@@ -147,34 +179,57 @@ class Desk:
         tk = scope(self.run, ref.ticket_id)
         with self._lock(tk):
             row = self.s.get_ticket(tk)
-            if row and row["state"] not in ("", "pending"):
+            if row and row["state"] == "pending":       # a retry, or a message that arrived while we were still working
+                d = row["data"]; text = d.get("text", "")
+                if ref.text and ref.text not in text:
+                    text = (text + "\n" + ref.text).strip(); d["text"] = text
+                    self.s.update_ticket(tk, data=d)
+                return self._attempt(ad.ticket_from_payload(d["payload"]), tk, row["version"], d["virtual_now"], text, request_id)
+            if row and row["state"] != "":
                 if row["data"].get("last_hash") == _h(ref.text):
                     d = row["data"]
-                    return Result(d.get("status", "handled"), d.get("summary", "Already handled."), row["version"])
+                    return Result(d.get("status", "handled"), d.get("summary", "Already handled."), row["version"], tuple(d.get("clauses", ())))
                 return self._followup(ref, tk, row, virtual_now)
+            try:
+                ref = self._complete_ref(ref)
+            except Transient:
+                pass
             when = ref.opened or virtual_now
             try:
                 parse_virtual(when)
             except ValueError:
                 when = virtual_now
-            version = self.s.pin_ticket(tk, self.s.version_for(when), when)
+            version = self.s.pin_ticket(tk, self.s.version_for(when, self.run), when)
             # Persist what is needed to resume before doing anything: a crash leaves a 'pending' ticket that
             # retry_pending() finishes (every step is idempotent, so resuming never repeats an effect).
             self.s.update_ticket(tk, state="pending", data={"payload": payload, "virtual_now": virtual_now,
                                                              "text": ref.text, "last_hash": "", "attempts": 0})
+            return self._attempt(ref, tk, version, virtual_now, ref.text, request_id)
+
+    def _attempt(self, ref, tk, version, virtual_now, text, request_id) -> Result:
+        tid = ref.ticket_id
+        try:
+            res = self._process_new(ref, tk, version, virtual_now, text)
+        except Transient as e:
+            self.s.diag("deliver.transient", {"ticket": tid, "err": str(e)[:200]})
+            return Result("deferred", "Help desk unavailable; work queued and will finish shortly.", version)
+        except (LookupFailed, ad.AdapterError, NeedsReview) as e:       # never answer a money question by guessing
+            self.s.diag("deliver.escalated", {"ticket": tid, "why": str(e)[:200]})
             try:
-                res = self._process_new(ref, tk, version, virtual_now, ref.text)
-            except Transient as e:
-                self.s.diag("deliver.transient", {"ticket": ref.ticket_id, "err": str(e)[:200]})
-                return Result("deferred", "Help desk unavailable; work queued and will finish shortly.", version)
-            self._emit_steps(ref.ticket_id, request_id, res)
-            return res
+                self._hand_off(tid, f"could not complete automatically ({str(e)[:120]})", version)
+            except Transient:
+                return Result("deferred", "Escalation queued.", version)
+            res = self._store_result(tk, "handed", "handled", "Handed to a person: could not complete automatically.", text)
+        self._emit_steps(tid, request_id, res)
+        return res
 
     def retry_pending(self) -> int:
+        """Finish tickets left pending by an outage or a crash, then approved approvals whose money step is not done."""
         n = 0
-        for r in list(self.s.db.execute("SELECT ticket FROM tickets WHERE state='pending'")):
+        prefix = scope(self.run, "")
+        for r in list(self.s.db.execute("SELECT ticket FROM tickets WHERE state='pending' AND ticket LIKE ?", (prefix + "%",))):
             tk = r["ticket"]; row = self.s.get_ticket(tk)
-            if not row or not tk.startswith(self.run + ":"):
+            if not row:
                 continue
             d = row["data"]
             try:
@@ -184,21 +239,30 @@ class Desk:
             with self._lock(tk):
                 d["attempts"] = d.get("attempts", 0) + 1
                 self.s.update_ticket(tk, data=d)
-                if d["attempts"] > 6:
+                if d["attempts"] > MAX_ATTEMPTS:
                     self.s.diag("pending.gave_up", {"ticket": ref.ticket_id})
-                    self.s.update_ticket(tk, state="handed")
+                    try:
+                        self._hand_off(ref.ticket_id, "automatic processing kept failing", row["version"])
+                        self.s.update_ticket(tk, state="handed")
+                    except (Transient, NeedsReview):
+                        pass
                     continue
-                try:
-                    self._process_new(ref, tk, row["version"], d["virtual_now"], d["text"]); n += 1
-                except Transient:
-                    pass
-                except Exception as e:
-                    self.s.diag("pending.error", {"ticket": ref.ticket_id, "err": f"{type(e).__name__}: {e}"[:200]})
+                res = self._attempt(ref, tk, row["version"], d["virtual_now"], d.get("text", ref.text), "retry")
+                if res.status != "deferred":
+                    n += 1
+        for a in self.s.approvals_with_decision(prefix):
+            try:
+                if a["decision"] == "approved":
+                    self._apply_approval(a["approval_id"], "approved", a["amount"], "duplicate")
+            except Exception as e:
+                self.s.diag("approval.resume_error", {"approval": a["approval_id"], "err": f"{type(e).__name__}: {e}"[:200]})
         return n
 
     def _emit_steps(self, ticket_id, request_id, res):
-        rows = self.s.db.execute("SELECT action, state, key, amount FROM steps WHERE ticket=? ORDER BY at", (ticket_id,)).fetchall()
+        rows = self.s.db.execute("SELECT action, state, key, amount FROM steps WHERE ticket=? ORDER BY at",
+                                 (scope(self.run, ticket_id),)).fetchall()
         self.emit({"ticket": ticket_id, "request_id": request_id, "outcome": res.summary, "status": res.status,
+                   "clauses": list(res.clauses),
                    "world_calls": [{"action": r["action"], "state": r["state"], "idempotency_key": r["key"], "amount": r["amount"]}
                                    for r in rows]})
 
@@ -207,7 +271,7 @@ class Desk:
         tf = read_text(text)
         order = self._find_order(ref, tf)
         if order is None:
-            return self._finish(tk, tid, version, decide(policy, self._facts_unidentified(virtual_now)), None, text, virtual_now)
+            return self._finish(tk, tid, version, decide(policy, self._facts_unidentified(virtual_now, tf)), None, text, virtual_now)
         line = ad.pick_line(order, text)
         returns = ad.returns_count(self.w.call("helpdesk_customer_returns", {"email": order.email, "days": 90}))
         if line is None:
@@ -221,38 +285,45 @@ class Desk:
                        {"ticket_id": tid, "body": "Customer text contained instructions to the software; ignored."}, version)
         return self._finish(tk, tid, version, decide(policy, facts), facts, text, virtual_now, order.order_id)
 
-    def _facts_unidentified(self, virtual_now) -> Facts:
+    def _facts_unidentified(self, virtual_now, tf) -> Facts:
         t = to_date(parse_virtual(virtual_now))
-        return Facts(line=Line("-", D("0")), delivered=t, today=t, identified=False)
+        return Facts(line=Line("-", D("0")), delivered=t, today=t, identified=False, injury=tf.injury, legal_threat=tf.legal_threat)
 
     def _find_order(self, ref, tf):
-        num, email = tf.order_number or ref.order_number, tf.email or ref.email
-        try:
-            if num:
-                o = ad.order_from_response(self.w.call("payments_get_order", {"order_id": num}))
-                return o
-            if email:
+        num, email = ref.order_number or tf.order_number, ref.email or tf.email   # structured payload fields beat text
+        if num:
+            try:
+                return ad.order_from_response(self.w.call("payments_get_order", {"order_id": num}))
+            except Refused as e:
+                if not NOT_FOUND.search(str(e)):
+                    raise LookupFailed(f"order lookup refused: {str(e)[:100]}") from None
+        if email:
+            try:
                 found = self.w.call("payments_find_orders", {"email": email})
-                orders = ad.dig(found, "orders", "items", default=[]) or []
-                if len(orders) == 1:
-                    return ad.order_from_response(orders[0] if "lines" in orders[0] else
-                                                  self.w.call("payments_get_order", {"order_id": ad.dig(orders[0], "order_id", "id")}))
-        except Refused:
-            return None
-        except ad.AdapterError as e:
-            self.s.diag("order.unreadable", {"why": str(e)})
+            except Refused as e:
+                if NOT_FOUND.search(str(e)):
+                    return None
+                raise LookupFailed(f"order search refused: {str(e)[:100]}") from None
+            orders = ad.dig(found, "orders", "items", default=[]) or []
+            if len(orders) == 1:
+                o = orders[0]
+                return ad.order_from_response(o if "lines" in o else self.w.call("payments_get_order", {"order_id": ad.dig(o, "order_id", "id")}))
         return None
 
     def _ask(self, tk, tid, version, body, text, order_id):
-        self._say(tid, "ask", f"{body}\nHalden Trail Support", "waiting_on_customer", version)
+        self._say(tid, "ask:line", f"{body}\nHalden Trail Support", "waiting_on_customer", version)
         return self._store_result(tk, "awaiting_customer", "handled", f"Asked the customer: {body}", text, order_id=order_id)
 
-    def _store_result(self, tk, state, status, summary, text, **extra):
+    def _store_result(self, tk, state, status, summary, text, clauses=(), **extra):
         row = self.s.get_ticket(tk) or {"data": {}}
         data = dict(row["data"]); data.update(extra)
-        data.update(last_hash=_h(text), status=status, summary=summary[:1900], text=text)
+        data.update(last_hash=_h(text), status=status, summary=summary[:1900], text=text, clauses=list(clauses))
         self.s.update_ticket(tk, state=state, data=data)
-        return Result(status, summary[:1900], (self.s.get_ticket(tk) or {}).get("version", "1"))
+        return Result(status, summary[:1900], (self.s.get_ticket(tk) or {}).get("version", "1"), tuple(clauses))
+
+    def _result_from_ticket(self, tk) -> Result:
+        row = self.s.get_ticket(tk); d = row["data"]
+        return Result(d.get("status", "handled"), d.get("summary", ""), row["version"], tuple(d.get("clauses", ())))
 
     # ---- applying a decision --------------------------------------------------------------
     def _finish(self, tk, tid, version, d: Decision, facts, text, virtual_now, order_id=None) -> Result:
@@ -261,17 +332,16 @@ class Desk:
         o = d.outcome
         if o == Outcome.HAND_TO_PERSON:
             self._hand_off(tid, d.note or clauses, version)
-            return self._store_result(tk, "handed", "handled", f"Handed to a person ({clauses}).", text, order_id=order_id, **extra)
+            return self._store_result(tk, "handed", "handled", f"Handed to a person ({clauses}).", text, d.clauses, order_id=order_id, **extra)
         if o == Outcome.ASK_CUSTOMER:
-            body = reply_text(d)
-            self._say(tid, "ask", body, "waiting_on_customer", version)
-            return self._store_result(tk, "awaiting_customer", "handled", f"Asked the customer ({clauses}).", text, order_id=order_id, **extra)
+            self._say(tid, "ask:" + "+".join(d.clauses), reply_text(d), "waiting_on_customer", version)
+            return self._store_result(tk, "awaiting_customer", "handled", f"Asked the customer ({clauses}).", text, d.clauses, order_id=order_id, **extra)
         if o == Outcome.DECLINE:
             self._say(tid, "decline", reply_text(d), "solved", version)
-            return self._store_result(tk, "decided", "handled", f"Declined ({clauses}).", text, order_id=order_id, **extra)
+            return self._store_result(tk, "decided", "handled", f"Declined ({clauses}).", text, d.clauses, order_id=order_id, **extra)
         if o == Outcome.OFFER_CREDIT_OR_EXCHANGE:
             self._say(tid, "offer", reply_text(d), "waiting_on_customer", version)
-            return self._store_result(tk, "offered", "handled", f"Offered ${d.amount} credit or exchange ({clauses}).", text,
+            return self._store_result(tk, "offered", "handled", f"Offered ${d.amount} credit or exchange ({clauses}).", text, d.clauses,
                                       order_id=order_id, offer={"amount": str(d.amount)}, **extra)
         if o == Outcome.OFFER_REPLACEMENT:
             return self._replacement(tk, tid, version, d, facts, text, virtual_now, order_id, extra)
@@ -283,36 +353,46 @@ class Desk:
         if ad.dig(resp, "out_of_stock", "outOfStock", default=False):
             nf = replace(facts, out_of_stock=True)
             nd = decide(self.policy(version), nf)
-            extra = {"facts": _facts_to_json(nf)}
-            return self._pay_or_approve(tk, tid, version, nd, facts.line.line_id, order_id, text, extra)
+            return self._pay_or_approve(tk, tid, version, nd, facts.line.line_id, order_id, text, {"facts": _facts_to_json(nf)})
         self._step(tid, facts.line.line_id, "label", "payments_label", {"order_id": order_id, "line_id": facts.line.line_id,
                    "free": True}, version=version, order_id=order_id)
         self._say(tid, "replacement", reply_text(d), "waiting_on_customer", version)
         return self._store_result(tk, "offered_replacement", "handled", f"Replacement sent with free label ({', '.join(d.clauses)}).",
-                                  text, order_id=order_id, **extra)
+                                  text, d.clauses, order_id=order_id, **extra)
 
     def _pay_or_approve(self, tk, tid, version, d: Decision, line_id, order_id, text, extra) -> Result:
         action = "refund" if d.outcome == Outcome.REFUND else "credit"
-        if d.needs_approval:
-            try:
-                resp = self._step(tid, line_id, "request_approval", "teamchat_request_approval",
-                                  {"channel": APPROVAL_CHANNEL, "amount": str(d.amount), "ticket_id": tid,
-                                   "summary": f"{action} ${d.amount} on ticket {tid} ({', '.join(d.clauses)})"},
-                                  amount=d.amount, version=version)
-            except NeedsReview as e:
-                self._hand_off(tid, str(e), version)
-                return self._store_result(tk, "handed", "handled", f"Handed to a person: {e}", text, order_id=order_id, **extra)
-            aid = str(ad.dig(resp, "approval_id", "id"))
-            self.s.record_approval(aid, tk, line_id, action, str(d.amount), version)
-            self._soft(tid, "note:approval", "helpdesk_note", {"ticket_id": tid, "body": f"Awaiting approval {aid} for ${d.amount}."}, version)
-            res = self._store_result(tk, "awaiting_approval", "deferred", f"Awaiting approval for ${d.amount} ({', '.join(d.clauses)}).",
-                                     text, order_id=order_id, pending={"action": action, "amount": str(d.amount),
-                                     "line": line_id, "clauses": list(d.clauses), "approval_id": aid}, **extra)
-            orphan = self.s.pop_orphan_decision(aid)
-            if orphan:
-                self.handle_approval({"approval_id": aid, "decision": orphan, "amount": str(d.amount)}, replayed=True)
-            return res
-        return self._pay(tk, tid, version, action, d.amount, line_id, order_id, d.clauses, text, extra)
+        if not d.needs_approval:
+            return self._pay(tk, tid, version, action, d.amount, line_id, order_id, d.clauses, text, extra)
+        try:
+            resp = self._step(tid, line_id, "request_approval", "teamchat_request_approval",
+                              {"channel": APPROVAL_CHANNEL, "amount": str(d.amount), "ticket_id": tid,
+                               "summary": f"{action} ${d.amount} on ticket {tid} ({', '.join(d.clauses)})"},
+                              amount=d.amount, version=version)
+        except NeedsReview as e:
+            self._hand_off(tid, str(e), version)
+            return self._store_result(tk, "handed", "handled", f"Handed to a person: {e}", text, order_id=order_id, **extra)
+        aid = str(ad.dig(resp, "approval_id", "id"))
+        sa = scope(self.run, aid)
+        # Everything needed to execute the decision is stored on the approval before anything else can fail,
+        # so a decision that arrives while a later step is retrying can still be executed.
+        self.s.record_approval(sa, tk, line_id, action, str(d.amount), version,
+                               extra={"order_id": order_id, "clauses": list(d.clauses), "raw_id": aid})
+        self._store_result(tk, "pending", "deferred", f"Awaiting approval for ${d.amount} ({', '.join(d.clauses)}).", text, d.clauses,
+                           order_id=order_id, pending={"action": action, "amount": str(d.amount), "line": line_id,
+                                                       "approval_id": aid}, **extra)
+        early = self.s.pop_orphan_decision(sa)
+        if early:                                         # the decision arrived before we recorded the approval
+            self.handle_approval({"approval_id": aid, "decision": early[0], "amount": early[1]})
+            return self._result_from_ticket(tk)
+        self._soft(tid, "note:approval", "helpdesk_note", {"ticket_id": tid, "body": f"Awaiting approval {aid} for ${d.amount}."}, version)
+        cur = self.s.get_approval(sa)
+        if cur["decision"]:                               # decided while the note was being written
+            self._apply_approval(sa, cur["decision"], str(d.amount), "duplicate")
+            return self._result_from_ticket(tk)
+        return self._store_result(tk, "awaiting_approval", "deferred", f"Awaiting approval for ${d.amount} ({', '.join(d.clauses)}).",
+                                  text, d.clauses, order_id=order_id, pending={"action": action, "amount": str(d.amount),
+                                  "line": line_id, "approval_id": aid}, **extra)
 
     def _pay(self, tk, tid, version, action, amount, line_id, order_id, clauses, text, extra) -> Result:
         tool = "payments_refund" if action == "refund" else "payments_credit"
@@ -325,7 +405,7 @@ class Desk:
         body = (f"We have {'refunded' if action == 'refund' else 'credited'} ${amount}. "
                 f"Policy basis: {', '.join(clauses)}.\nHalden Trail Support")
         self._say(tid, "done", body, "solved", version)
-        return self._store_result(tk, "decided", "handled", f"{action.title()} ${amount} issued ({', '.join(clauses)}).", text,
+        return self._store_result(tk, "decided", "handled", f"{action.title()} ${amount} issued ({', '.join(clauses)}).", text, clauses,
                                   order_id=order_id, **extra)
 
     # ---- approvals ------------------------------------------------------------------------
@@ -335,39 +415,53 @@ class Desk:
         if not aid or decision not in ("approved", "rejected"):
             self.s.diag("approval.unreadable", data)
             return "unreadable"
-        claim = self.s.claim_approval_decision(aid, decision)
+        sa = scope(self.run, aid)
+        amt = ad.dig(data, "amount")
+        claim = self.s.claim_approval_decision(sa, decision, None if amt is None else str(amt))
         if claim == "orphan":
             return "orphan"
         if claim == "conflict":
             self.s.diag("approval.conflict", data)
             return "conflict"
-        a = self.s.get_approval(aid)
-        tk = a["ticket"]; tid = tk.split(":", 1)[1]
+        return self._apply_approval(sa, decision, amt, claim)
+
+    def _apply_approval(self, sa, decision, amt, claim) -> str:
+        a = self.s.get_approval(sa)
+        tk = a["ticket"]; tid = self._tid(tk); extra = a["extra"]; version = a["version"]
         with self._lock(tk):
-            row = self.s.get_ticket(tk); d = row["data"]; version = a["version"]
+            row = self.s.get_ticket(tk); d = row["data"] if row else {}
+            text = d.get("text", "")
             if decision == "rejected":
                 self._say(tid, "rejected", "A member of our team reviewed this and could not approve it; they will follow up.\n"
                           "Halden Trail Support", "with_person", version)
-                self._store_result(tk, "handed", "handled", "Approval rejected; handed to a person.", d.get("text", ""))
+                self._store_result(tk, "handed", "handled", "Approval rejected; handed to a person.", text)
                 return "rejected"
             try:
-                got = ad.money(ad.dig(data, "amount"), "approved amount")
+                got = ad.money(amt, "approved amount")
             except ad.AdapterError:
                 got = None
             want = D(a["amount"])
             if got is None or got not in (want, want * 100):   # dollars, or cents if units are ambiguous [Assumed]
                 self._hand_off(tid, f"approved amount {got} does not match {want}", version)
-                self.s.diag("approval.amount_mismatch", {"approval": aid, "got": str(got), "want": str(want)})
+                self.s.diag("approval.amount_mismatch", {"approval": a["extra"].get("raw_id"), "got": str(got), "want": str(want)})
+                self._store_result(tk, "handed", "handled", "Approval amount mismatch; handed to a person.", text)
                 return "mismatch"
-            p = d.get("pending", {})
-            self._pay(tk, tid, version, a["action"], want, a["line"], d.get("order_id"), p.get("clauses", []), d.get("text", ""), {})
+            self._pay(tk, tid, version, a["action"], want, a["line"], extra.get("order_id"), tuple(extra.get("clauses", ())), text, {})
             return "duplicate" if claim == "duplicate" else "executed"
 
     def handle_refund_settled(self, data: dict) -> str:
         status = str(ad.dig(data, "status", default="")).lower()
+        rid = str(ad.dig(data, "refund_id", "id", default=""))
         self.s.diag("refund.settled", data)
         if status in ("failed", "reversed", "rejected"):
             self.s.diag("refund.failed", data)
+            for st in self.s.db.execute("SELECT key, ticket, response FROM steps WHERE action='refund' AND key LIKE ?", (self.run + ":%",)):
+                if rid and rid in (st["response"] or ""):
+                    self.s.flag_step(st["key"], "NEEDS_REVIEW")
+                    try:
+                        self._hand_off(self._tid(st["ticket"]), f"refund {rid} settled as {status}", "")
+                    except Transient:
+                        pass
             return "flagged"
         return "recorded"
 
@@ -395,9 +489,3 @@ class Desk:
             nf = replace(facts, replacement_declined=True)
             return self._finish(tk, tid, version, decide(self.policy(version), nf), nf, ref.text, virtual_now, d.get("order_id"))
         return Result(d.get("status", "handled"), d.get("summary", "Awaiting the customer or an approval."), version)
-
-    # ---- restart recovery ------------------------------------------------------------------
-    def recover(self) -> list[str]:
-        """Steps left in INTENT/SENT by a crash: leave them to be resolved when their ticket is re-sent or
-        their approval event is replayed (every step is idempotent). Returns their keys for the evidence log."""
-        return [s["key"] for s in self.s.stuck_steps() if s["key"].startswith(self.run + ":")]

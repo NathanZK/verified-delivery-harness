@@ -40,17 +40,20 @@ class SignedMCP:
             if not msg.get("more_body"):
                 break
         secret = self.core.cfg.signing_secret
-        res = verify(secret, _hdrs(scope), body) if secret else None
+        mode = self.core.s.kv_get("key_mode:registration")
+        res = verify(secret, _hdrs(scope), body, mode=mode) if secret else None
         if res is None or not res.ok:
             reason = "not_configured" if res is None else res.reason
             self.core.s.diag("auth.rejected", {"reason": reason, "path": scope["path"]})
             return await self._plain(send, 401 if res else 503, {"error": reason})
-        state, stored = self.core.s.claim_webhook(res.msg_id)
+        if mode is None:
+            self.core.s.kv_set("key_mode:registration", res.key_mode)       # AUTH-5: fix the derivation after the first success
+        state, stored = self.core.s.claim_webhook(res.msg_id, stale_before=self.core.started)
         if state == "in_progress":
             end = time.time() + self.core.cfg.webhook_wait_s
             while time.time() < end and state == "in_progress":
                 await asyncio.sleep(0.05)
-                state, stored = self.core.s.claim_webhook(res.msg_id)
+                state, stored = self.core.s.claim_webhook(res.msg_id, stale_before=self.core.started)
             if state == "in_progress":
                 return await self._plain(send, 503, {"error": "first copy still processing"})
         if state == "done":
@@ -96,10 +99,12 @@ def create_app(core: Core):
     mcp = FastMCP(core.cfg.name, stateless_http=True, json_response=True,
                   transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
 
+    # describe, submit_order and order_status are SQLite plus a queue push (milliseconds): run them inline so a
+    # burst of slow deliveries can never delay them past their 5 s / 10 s limits.
     @mcp.tool()
     async def describe() -> dict:
         """Health check and identity."""
-        return await asyncio.to_thread(core.describe)
+        return core.describe()
 
     @mcp.tool()
     async def submit_order(order_id: str, run_id: str, kind: str = "new_product", product_id: str | None = None,
@@ -108,19 +113,19 @@ def create_app(core: Core):
         """Place a new_product or change order. Acknowledges at once; work continues in the background."""
         a = dict(order_id=order_id, run_id=run_id, kind=kind, product_id=product_id, client_name=client_name,
                  request_text=request_text, world=world or {}, virtual_now=virtual_now)
-        return await asyncio.to_thread(core.submit_order, a)
+        return core.submit_order(a)
 
     @mcp.tool()
     async def order_status(order_id: str) -> dict:
         """State of an order, from persisted state."""
-        return await asyncio.to_thread(core.order_status, order_id)
+        return core.order_status(order_id)
 
     @mcp.tool()
     async def deliver(request_id: str, product_id: str = "", kind: str = "", virtual_now: Any = "",
                       payload: dict | None = None) -> dict:
         """Serve one live request through the product's current version."""
         a = dict(request_id=request_id, product_id=product_id, kind=kind, virtual_now=virtual_now, payload=payload or {})
-        return await asyncio.to_thread(core.deliver, a)
+        return await asyncio.get_running_loop().run_in_executor(core.deliver_pool, core.deliver, a)
 
     app = mcp.streamable_http_app()
 
@@ -128,8 +133,11 @@ def create_app(core: Core):
         body = await request.body()
         headers = dict(request.headers)
         for run_id, secret in core.webhook_secrets():
-            res = verify(secret, headers, body)
+            wmode = core.s.kv_get(f"key_mode:world:{run_id}")
+            res = verify(secret, headers, body, mode=wmode)
             if res.ok:
+                if wmode is None:
+                    core.s.kv_set(f"key_mode:world:{run_id}", res.key_mode)
                 core.accept_webhook(res.msg_id, run_id, body.decode("utf-8", "replace"))
                 return JSONResponse({"ok": True})
         core.s.diag("webhook.rejected", {"len": len(body)})

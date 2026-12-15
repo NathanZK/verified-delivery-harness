@@ -17,10 +17,22 @@ from harness.store import Store, scope
 from harness.world import WorldPair
 
 ACTIVE = "active_run"
+IN_PROGRESS = ("queued", "discovering", "building", "testing", "deploying")
 
 
 def git_head(repo_dir: str) -> str:
-    return subprocess.run(["git", "-C", repo_dir, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(["git", "-C", repo_dir, "rev-parse", "--verify", "HEAD^{commit}"], capture_output=True,
+                          text=True, check=True).stdout.strip()
+
+
+class RunWorld:
+    """Builds the world client per call from the newest tokens received for the run (a change order may carry new ones)."""
+
+    def __init__(self, core: "Core", run_id: str):
+        self.core, self.run = core, run_id
+
+    def call(self, *a, **k):
+        return self.core.world(self.run).call(*a, **k)
 
 
 class Core:
@@ -32,14 +44,18 @@ class Core:
         self.started = time.time()
         self._desks: dict[str, object] = {}
         self._dl = threading.Lock()
-        self.pool = ThreadPoolExecutor(max_workers=16)
+        # Separate executors so a burst of slow deliveries can never starve describe, order_status or submit_order.
+        self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="orders")
+        self.work_pool = ThreadPoolExecutor(max_workers=48, thread_name_prefix="work")
+        self.deliver_pool = ThreadPoolExecutor(max_workers=96, thread_name_prefix="deliver")
         self._events: "queue.Queue[str]" = queue.Queue()
-        self._worker = threading.Thread(target=self._event_loop, daemon=True)
-        self._worker.start()
+        self._attempts: dict[str, int] = {}
+        self._stash: dict = {}
+        threading.Thread(target=self._event_loop, daemon=True).start()
         for e in self.s.unprocessed_events():          # replay anything accepted but not processed before a crash
             self._events.put(e["msg_id"])
-        self._attempts: dict[str, int] = {}
         threading.Thread(target=self._retry_loop, daemon=True).start()
+        self.resume_orders()
 
     # ---- runs, worlds, desks ----------------------------------------------------------------
     def _world_blocks(self, run_id):
@@ -55,8 +71,15 @@ class Core:
         with self._dl:
             if run_id not in self._desks:
                 self._desks[run_id] = self.product.make_desk(
-                    self.s, self.world(run_id), run_id, lambda rec, r=run_id: self.ev.delivery(r, rec))
+                    self.s, RunWorld(self, run_id), run_id, lambda rec, r=run_id: self._desk_record(r, rec))
             return self._desks[run_id]
+
+    def _desk_record(self, run_id, rec):
+        """A desk's per-ticket evidence is merged into the delivery record; background work writes its own."""
+        if rec.get("request_id") in (None, "retry"):
+            self.ev.delivery(run_id, rec)
+        else:
+            self._stash[(run_id, rec["request_id"])] = rec.get("world_calls", [])
 
     def webhook_secrets(self):
         out = []
@@ -82,6 +105,9 @@ class Core:
             blocks.append(world)
             self.s.kv_set(f"worlds:{run_id}", blocks)
             if kind == "new_product":
+                old = self.s.kv_get(ACTIVE)
+                if old and old != run_id:
+                    self.s.kv_set(f"serving:{old}", False)       # the previous run is over; stop serving and retrying for it
                 self.s.kv_set(ACTIVE, run_id)
                 self.s.kv_set(f"product:{product_id}", run_id)
                 self.s.kv_set(f"order_product:{order_id}", product_id)
@@ -102,15 +128,40 @@ class Core:
     def _set(self, order_id, state, stage="", note="", release=None):
         self.s.set_order_state(order_id, state, stage=stage, note=note, release=release)
 
+    def resume_orders(self):
+        """After a restart, finish orders that were still in progress (every stage is idempotent)."""
+        for r in self.s.db.execute("SELECT order_id, run_id, kind, state, payload FROM orders").fetchall():
+            if r["state"] not in IN_PROGRESS:
+                continue
+            payload = json.loads(r["payload"])
+            if r["kind"] == "new_product":
+                pid = self.s.kv_get(f"order_product:{r['order_id']}", r["order_id"])
+                self.pool.submit(self._pipeline, r["order_id"], r["run_id"], pid)
+            elif r["state"] == "deploying":
+                change = self.product.change_from_text(payload.get("request_text", ""), payload.get("virtual_now", ""))
+                if change:
+                    self.pool.submit(self._finish_change, r["order_id"], r["run_id"], payload.get("product_id") or "",
+                                     change["version"], payload["virtual_now"])
+
+    def _retrying(self, fn, attempts=5):
+        delay = self.cfg.retry_base_s
+        for i in range(attempts):
+            try:
+                return fn()
+            except Exception:
+                if i == attempts - 1:
+                    raise
+                time.sleep(delay); delay = min(delay * 2, 30)
+
     def _pipeline(self, order_id, run_id, product_id):
         try:
             w = self.world(run_id)
             self._set(order_id, "discovering", "discovery")
-            answers = self._discover(order_id, w)
+            answers = self._once(order_id, "discovery", lambda: self._discover(order_id, w))
             self._set(order_id, "building", "build")
-            self.ev.mold(self.product.name.split()[0].lower(), self.product.mold(answers))
+            self.ev.mold(self.product.name.split()[0].lower(), self.product.mold(answers or []))
             self._set(order_id, "testing", "practice-check")
-            self._practice_check(order_id, w)
+            self._once(order_id, "practice", lambda: self._practice_check(order_id, w))
             self._set(order_id, "deploying", "release")
             commit = self.commit_fn()
             version = self.product.version_label("1")
@@ -118,12 +169,20 @@ class Core:
             release = {"version": version, "product_id": product_id, "repo_url": self.cfg.repo_url, "commit_sha": commit,
                        "webhook_url": f"{self.cfg.public_base_url}/webhooks/world",
                        "notes": "Hand-written deterministic Halden handler; policy v1."}
-            w.call("mark_build_complete", {"order_id": order_id, "release": release})
+            self._retrying(lambda: w.call("mark_build_complete", {"order_id": order_id, "release": release}))
             self.ev.release(version, commit, run_id, "first release")
             self._set(order_id, "live", "live", "serving", release=version)
         except Exception as e:  # honest failure, no false success
             self.s.diag("pipeline.failed", {"order": order_id, "err": f"{type(e).__name__}: {e}"[:300]})
             self._set(order_id, "failed", "error", f"{type(e).__name__}: {e}"[:200])
+
+    def _once(self, order_id, stage, fn):
+        done = self.s.kv_get(f"done:{order_id}:{stage}")
+        if done is not None:
+            return done.get("result")
+        result = fn()
+        self.s.kv_set(f"done:{order_id}:{stage}", {"result": result})
+        return result
 
     def _discover(self, order_id, w):
         view = w.call("view", {})
@@ -144,16 +203,28 @@ class Core:
         return answers
 
     def _practice_check(self, order_id, w):
+        """Factory token, practice copy only. Compares our tool arguments with the world's own schemas so a wrong
+        field-name guess fails here, before the shift, with a precise list."""
+        tools = None
         try:
-            self.s.diag("world.tools", w.list_tools("practice"))
+            tools = w.list_tools("practice").get("tools")
+            self.s.diag("world.tools", {"tools": tools})
         except Exception as e:
             self.s.diag("world.tools.error", {"err": str(e)[:200]})
+        check = getattr(self.product, "schema_mismatches", None)
+        if tools and check:
+            bad = check(tools)
+            if bad:
+                self.s.diag("world.schema_mismatch", {"mismatches": bad})
+                if not self.cfg.allow_schema_mismatch:
+                    raise RuntimeError("SCHEMA MISMATCH: " + "; ".join(bad)[:400])
         # The idempotency-key probe is deliberately not run on Wednesday: key behaviour stays "unknown",
         # which selects the conservative recovery rule (hand to a person) for credits and exchanges.
         try:
             w.call("practice_reset", {})
         except Exception as e:
             self.s.diag("practice_reset.error", {"err": str(e)[:200]})
+        return None
 
     # ---- change order -------------------------------------------------------------------------
     def _start_change(self, order_id, run_id, product_id, a):
@@ -162,23 +233,49 @@ class Core:
         if change is None:
             self._set(order_id, "failed", "change", "unrecognised change text; previous policy stays active")
             return
-        self.s.add_policy_change(a["virtual_now"], change["version"], change["params"], order_id=order_id)   # before the ack
+        self.s.add_policy_change(a["virtual_now"], change["version"], change["params"], order_id=order_id, run_id=run_id)   # before the ack
         self._set(order_id, "deploying", "change", "policy schedule committed")
         self.pool.submit(self._finish_change, order_id, run_id, product_id, change["version"], a["virtual_now"])
 
+    def _original_live(self, run_id) -> bool:
+        r = self.s.db.execute("SELECT state FROM orders WHERE run_id=? AND kind='new_product'", (run_id,)).fetchone()
+        return bool(r and r["state"] == "live")
+
     def _finish_change(self, order_id, run_id, product_id, version, effective):
+        deadline, delay, last = time.time() + self.cfg.change_deadline_s, self.cfg.retry_base_s, ""
+        while True:
+            try:
+                if self.s.version_for(effective, run_id) != version:    # self-check: the lookup really returns the new version
+                    raise RuntimeError("policy schedule self-check failed")
+                if not self._original_live(run_id):
+                    raise RuntimeError("build not complete yet")
+                w = self.world(run_id)
+                label = self.product.version_label(version)
+                self._ask_owner_question(order_id, w)
+                commit = self.commit_fn()
+                w.call("report_change_live", {"order_id": order_id, "version": label, "commit_sha": commit})
+                self.ev.release(label, commit, run_id, "change order: same commit, v2 activated by policy schedule, no rebuild")
+                self._set(order_id, "live", "live", f"policy v{version} active from {effective}", release=label)
+                return
+            except Exception as e:
+                last = f"{type(e).__name__}: {e}"[:200]
+                if time.time() >= deadline:
+                    self.s.diag("change.failed", {"order": order_id, "err": last})
+                    self._set(order_id, "failed", "change", last)
+                    return
+                time.sleep(delay); delay = min(delay * 2, 10)
+
+    def _ask_owner_question(self, order_id, w):
+        """Best effort: confirm the open $150 boundary with finance; logged, never changes the constant."""
+        q = getattr(self.product, "change_question", None)
+        if not q or not self.s.take_question(order_id):
+            return
         try:
-            if self.s.version_for(effective) != version:     # self-check: the lookup really returns the new version
-                raise RuntimeError("policy schedule self-check failed")
-            w = self.world(run_id)
-            label = self.product.version_label(version)
-            commit = self.commit_fn()
-            w.call("report_change_live", {"order_id": order_id, "version": label, "commit_sha": commit})
-            self.ev.release(label, commit, run_id, "change order: same commit, v2 activated by policy schedule, no rebuild")
-            self._set(order_id, "live", "live", f"policy v{version} active from {effective}", release=label)
+            persona, text = q()
+            r = w.call("ask_person", {"persona_id": persona, "question": text[:500]})
+            self.s.diag("change.question", {"persona": persona, "question": text, "answer": r})
         except Exception as e:
-            self.s.diag("change.failed", {"order": order_id, "err": f"{type(e).__name__}: {e}"[:300]})
-            self._set(order_id, "failed", "change", f"{type(e).__name__}: {e}"[:200])
+            self.s.diag("change.question.error", {"err": str(e)[:200]})
 
     # ---- deliver --------------------------------------------------------------------------------
     def deliver(self, a: dict) -> dict:
@@ -199,14 +296,20 @@ class Core:
                 if res is not None:
                     return json.loads(res)
                 time.sleep(0.05)
-            return self._answer(request_id, "deferred", "Still processing the first copy of this request.", "")
-        fut = self.pool.submit(self._handle, a, run_id, request_id)
+            return self._answer(request_id, "deferred", "Still processing the first copy of this request.", self._label(a, run_id))
+        fut = self.work_pool.submit(self._handle, a, run_id, request_id)
         try:
             out = fut.result(timeout=self.cfg.deliver_budget_s)
         except FutTimeout:
-            out = self._answer(request_id, "deferred", "Accepted; finishing in the background.", "")
+            out = self._answer(request_id, "deferred", "Accepted; finishing in the background.", self._label(a, run_id))
         self.s.finish_request(rk, json.dumps(out))
         return out
+
+    def _label(self, a, run_id) -> str:
+        try:
+            return self.product.version_label(self.s.version_for(a.get("virtual_now"), run_id or ""))
+        except Exception:
+            return self.product.version_label("1")
 
     def _run_for(self, a):
         run = self.s.kv_get(f"product:{a.get('product_id')}")
@@ -224,22 +327,25 @@ class Core:
         kind, vnow, payload = a.get("kind", ""), a.get("virtual_now", ""), a.get("payload") or {}
         if not run_id or not self.s.kv_get(f"serving:{run_id}"):
             return self._answer(request_id, "rejected", "No product is registered to serve this request.", "")
+        clauses = ()
         try:
             desk = self.desk(run_id)
             if kind == "ticket.created":
                 r = desk.handle_ticket(request_id, payload, vnow)
+                clauses = r.clauses
                 out = self._answer(request_id, r.status, r.summary, self.product.version_label(r.version))
             elif kind == "approval.decided":      # tolerate either delivery route for approvals
                 res = desk.handle_approval(payload.get("data", payload))
-                out = self._answer(request_id, "handled", f"approval {res}", self.product.version_label(self.s.version_for(vnow)))
+                out = self._answer(request_id, "handled", f"approval {res}", self._label(a, run_id))
             else:
                 self.s.diag("deliver.unknown_kind", {"kind": kind, "payload": payload})
-                out = self._answer(request_id, "handled", f"No action for kind {kind}.", self.product.version_label(self.s.version_for(vnow)))
+                out = self._answer(request_id, "handled", f"No action for kind {kind}.", self._label(a, run_id))
         except Exception as e:
             self.s.diag("deliver.error", {"request": request_id, "err": f"{type(e).__name__}: {e}"[:300]})
-            out = self._answer(request_id, "deferred", "Temporary problem; the request is queued for review.", "")
+            out = self._answer(request_id, "deferred", "Temporary problem; the request is queued for review.", self._label(a, run_id))
         self.ev.delivery(run_id, {"request_id": request_id, "kind": kind, "virtual_now": vnow, "status": out["status"],
-                                  "served_by_version": out["served_by_version"], "summary": out["summary"]})
+                                  "served_by_version": out["served_by_version"], "clauses": list(clauses), "summary": out["summary"],
+                                  "world_calls": self._stash.pop((run_id, request_id), [])})
         return out
 
     # ---- world webhooks (durable, then asynchronous) -------------------------------------------

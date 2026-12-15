@@ -38,4 +38,9 @@ Discovery that drives a generated mold, coding-agent stages with routing and a l
 
 ## Known gaps (for CLAIMS.md later)
 
-World tool argument names and payload shapes are assumed (`harness/halden/adapters.py`) until first real traffic. Whether the world honours repeated idempotency keys is unverified; credits and exchanges therefore go to a person when an outcome is uncertain. The idempotency-key probe is not implemented. The `exactly $150` v2 approval rule follows the owner's instruction, not the brief's literal wording.
+- World tool argument names and payload shapes are assumed (`harness/halden/adapters.py`). The build phase compares our arguments with the world's own tool schemas and fails the order loudly (`SCHEMA MISMATCH`) before the shift if they differ; set `ALLOW_SCHEMA_MISMATCH=1` to override.
+- Whether the world honours repeated idempotency keys is unverified, and the key probe is not implemented. A credit or exchange whose outcome is uncertain goes to a person; refunds are confirmed by read-back against the amount refunded before the call.
+- The idempotency result row is written after the world call, not inside one transaction with it (a world call cannot be inside a SQLite transaction); a crash in between is handled by recovery, not by atomicity.
+- The v2 rule "exactly $150 requires approval" follows the owner's instruction, not the brief's literal wording; the change order also asks finance the question and logs the answer without changing the rule.
+- Defaults not in the brief are listed in `mold/halden.md` and `docs/issues/001-wednesday-halden-interim.md` (POL-8), including: a gift recipient who states no condition is treated as unused.
+- `submit_order` is not atomic across its store writes; a crash between them is repaired by resuming in-progress orders at startup.

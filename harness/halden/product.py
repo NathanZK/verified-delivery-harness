@@ -27,6 +27,13 @@ class HaldenProduct:
     def questions(self):
         return QUESTIONS
 
+    def schema_mismatches(self, tools: dict) -> list[str]:
+        from harness.halden.adapters import schema_mismatches
+        return schema_mismatches(tools)
+
+    def change_question(self):
+        return ("tomas", "Under the new $150 approval limit, does a refund or credit of exactly $150.00 need approval?")
+
     def mold(self, answers: list[tuple[str, str, str]]) -> str:
         out = ["# Halden Trail mold (hand-written product; defaults are marked DEFAULT)", "",
                "Source: the Week 2 brief (policy v1 R1-R12, ten examples, change order) plus the answers below.", "",

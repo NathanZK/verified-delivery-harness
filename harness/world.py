@@ -29,12 +29,17 @@ class Transient(WorldError):
     """503, timeout, connection error: the call may or may not have happened."""
 
 
+class Unavailable(Transient):
+    """An explicit 503 / unavailable answer: the call was not executed, so a bounded retry is safe."""
+
+
 class Refused(WorldError):
     """A definite refusal from the world (for example a refund over the line's remaining amount)."""
 
 
 class Uncertain(WorldError):
-    """A money mutation hit a transient failure: outcome unknown, recovery decides what to do."""
+    """A mutation hit an ambiguous failure (timeout, dropped connection): it may have executed.
+    Recovery establishes the facts before any resend."""
 
 
 def _scrub(text: str, *secrets: str) -> str:
@@ -42,6 +47,10 @@ def _scrub(text: str, *secrets: str) -> str:
         if s:
             text = text.replace(s, "[redacted]")
     return text
+
+
+def _is_503(msg: str) -> bool:
+    return any(x in msg.lower() for x in ("503", "unavailable", "temporar"))
 
 
 def mcp_transport(url: str, timeout: float = 30.0) -> Callable[[str, str, dict], dict]:
@@ -61,7 +70,8 @@ def mcp_transport(url: str, timeout: float = 30.0) -> Callable[[str, str, dict],
         try:
             res = asyncio.run(asyncio.wait_for(_acall(token, tool, args), timeout))
         except Exception as e:  # network, timeout, protocol: unknown outcome
-            raise Transient(_scrub(f"{type(e).__name__}: {e}", token)) from None
+            msg = _scrub(f"{type(e).__name__}: {e}", token)
+            raise (Unavailable if _is_503(msg) else Transient)(msg) from None
         if isinstance(res, dict):
             return res
         text = "".join(getattr(c, "text", "") for c in (res.content or []))
@@ -73,8 +83,8 @@ def mcp_transport(url: str, timeout: float = 30.0) -> Callable[[str, str, dict],
                 data = {"text": text}
         if getattr(res, "isError", False):
             msg = _scrub(text or json.dumps(data)[:300], token)
-            if any(x in msg for x in ("503", "unavailable", "temporar")):
-                raise Transient(msg)
+            if _is_503(msg):
+                raise Unavailable(msg)
             raise Refused(msg)
         return data if isinstance(data, dict) else {"result": data}
     return call
@@ -108,10 +118,10 @@ class WorldPair:
                 return self.transport(token, tool, args)
             except Transient as e:
                 msg = _scrub(str(e), self.factory_token, self.app_token)
-                if tool in MONEY:
-                    raise Uncertain(msg) from None
+                if tool in MUTATING and (tool in MONEY or not isinstance(e, Unavailable)):
+                    raise Uncertain(msg) from None       # may have executed: never blindly resent here
                 if attempts >= self.max_retries:
-                    raise Transient(msg) from None
+                    raise (Unavailable if isinstance(e, Unavailable) else Transient)(msg) from None
                 attempts += 1
                 self.sleep(min(self.base_delay * 2 ** (attempts - 1), 4.0))
 

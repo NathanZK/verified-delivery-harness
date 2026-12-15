@@ -43,7 +43,8 @@ def sign(secret: str, msg_id: str, ts: int, body: bytes) -> str:
     return "v1," + _mac(_keys(secret)[0][1], msg_id, ts, body)
 
 
-def verify(secret: str, headers: dict, body: bytes, now: float | None = None) -> VerifyResult:
+def verify(secret: str, headers: dict, body: bytes, now: float | None = None, mode: str | None = None) -> VerifyResult:
+    """mode: once a first signature has verified, pass its key_mode so only that derivation is accepted (AUTH-5)."""
     h = {k.lower(): v for k, v in headers.items()}
     msg_id, ts, sigs = h.get("webhook-id"), h.get("webhook-timestamp"), h.get("webhook-signature")
     if not (msg_id and ts and sigs):
@@ -60,8 +61,10 @@ def verify(secret: str, headers: dict, body: bytes, now: float | None = None) ->
         version, _, value = part.partition(",")
         if version == "v1" and value:
             offered.append(value)
-    for mode, key in _keys(secret):
+    for kmode, key in _keys(secret):
+        if mode and kmode != mode:
+            continue
         expected = _mac(key, msg_id, ts, body)
         if any(hmac.compare_digest(expected, o) for o in offered):
-            return VerifyResult(True, "", msg_id, mode)
+            return VerifyResult(True, "", msg_id, kmode)
     return VerifyResult(False, "bad_signature", msg_id)

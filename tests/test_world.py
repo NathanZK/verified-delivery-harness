@@ -1,6 +1,6 @@
 import pytest
 
-from harness.world import FACTORY_ONLY, Refused, Transient, Uncertain, WorldPair
+from harness.world import FACTORY_ONLY, Refused, Transient, Uncertain, Unavailable, WorldPair
 
 
 class Rec:
@@ -59,10 +59,17 @@ def test_mutation_without_key_is_refused_before_any_call():
 
 
 def test_helpdesk_503_is_retried_with_the_same_key():
-    rec = Rec({"helpdesk_reply": [Transient("503"), Transient("503"), {"ok": 1}]}); w = pair(rec)
+    rec = Rec({"helpdesk_reply": [Unavailable("503"), Unavailable("503"), {"ok": 1}]}); w = pair(rec)
     assert w.call("helpdesk_reply", {"ticket_id": "T"}, key="k") == {"ok": 1}
     keys = [c[2]["idempotency_key"] for c in rec.calls]
     assert keys == ["k", "k", "k"]
+
+
+def test_timeout_on_a_non_money_mutation_is_uncertain_and_not_retried_here():
+    rec = Rec({"helpdesk_reply": Transient("timeout")}); w = pair(rec)
+    with pytest.raises(Uncertain):
+        w.call("helpdesk_reply", {"ticket_id": "T"}, key="k")
+    assert len(rec.calls) == 1
 
 
 def test_retries_are_bounded_then_transient_is_raised():

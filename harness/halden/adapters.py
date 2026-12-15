@@ -151,3 +151,35 @@ def returns_count(resp: dict) -> int:
 def key(run_id: str, ticket: str, line: str, action: str) -> str:
     """Idempotency key from business identity only (never request ids, webhook ids or approval ids)."""
     return hashlib.sha256(json.dumps([run_id, ticket, line, action]).encode()).hexdigest()[:40]
+
+
+# Arguments our code sends to each world tool. Checked against the world's own tool schemas during the
+# build phase so a wrong field-name guess fails loudly before the shift instead of failing silently inside it.
+EXPECTED_ARGS = {
+    "helpdesk_get_ticket": {"ticket_id"}, "helpdesk_reply": {"ticket_id", "body"}, "helpdesk_note": {"ticket_id", "body"},
+    "helpdesk_set_status": {"ticket_id", "status"}, "helpdesk_customer_returns": {"email", "days"},
+    "payments_get_order": {"order_id"}, "payments_find_orders": {"email"},
+    "payments_refund": {"order_id", "line_id", "amount"}, "payments_credit": {"order_id", "line_id", "amount"},
+    "payments_exchange": {"order_id", "line_id"}, "payments_replacement": {"order_id", "line_id"},
+    "payments_label": {"order_id", "line_id", "free"},
+    "teamchat_request_approval": {"channel", "amount", "ticket_id", "summary"},
+}
+WITH_KEY = {"helpdesk_reply", "helpdesk_note", "helpdesk_set_status", "payments_refund", "payments_credit", "payments_exchange",
+            "payments_replacement", "payments_label", "teamchat_request_approval"}
+
+
+def schema_mismatches(tools: dict) -> list[str]:
+    """tools: {tool name: JSON schema}. Returns human-readable mismatches between our arguments and the world's schemas."""
+    out = []
+    for name, ours in EXPECTED_ARGS.items():
+        if name not in tools:
+            out.append(f"{name}: tool not offered by the world")
+            continue
+        sch = tools[name] or {}
+        props, required = set((sch.get("properties") or {}).keys()), set(sch.get("required") or [])
+        sent = set(ours) | ({"idempotency_key"} if name in WITH_KEY else set())
+        if required - sent:
+            out.append(f"{name}: world requires {sorted(required - sent)} that we do not send")
+        if props and (sent - props):
+            out.append(f"{name}: we send {sorted(sent - props)} that the world does not list")
+    return out

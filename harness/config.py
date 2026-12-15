@@ -18,6 +18,9 @@ class Config:
     deliver_budget_s: float = 45.0
     webhook_wait_s: float = 8.0
     port: int = 8000
+    retry_base_s: float = 1.0           # backoff base for mark_build_complete / report_change_live
+    change_deadline_s: float = 600.0
+    allow_schema_mismatch: bool = False
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -25,4 +28,5 @@ class Config:
         return cls(
             signing_secret=e.get("HARNESS_SIGNING_SECRET", ""), public_base_url=e.get("PUBLIC_BASE_URL", "").rstrip("/"),
             db_path=e.get("HARNESS_DB", "data/harness.db"), evidence_dir=e.get("EVIDENCE_DIR", "."),
-            repo_dir=e.get("REPO_DIR", "."), repo_url=e.get("REPO_URL", ""), port=int(e.get("PORT", "8000")))
+            repo_dir=e.get("REPO_DIR", "."), repo_url=e.get("REPO_URL", ""), port=int(e.get("PORT", "8000")),
+            allow_schema_mismatch=e.get("ALLOW_SCHEMA_MISMATCH") == "1")

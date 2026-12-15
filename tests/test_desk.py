@@ -210,7 +210,7 @@ def test_concurrent_duplicate_tickets_pay_once(env):
 def test_pending_approval_keeps_v1_after_change_and_new_ticket_uses_v2(env):
     fw, st, desk = env
     desk.handle_ticket("rq", ticket("T2", "Order A-1002. Unused."), "2025-12-14T09:00:00Z")
-    st.add_policy_change("2025-12-14T10:00:00Z", "2", {"year": 2025}, order_id="chg1")
+    st.add_policy_change("2025-12-14T10:00:00Z", "2", {"year": 2025}, order_id="chg1", run_id="run1")
     # E1-type ticket after the change needs approval for $172 under v2
     r = desk.handle_ticket("rq2", ticket("T1", "Order A-1001. Tags on, too big, wants money back."), "2025-12-14T10:05:00Z")
     assert r.status == "deferred" and refunds(fw) == []
@@ -221,7 +221,7 @@ def test_pending_approval_keeps_v1_after_change_and_new_ticket_uses_v2(env):
 
 def test_ticket_after_change_time_uses_v2_even_if_arriving_early_and_before_uses_v1(env):
     fw, st, desk = env
-    st.add_policy_change("2025-12-14T10:00:00Z", "2", {"year": 2025}, order_id="chg1")
+    st.add_policy_change("2025-12-14T10:00:00Z", "2", {"year": 2025}, order_id="chg1", run_id="run1")
     desk.handle_ticket("a", ticket("T1", "Order A-1001. Tags on, too big, wants money back."), "2025-12-14T09:59:00Z")
     assert len(refunds(fw)) == 1                      # v1: $172 under the $250 limit, paid directly
     fw.add_order("A-2000", "z@x.com", "2025-12-01", [line("L1", "Jacket", 180)])
@@ -239,7 +239,7 @@ def test_e3_late_offer_then_accept_credit_v1_and_v2(env):
 
 def test_e3_v2_credit_167_20_needs_approval_when_accepted(env):
     fw, st, desk = env
-    st.add_policy_change("2025-12-14T08:00:00Z", "2", {"year": 2025}, order_id="chg1")
+    st.add_policy_change("2025-12-14T08:00:00Z", "2", {"year": 2025}, order_id="chg1", run_id="run1")
     desk.handle_ticket("rq", ticket("T3", "Order A-1003. Unworn boots, wants a refund."), T1)
     r = desk.handle_ticket("rq2", ticket("T3", "Store credit is fine"), T2)
     assert r.status == "deferred" and fw.effects_of("payments_credit") == []
