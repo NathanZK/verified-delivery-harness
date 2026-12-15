@@ -123,7 +123,7 @@ def test_unknown_kind_and_schedule_kinds_are_harmless(rig):
 
 
 # ---- world webhooks -------------------------------------------------------------------------------
-def approval_event(aid, decision="approved", amount="412.00"):
+def approval_event(aid, decision="approved", amount=41200):
     return json.dumps({"type": "approval.decided", "timestamp": "t", "data": {"approval_id": aid, "decision": decision,
                                                                            "amount": amount, "by": "tomas"}}).encode()
 
@@ -169,7 +169,7 @@ def test_event_accepted_but_unprocessed_is_replayed_after_restart(rig):
 
 def test_refund_settled_and_unknown_events_do_not_break_anything(rig):
     rig.go_live()
-    ev = json.dumps({"type": "refund.settled", "timestamp": "t", "data": {"refund_id": "R1", "order_id": "A-1001", "amount": "172.00", "status": "settled"}}).encode()
+    ev = json.dumps({"type": "refund.settled", "timestamp": "t", "data": {"refund_id": "R1", "order_id": "A-1001", "amount": 17200, "status": "settled"}}).encode()
     assert rig.post("/webhooks/world", ev, secret=WORLD_SECRET).status_code == 200
     odd = json.dumps({"type": "something.new", "data": {}}).encode()
     assert rig.post("/webhooks/world", odd, secret=WORLD_SECRET).status_code == 200
@@ -187,7 +187,7 @@ def test_change_order_acks_fast_activates_v2_by_time_and_reports_live(rig):
     rig.wait_state("c1", "live")
     rep = rig.fw.effects_of("report_change_live")
     assert len(rep) == 1 and rep[0][2]["order_id"] == "c1" and rep[0][2]["version"] == "1.1.0"
-    rig.fw.add_order("A-2000", "z@x.com", "2025-12-01", [{"line_id": "L1", "name": "Jacket", "price_paid": "180", "final_sale": False, "amount_refunded": "0"}])
+    rig.fw.add_order("A-2000", "z@x.com", "2025-12-01", [{"line_id": "L1", "name": "Jacket", "price_paid": 18000, "final_sale": False, "amount_refunded": 0}])
     after = deliver(rig, "post", ticket("T9", "Order A-2000. Unused."), vnow="2025-12-14T10:05:00Z")
     assert after["status"] == "deferred" and after["served_by_version"] == "1.1.0"      # v2: $172 now needs approval
 
@@ -195,7 +195,7 @@ def test_change_order_acks_fast_activates_v2_by_time_and_reports_live(rig):
 def test_unrecognised_change_text_keeps_v1_and_does_not_report_live(rig):
     rig.go_live()
     rig.order("c1", "run1", kind="change", product_id="o1", request_text="please be nicer", virtual_now="2025-12-14T10:00:00Z")
-    assert rig.tool("order_status", {"order_id": "c1"})["state"] == "failed"
+    assert rig.tool("order_status", {"order_id": "c1"})["state"] == "building"      # not failed: inspected later (Task D)
     assert rig.fw.effects_of("report_change_live") == []
     assert rig.store.version_for("2025-12-14T11:00:00Z") == "1"
 
@@ -203,7 +203,7 @@ def test_unrecognised_change_text_keeps_v1_and_does_not_report_live(rig):
 def test_second_run_starts_fresh_and_is_never_refused(rig):
     rig.go_live("o1", "run1")
     deliver(rig, "rq1", ticket("T1", "Order A-1001. Tags on, too big, wants money back."))
-    rig.fw.orders["A-1001"]["lines"][0]["amount_refunded"] = "0"
+    rig.fw.orders["A-1001"]["lines"][0]["amount_refunded"] = 0
     rig.order("o2", "run2")
     rig.wait_state("o2", "live")
     deliver(rig, "rq1", ticket("T1", "Order A-1001. Tags on, too big, wants money back."), product="o2")

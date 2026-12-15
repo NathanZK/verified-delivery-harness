@@ -1,8 +1,8 @@
 """Sim Hours world client. Reusable: tool names and tokens, no Halden rules.
 
 Token choice is by tool and copy, never by phase: factory-only tools and the practice copy use
-the factory token; the live copy uses the app token. A transient failure on a payments mutation
-is "uncertain" (the world may have executed it) and is never blindly retried here.
+the factory token; the live copy uses the app token. An explicit 503 on a mutation (not executed) is retried
+with the same idempotency key; an ambiguous failure (timeout, dropped connection) is "uncertain" and never resent here.
 """
 from __future__ import annotations
 
@@ -126,8 +126,9 @@ class WorldPair:
                 return self.transport(token, tool, args)
             except Transient as e:
                 msg = _scrub(str(e), self.factory_token, self.app_token)
-                if tool in MUTATING and (tool in MONEY or not isinstance(e, Unavailable)):
-                    raise Uncertain(msg) from None       # may have executed: never blindly resent here
+                if tool in MUTATING and not isinstance(e, Unavailable):
+                    raise Uncertain(msg) from None       # timeout / dropped connection: may have executed
+                # an explicit 503 means the call was not executed: retry with the SAME idempotency key (args are reused)
                 if attempts >= self.max_retries:
                     raise (Unavailable if isinstance(e, Unavailable) else Transient)(msg) from None
                 attempts += 1

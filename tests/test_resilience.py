@@ -111,7 +111,7 @@ def test_i12_failed_refund_settlement_flags_the_ticket_for_a_person(rig):
     rig.go_live()
     deliver(rig, "rq", ticket("T1", "Order A-1001. Tags on, too big, wants money back."))
     rid = json.loads(rig.store.db.execute("SELECT response FROM steps WHERE action='refund'").fetchone()["response"])["id"]
-    ev = json.dumps({"type": "refund.settled", "timestamp": "t", "data": {"refund_id": rid, "order_id": "A-1001", "amount": "172.00", "status": "failed"}}).encode()
+    ev = json.dumps({"type": "refund.settled", "timestamp": "t", "data": {"refund_id": rid, "order_id": "A-1001", "amount": 17200, "status": "failed"}}).encode()
     assert rig.post("/webhooks/world", ev, secret=WORLD_SECRET).status_code == 200
     assert wait_for(lambda: rig.store.db.execute("SELECT state FROM steps WHERE action='refund'").fetchone()["state"] == "NEEDS_REVIEW")
     assert wait_for(lambda: rig.fw.effects_of("helpdesk_set_status")[-1][2]["status"] == "with_person")

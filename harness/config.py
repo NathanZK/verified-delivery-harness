@@ -5,6 +5,14 @@ import os
 from dataclasses import dataclass
 
 
+def _clamp(v, default, lo, hi) -> int:
+    try:
+        n = int(v) if v not in (None, "") else default
+    except ValueError:
+        n = default
+    return max(lo, min(hi, n))
+
+
 @dataclass
 class Config:
     signing_secret: str = ""            # endpoint registration secret (whsec_...), for calls from Sim Hours to us
@@ -21,6 +29,11 @@ class Config:
     retry_base_s: float = 1.0           # backoff base for mark_build_complete / report_change_live
     change_deadline_s: float = 600.0
     allow_schema_mismatch: bool = False
+    transport: str = "relay"            # "relay" (outbound MCP to Sim Hours) or "https" (inbound front door)
+    relay_url: str = ""
+    relay_key: str = ""                  # swrelay.v1... secret: environment only, never logged
+    relay_pollers: int = 2               # 1..4
+    relay_wait_s: int = 20               # 0..25
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -29,4 +42,7 @@ class Config:
             signing_secret=e.get("HARNESS_SIGNING_SECRET", ""), public_base_url=e.get("PUBLIC_BASE_URL", "").rstrip("/"),
             db_path=e.get("HARNESS_DB", "data/harness.db"), evidence_dir=e.get("EVIDENCE_DIR", "."),
             repo_dir=e.get("REPO_DIR", "."), repo_url=e.get("REPO_URL", ""), port=int(e.get("PORT", "8000")),
-            allow_schema_mismatch=e.get("ALLOW_SCHEMA_MISMATCH") == "1")
+            allow_schema_mismatch=e.get("ALLOW_SCHEMA_MISMATCH") == "1",
+            transport=e.get("TRANSPORT", "relay").strip().lower() or "relay", relay_url=e.get("SIMHOURS_RELAY_URL", "").strip(),
+            relay_key=e.get("SIMHOURS_RELAY_KEY", "").strip(), relay_pollers=_clamp(e.get("RELAY_POLLERS"), 2, 1, 4),
+            relay_wait_s=_clamp(e.get("RELAY_WAIT_S"), 20, 0, 25))

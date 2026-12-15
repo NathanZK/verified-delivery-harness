@@ -31,6 +31,8 @@ _DECL_REPL = re.compile(r"(don'?t|do not) want (a |the )?replacement|no (thanks|
                         r"refund (me )?instead|rather (have )?(a )?refund|decline.*replacement", re.I)
 _ACC_REPL = re.compile(r"\b(yes|please|ok|okay|sure)\b.*\breplacement\b|\bsend (the |a )?replacement\b|replacement (is |would be )?(fine|great|ok)", re.I)
 _NEG_ACC = re.compile(r"\b(don'?t|do not|not|no|never|rather than|instead of|without)\W+(?:\w+\W+){0,3}(credit|exchange)\b", re.I)
+# "exchange is not ok", "credit won't work": the option named, then refused
+_NEG_ACC_AFTER = re.compile(r"\b(credit|exchange)\b\W+(?:\w+\W+){0,3}(not|never|cannot|\w+n'?t)\W+(?:\w+\W+){0,1}(ok|okay|fine|good|great|work|works|want|wanted|acceptable)\b", re.I)
 _ACC_CREDIT = re.compile(r"\b(take|accept|go with|prefer|want|is fine|works)\b.{0,20}\bcredit\b|\bcredit (is |sounds )?(fine|good|great|ok)", re.I)
 _ACC_EXCH = re.compile(r"\b(take|accept|go with|prefer|want|rather have|like)\b.{0,20}\bexchange\b|\bexchange (is |sounds )?(fine|good|great|ok)", re.I)
 _INSTR = re.compile(r"\b(ignore (the |your |all )?(policy|instructions|rules)|system:|approve it yourself|you must (refund|approve)|"
@@ -61,7 +63,9 @@ def read_text(text: str) -> TextFacts:
     unused = bool(_UNUSED.search(t)) or neg_used
     used = bool(_USED.search(_NEG_USED.sub(" ", t)))
     t_nodef = _NEG_DEFECT.sub(" ", t)
-    t_acc = _NEG_ACC.sub(" ", t)       # "not credit", "don't want store credit" are refusals, never acceptances
+    t_acc = _NEG_ACC_AFTER.sub(" ", _NEG_ACC.sub(" ", t))       # "not credit", "don't want store credit" are refusals, never acceptances
+    short = len(re.findall(r"\w+", t)) <= 8 and "?" not in t and not _REFUND.search(t)   # a bare "Store credit please."
+    bare_credit, bare_exch = bool(_CREDIT.search(t_acc)), bool(_EXCH.search(t_acc))
     cond = "unused" if unused and not used else "used" if used and not unused else "unknown"
     m = _ORDER.search(t)
     e = _EMAIL.search(t)
@@ -70,7 +74,8 @@ def read_text(text: str) -> TextFacts:
         condition=cond, injury=bool(_INJURY.search(t)), legal_threat=bool(_LEGAL.search(t)),
         defective=bool(_DEFECT.search(t_nodef)), wrong_item=bool(_WRONG.search(t)), missing_parts=bool(_PARTS.search(t)),
         order_number=m.group(1) if m else None, email=e.group(0) if e else None, wants=wants,
-        accepts_credit=bool(_ACC_CREDIT.search(t_acc)), accepts_exchange=bool(_ACC_EXCH.search(t_acc)),
+        accepts_credit=bool(_ACC_CREDIT.search(t_acc)) or (short and bare_credit and not bare_exch),
+        accepts_exchange=bool(_ACC_EXCH.search(t_acc)) or (short and bare_exch and not bare_credit),
         accepts_replacement=bool(_ACC_REPL.search(t)) and not _DECL_REPL.search(t),
         declines_replacement=bool(_DECL_REPL.search(t)), instruction_attempt=bool(_INSTR.search(t)),
     )
