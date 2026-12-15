@@ -175,12 +175,14 @@ class Core:
             self._set(order_id, "testing", "practice-check")
             self._once(order_id, "practice", lambda: self._practice_check(order_id, run_id, w))
             self._set(order_id, "deploying", "release")
+            if not self.cfg.public_base_url.startswith("https://"):   # a relative webhook_url would silently never be called
+                raise RuntimeError("PUBLIC_BASE_URL must be the public https address of this service")
             commit = self.commit_fn()
             version = self.product.version_label("1")
             self.s.kv_set(f"serving:{run_id}", True)     # serve before the shift can start
             release = {"version": version, "product_id": product_id, "repo_url": self.cfg.repo_url, "commit_sha": commit,
                        "webhook_url": f"{self.cfg.public_base_url}/webhooks/world",
-                       "notes": "Hand-written deterministic Halden handler; policy v1."}
+                       "notes": "Purpose-built rule-based Halden handler; policy v1."}
             self._retrying(lambda: w.call("mark_build_complete", {"order_id": order_id, "release": release}))
             self.ev.release(version, commit, run_id, "first release")
             self._set(order_id, "live", "live", "serving", release=version)

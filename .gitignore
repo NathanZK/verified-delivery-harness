@@ -169,3 +169,10 @@ data/
 .env
 .env.*
 *.pem
+
+# keep the example env file tracked (after the broad .env.* rules above)
+!.env.example
+
+# local planning artifacts, not part of the delivered repo
+docs/issues/
+docs/staging/

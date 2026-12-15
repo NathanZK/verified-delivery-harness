@@ -53,6 +53,14 @@ def _is_503(msg: str) -> bool:
     return any(x in msg.lower() for x in ("503", "unavailable", "temporar"))
 
 
+def describe_error(e: BaseException) -> str:
+    """The MCP client wraps HTTP errors in ExceptionGroups: describe every leaf, including HTTP status codes."""
+    if isinstance(e, BaseExceptionGroup):
+        return "; ".join(describe_error(x) for x in e.exceptions)
+    code = getattr(getattr(e, "response", None), "status_code", None)
+    return f"{type(e).__name__}: {e}" + (f" (HTTP {code})" if code else "")
+
+
 def mcp_transport(url: str, timeout: float = 30.0) -> Callable[[str, str, dict], dict]:
     """Production transport: one short MCP session per call (volume is tiny; simpler than pooling)."""
     async def _acall(token, tool, args):
@@ -70,7 +78,7 @@ def mcp_transport(url: str, timeout: float = 30.0) -> Callable[[str, str, dict],
         try:
             res = asyncio.run(asyncio.wait_for(_acall(token, tool, args), timeout))
         except Exception as e:  # network, timeout, protocol: unknown outcome
-            msg = _scrub(f"{type(e).__name__}: {e}", token)
+            msg = _scrub(describe_error(e), token)
             raise (Unavailable if _is_503(msg) else Transient)(msg) from None
         if isinstance(res, dict):
             return res

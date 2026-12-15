@@ -246,13 +246,13 @@ def test_e3_v2_credit_167_20_needs_approval_when_accepted(env):
     assert fw.effects_of("teamchat_request_approval")[0][2]["amount"] == "167.20"
 
 
-def test_e4_replacement_then_declined_refunds_51_95(env):
+def test_e4_replacement_then_declined_goes_to_a_person_not_a_second_payment(env):
     fw, st, desk = env
     fw.add_order("A-1004", "e4@x.com", "2025-12-10", [line("L1", "Headlamp", 45)], shipping="6.95")
     desk.handle_ticket("rq", ticket("T4", "Order A-1004. It arrived cracked."), "2025-12-11T09:00:00Z")
     assert len(fw.effects_of("payments_replacement")) == 1 and refunds(fw) == []
     desk.handle_ticket("rq2", ticket("T4", "No thanks, I don't want a replacement, refund me instead"), "2025-12-11T12:00:00Z")
-    assert [e[2]["amount"] for e in refunds(fw)] == ["51.95"]
+    assert refunds(fw) == []          # the replacement already shipped: paying again would double compensate
 
 
 def test_e4_out_of_stock_goes_straight_to_refund(env):

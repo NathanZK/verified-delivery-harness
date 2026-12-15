@@ -43,6 +43,8 @@ class FakeWorld:
             mode = (self.fail.get(tool) or [None])
             mode = self.fail[tool].pop(0) if self.fail.get(tool) else None
             key = args.get("idempotency_key")
+            if mode == "drop":      # connection lost before the call reached the world: no effect, ambiguous to the caller
+                raise Transient("connection reset")
             if mode == "503":
                 raise Unavailable("503 service unavailable")
             if mode == "refuse":

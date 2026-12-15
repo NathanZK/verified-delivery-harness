@@ -196,6 +196,8 @@ _TEXT = {
 
 def reply_text(d: Decision) -> str:
     body = _TEXT[d.outcome].format(amount=d.amount, extra="")
+    if d.outcome == Outcome.DECLINE and "R4" in d.clauses:
+        body = "This item is final sale and cannot be returned or refunded."
     if d.outcome == Outcome.ASK_CUSTOMER and "R1" in d.clauses:
         body = "Please confirm whether the item is unused and in its original condition."
     if d.needs_approval and d.outcome in (Outcome.REFUND, Outcome.CREDIT):

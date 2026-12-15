@@ -43,7 +43,7 @@ def test_soft_reply_that_stays_uncertain_is_not_resent_every_cycle(env):
     desk.handle_ticket("rq", ticket("T6", "I want to return the stove"), T1)
     for _ in range(5):
         desk.retry_pending()
-    assert len(fw.effects_of("helpdesk_reply")) <= 2
+    assert len(fw.effects_of("helpdesk_reply")) <= 3
 
 
 def test_i1_a_long_helpdesk_outage_does_not_hand_off_a_ticket_whose_refund_is_done(env):

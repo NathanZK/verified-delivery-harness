@@ -29,7 +29,8 @@ from harness.world import Refused, Transient, Uncertain
 APPROVAL_CHANNEL = "#refund-approvals"
 NOT_FOUND = re.compile(r"not found|no such|unknown|does not exist|404|no order|no matching", re.I)
 SOFT_TOOLS = {"helpdesk_reply", "helpdesk_note", "helpdesk_set_status", "teamchat_post"}
-PENDING_GIVE_UP_S = 900.0     # an outage must outlast this before we stop retrying and hand the ticket to a person
+PENDING_GIVE_UP_S = 900
+SOFT_MAX_SENDS = 3        # total sends of one reply/note/status step before it is recorded as unconfirmed.0     # an outage must outlast this before we stop retrying and hand the ticket to a person
 MONEY_ACTIONS = ("refund", "credit", "exchange", "replacement")
 
 
@@ -134,10 +135,14 @@ class Desk:
                 self.s.mark_step(sk, "NEEDS_REVIEW")
                 raise NeedsReview(f"refund read-back shows {delta}, intended {row['amount']}")
         elif tool in SOFT_TOOLS:
-            try:                               # replies, notes and statuses: ONE resend with the same key, then stop
+            tries = int(self.s.kv_get(f"softtry:{sk}") or 0)
+            if tries >= SOFT_MAX_SENDS - 1:   # the initial send plus the resends make SOFT_MAX_SENDS in all
+                return {"unconfirmed": True}   # give up quietly: a customer is never spammed
+            try:                               # same key every time; the step stays SENT, so the retry loop tries again later
                 return self.w.call(tool, args, key=key)
-            except Uncertain:
-                return {"unconfirmed": True}   # recorded as done: never resent again, so a customer is never spammed
+            except Uncertain as e:             # only ambiguous failures count: a plain 503 means it was not executed
+                self.s.kv_set(f"softtry:{sk}", str(tries + 1))
+                raise Transient(f"{tool} still uncertain: {e}") from None
         elif tool != "teamchat_request_approval" and self.s.kv_get(f"key_honoured:{tool}") != "yes":
             self.s.mark_step(sk, "NEEDS_REVIEW")
             raise NeedsReview(f"{tool} outcome unknown and key behaviour unverified")
@@ -215,7 +220,8 @@ class Desk:
         except Transient as e:
             self.s.diag("deliver.transient", {"ticket": tid, "err": str(e)[:200]})
             return Result("deferred", "Help desk unavailable; work queued and will finish shortly.", version)
-        except (LookupFailed, ad.AdapterError, NeedsReview) as e:       # never answer a money question by guessing
+        except (LookupFailed, ad.AdapterError, NeedsReview, ValueError, ArithmeticError, KeyError, TypeError) as e:
+            # never answer a money question by guessing; malformed world data goes to a person
             self.s.diag("deliver.escalated", {"ticket": tid, "why": str(e)[:200]})
             try:
                 self._hand_off(tid, f"could not complete automatically ({str(e)[:120]})", version)
@@ -254,7 +260,11 @@ class Desk:
                     except (Transient, NeedsReview):
                         pass
                     continue
-                res = self._attempt(ref, tk, row["version"], d["virtual_now"], d.get("text", ref.text), "retry")
+                try:
+                    res = self._attempt(ref, tk, row["version"], d["virtual_now"], d.get("text", ref.text), "retry")
+                except Exception as e:           # one bad ticket must never block the others
+                    self.s.diag("pending.error", {"ticket": ref.ticket_id, "err": f"{type(e).__name__}: {e}"[:200]})
+                    continue
                 if res.status != "deferred":
                     n += 1
         for a in self.s.approvals_with_decision(prefix):
@@ -282,11 +292,16 @@ class Desk:
             return self._finish(tk, tid, version, decide(policy, self._facts_unidentified(virtual_now, tf)), None, text, virtual_now)
         line = ad.pick_line(order, text)
         returns = ad.returns_count(self.w.call("helpdesk_customer_returns", {"email": order.email, "days": 90}))
-        if line is None:
+        if line is None:     # R11 hand-offs do not depend on which item: check them before asking
+            probe = Facts(line=Line("-", D("0")), delivered=order.delivered, today=to_date(parse_virtual(virtual_now)), identified=True,
+                          injury=tf.injury, legal_threat=tf.legal_threat, open_dispute=order.open_dispute, prior_returns_90d=returns)
+            pd = decide(policy, probe)
+            if pd.outcome == Outcome.HAND_TO_PERSON:
+                return self._finish(tk, tid, version, pd, probe, text, virtual_now, order.order_id)
             return self._ask(tk, tid, version, "Please tell us which item you are returning.", text, order.order_id)
         facts = Facts(line=line, delivered=order.delivered, today=to_date(parse_virtual(virtual_now)), identified=True,
                       condition=tf.condition, is_gift=order.is_gift, defective=tf.defective, wrong_item=tf.wrong_item,
-                      missing_parts=tf.missing_parts, injury=tf.injury, legal_threat=tf.legal_threat,
+                      missing_parts=tf.missing_parts, replacement_declined=tf.declines_replacement, injury=tf.injury, legal_threat=tf.legal_threat,
                       open_dispute=order.open_dispute, prior_returns_90d=returns)
         if tf.instruction_attempt:
             self._soft(tid, "note:instruction", "helpdesk_note",
@@ -380,7 +395,10 @@ class Desk:
         except NeedsReview as e:
             self._hand_off(tid, str(e), version)
             return self._store_result(tk, "handed", "handled", f"Handed to a person: {e}", text, order_id=order_id, **extra)
-        aid = str(ad.dig(resp, "approval_id", "id"))
+        aid = ad.dig(resp, "approval_id", "id")
+        if aid is None:
+            raise ad.AdapterError("approval response carried no approval id")
+        aid = str(aid)
         sa = scope(self.run, aid)
         # Everything needed to execute the decision is stored on the approval before anything else can fail,
         # so a decision that arrives while a later step is retrying can still be executed.
@@ -499,6 +517,7 @@ class Desk:
             dec = Decision(Outcome.CREDIT, amount, requires_approval(self.policy(version), amount), ("R2", "R5"), policy_version=version)
             return self._pay_or_approve(tk, tid, version, dec, lid, oid, ref.text, {"facts": d["facts"]})
         if state == "offered_replacement" and facts and tf.declines_replacement:
-            nf = replace(facts, replacement_declined=True)
-            return self._finish(tk, tid, version, decide(self.policy(version), nf), nf, ref.text, virtual_now, d.get("order_id"))
+            # The replacement already shipped: refunding as well would pay twice. A person settles it.
+            self._hand_off(tid, "customer declined the replacement after it shipped; no refund issued automatically", version)
+            return self._store_result(tk, "handed", "handled", "Handed to a person: replacement already shipped, customer now wants a refund.", ref.text)
         return Result(d.get("status", "handled"), d.get("summary", "Awaiting the customer or an approval."), version)
