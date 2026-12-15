@@ -21,6 +21,8 @@ class FakeWorld:
         self._n = 0
         self._lock = threading.Lock()
         self.stock_out = False
+        self.view_hook = lambda: None
+        self.on_factory = lambda tool, a: None
 
     # -- data ---------------------------------------------------------------------------
     def add_order(self, order_id, email, delivered, lines, shipping="0", gift=False, dispute=False, returns=0):
@@ -56,6 +58,18 @@ class FakeWorld:
             return resp
 
     def _apply(self, tool, a):
+        if tool == "__list_tools__":
+            return {"tools": {"payments_refund": {}, "helpdesk_reply": {}}}
+        if tool == "view":
+            self.view_hook()
+            return {"phase": "build", "people": [{"id": p, "name": p} for p in ("rosa", "tomas", "ivy", "sam")]}
+        if tool == "ask_person":
+            self.effects.append((tool, None, dict(a)))
+            return {"reply": f"answer from {a['persona_id']}"}
+        if tool in ("mark_build_complete", "report_change_live", "practice_reset"):
+            self.effects.append((tool, None, dict(a)))
+            self.on_factory(tool, a)
+            return {"order_id": a.get("order_id"), "version": (a.get("release") or a).get("version"), "seq": 1, "repeat": False}
         if tool == "payments_get_order":
             o = self.orders.get(a["order_id"])
             if o is None:

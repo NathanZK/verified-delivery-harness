@@ -275,3 +275,32 @@ def test_unreadable_payload_is_rejected_not_crashed(env):
     fw, st, desk = env
     assert desk.handle_ticket("rq", {"weird": True}, T1).status == "rejected"
     assert fw.effects == [] and st.diags("payload.unreadable")
+
+
+def test_crash_between_money_and_reply_resumes_without_repeating_money(env):
+    fw, st, desk = env
+    orig = desk.w.transport
+    boom = {"n": 0}
+    def crashy(token, tool, args):
+        if tool == "helpdesk_reply" and boom["n"] == 0:
+            boom["n"] += 1
+            raise RuntimeError("process died")
+        return orig(token, tool, args)
+    desk.w.transport = crashy
+    with pytest.raises(RuntimeError):
+        desk.handle_ticket("rq", ticket("T1", "Order A-1001. Tags on, too big, wants money back."), T1)
+    assert len(refunds(fw)) == 1
+    restarted = Desk(st, fw.pair(), "run1")                  # a new process on the same database
+    assert restarted.retry_pending() == 1
+    assert len(refunds(fw)) == 1
+    assert fw.effects_of("helpdesk_set_status")[-1][2]["status"] == "solved"
+
+
+def test_every_decision_emits_world_call_evidence(env):
+    fw, st, desk = env
+    seen = []
+    desk.emit = seen.append
+    desk.handle_ticket("rq", ticket("T1", "Order A-1001. Tags on, too big, wants money back."), T1)
+    rec = seen[-1]
+    assert rec["ticket"] == "T1" and {c["action"] for c in rec["world_calls"]} >= {"refund", "reply:done"}
+    assert all(c["idempotency_key"] and c["state"] == "DONE" for c in rec["world_calls"])

@@ -52,14 +52,18 @@ def mcp_transport(url: str, timeout: float = 30.0) -> Callable[[str, str, dict],
         async with streamablehttp_client(url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout) as (r, w, _):
             async with ClientSession(r, w) as session:
                 await session.initialize()
-                res = await session.call_tool(tool, args)
-                return res
+                if tool == "__list_tools__":
+                    listed = await session.list_tools()
+                    return {"tools": {t.name: t.inputSchema for t in listed.tools}}
+                return await session.call_tool(tool, args)
 
     def call(token, tool, args):
         try:
             res = asyncio.run(asyncio.wait_for(_acall(token, tool, args), timeout))
         except Exception as e:  # network, timeout, protocol: unknown outcome
             raise Transient(_scrub(f"{type(e).__name__}: {e}", token)) from None
+        if isinstance(res, dict):
+            return res
         text = "".join(getattr(c, "text", "") for c in (res.content or []))
         data = getattr(res, "structuredContent", None)
         if data is None:

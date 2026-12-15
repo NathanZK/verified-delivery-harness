@@ -158,13 +158,17 @@ class Desk:
             except ValueError:
                 when = virtual_now
             version = self.s.pin_ticket(tk, self.s.version_for(when), when)
+            # Persist what is needed to resume before doing anything: a crash leaves a 'pending' ticket that
+            # retry_pending() finishes (every step is idempotent, so resuming never repeats an effect).
+            self.s.update_ticket(tk, state="pending", data={"payload": payload, "virtual_now": virtual_now,
+                                                             "text": ref.text, "last_hash": "", "attempts": 0})
             try:
-                return self._process_new(ref, tk, version, virtual_now, ref.text)
+                res = self._process_new(ref, tk, version, virtual_now, ref.text)
             except Transient as e:
-                self.s.update_ticket(tk, state="pending", data={"payload": payload, "virtual_now": virtual_now,
-                                                                 "text": ref.text, "last_hash": ""})
                 self.s.diag("deliver.transient", {"ticket": ref.ticket_id, "err": str(e)[:200]})
                 return Result("deferred", "Help desk unavailable; work queued and will finish shortly.", version)
+            self._emit_steps(ref.ticket_id, request_id, res)
+            return res
 
     def retry_pending(self) -> int:
         n = 0
@@ -175,14 +179,28 @@ class Desk:
             d = row["data"]
             try:
                 ref = ad.ticket_from_payload(d["payload"])
-            except ad.AdapterError:
+            except (ad.AdapterError, KeyError):
                 continue
             with self._lock(tk):
+                d["attempts"] = d.get("attempts", 0) + 1
+                self.s.update_ticket(tk, data=d)
+                if d["attempts"] > 6:
+                    self.s.diag("pending.gave_up", {"ticket": ref.ticket_id})
+                    self.s.update_ticket(tk, state="handed")
+                    continue
                 try:
                     self._process_new(ref, tk, row["version"], d["virtual_now"], d["text"]); n += 1
                 except Transient:
                     pass
+                except Exception as e:
+                    self.s.diag("pending.error", {"ticket": ref.ticket_id, "err": f"{type(e).__name__}: {e}"[:200]})
         return n
+
+    def _emit_steps(self, ticket_id, request_id, res):
+        rows = self.s.db.execute("SELECT action, state, key, amount FROM steps WHERE ticket=? ORDER BY at", (ticket_id,)).fetchall()
+        self.emit({"ticket": ticket_id, "request_id": request_id, "outcome": res.summary, "status": res.status,
+                   "world_calls": [{"action": r["action"], "state": r["state"], "idempotency_key": r["key"], "amount": r["amount"]}
+                                   for r in rows]})
 
     def _process_new(self, ref, tk, version, virtual_now, text) -> Result:
         tid, policy = ref.ticket_id, self.policy(version)
