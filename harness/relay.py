@@ -115,6 +115,7 @@ class Item:
     body: str | None = None
     headers: dict = field(default_factory=dict)
     delivery: Any = None
+    raw: dict = field(default_factory=dict)          # the (unwrapped) item, for webhook extraction
 
 
 def _path(d: Any, dotted: str) -> Any:
@@ -165,7 +166,68 @@ def parse_item(raw: Any) -> Item:
     h = raw.get("headers")
     it.headers = h if isinstance(h, dict) else {}
     it.delivery = raw.get("delivery")
+    it.raw = raw
     return it
+
+
+# ---- webhook items ----------------------------------------------------------------------------------
+WEBHOOK_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")      # webhook_id pattern from the relay's run_webhook_send schema
+
+
+def _as_obj(v: Any) -> dict | None:
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            return None
+    return v if isinstance(v, dict) else None
+
+
+def _complete_event(e: Any) -> dict | None:
+    """{type, timestamp, data} with a non-empty string type and an object `data` (timestamp optional, a string if present)."""
+    if not isinstance(e, dict):
+        return None
+    t, d, ts = e.get("type"), e.get("data"), e.get("timestamp")
+    if not (isinstance(t, str) and t and len(t) <= 64 and isinstance(d, dict) and (ts is None or isinstance(ts, str))):
+        return None
+    return {"type": t, **({"timestamp": ts} if ts is not None else {}), "data": d}
+
+
+@dataclass
+class WebhookEvent:
+    body: str                 # JSON text of the event, as core.accept_webhook stores it
+    webhook_id: str
+
+
+def extract_webhook(it: Item) -> WebhookEvent | None:
+    """The event carried by a `webhook` item, or None when no supported shape holds a complete one.
+    Earlier shapes first (top-level body/payload/event/data with a `type`), then the event inside `args` (whole, or as
+    args.body / args.payload / args.event), then a top-level `type` + `data` beside the item's own `kind`.
+    Shapes added after the first live contact must carry an object `data`; the earlier ones keep their original leniency."""
+    raw, args = it.raw if isinstance(it.raw, dict) else {}, {}
+    if isinstance(raw.get("args"), dict):
+        args = raw["args"]
+    body, newer = None, False
+    legacy = _as_obj(it.body)
+    if legacy and legacy.get("type"):
+        body = it.body
+    if body is None:
+        newer = True
+        cands = [_as_obj(args.get(k)) for k in ("body", "payload", "event")] + [args if args.get("type") else None]
+        if raw.get("kind") and raw.get("type") and raw.get("type") != raw.get("kind"):
+            cands.append({"type": raw.get("type"), "timestamp": raw.get("timestamp"), "data": raw.get("data")})
+        ev = next((c for c in map(_complete_event, cands) if c), None)
+        if ev is None:
+            return None
+        body = json.dumps(ev)
+    # Earlier shapes: the top-level webhook-id header, else the message id (unchanged). Newer shapes also look in args.headers,
+    # then in an args.webhook_id / top-level webhook_id envelope field, before the message id.
+    headers = {**(args.get("headers") if newer and isinstance(args.get("headers"), dict) else {}), **it.headers}
+    wid = next((str(v) for k, v in headers.items() if str(k).lower() == "webhook-id" and v), None)
+    for src in ((args.get("webhook_id"), raw.get("webhook_id")) if newer else ()):
+        if wid is None and isinstance(src, str) and WEBHOOK_ID.match(src):
+            wid = src
+    return WebhookEvent(body, wid or it.message_id)
 
 
 def _deadline_wall(raw: Any) -> float | None:
@@ -810,17 +872,14 @@ class RelayRunner:
         raise HandlerError("unknown_tool", "unknown tool")
 
     def _webhook(self, it: Item):
-        try:
-            ev = json.loads(it.body or "")
-        except ValueError:
-            ev = None
-        if not isinstance(ev, dict) or not ev.get("type"):
-            self._diag("relay.webhook_bad_body", {"message_id": it.message_id, "body": (it.body or "")[:500]})
+        w = extract_webhook(it)
+        if w is None:
+            self._diag("relay.webhook_bad_body", {"message_id": it.message_id, "body": (it.body or "")[:500], "keys": sorted(it.raw)[:30],
+                                                  "args_keys": sorted(it.raw.get("args") or {})[:30] if isinstance(it.raw.get("args"), dict) else None})
             raise HandlerError("bad_webhook_body", "webhook body is not JSON with a type")
         run = self.s.kv_get(ACTIVE)
         if not run:
-            self._diag("relay.webhook_no_run", {"message_id": it.message_id, "type": ev.get("type")})
+            self._diag("relay.webhook_no_run", {"message_id": it.message_id, "type": (_as_obj(w.body) or {}).get("type")})
             raise HandlerError("no_active_run", "no active run")
-        wid = next((v for k, v in it.headers.items() if str(k).lower() == "webhook-id" and v), None) or it.message_id
-        self.core.accept_webhook(str(wid), run, it.body)
+        self.core.accept_webhook(w.webhook_id, run, w.body)
         return {"ok": True}
