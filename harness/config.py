@@ -1,0 +1,32 @@
+"""Runtime configuration from the environment. Secrets live only in the environment, never in git."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+
+@dataclass
+class Config:
+    signing_secret: str = ""            # endpoint registration secret (whsec_...), for calls from Sim Hours to us
+    public_base_url: str = ""           # public https address, used to build the release webhook_url
+    db_path: str = "data/harness.db"
+    evidence_dir: str = "."             # deliveries/, conversations/, mold/, RELEASES.md are written under here
+    repo_dir: str = "."                 # git repository whose HEAD is reported as commit_sha
+    repo_url: str = ""
+    name: str = "halden-delivery-harness"
+    version: str = "1.0.0"
+    deliver_budget_s: float = 45.0
+    webhook_wait_s: float = 8.0
+    port: int = 8000
+    retry_base_s: float = 1.0           # backoff base for mark_build_complete / report_change_live
+    change_deadline_s: float = 600.0
+    allow_schema_mismatch: bool = False
+
+    @classmethod
+    def from_env(cls) -> "Config":
+        e = os.environ
+        return cls(
+            signing_secret=e.get("HARNESS_SIGNING_SECRET", ""), public_base_url=e.get("PUBLIC_BASE_URL", "").rstrip("/"),
+            db_path=e.get("HARNESS_DB", "data/harness.db"), evidence_dir=e.get("EVIDENCE_DIR", "."),
+            repo_dir=e.get("REPO_DIR", "."), repo_url=e.get("REPO_URL", ""), port=int(e.get("PORT", "8000")),
+            allow_schema_mismatch=e.get("ALLOW_SCHEMA_MISMATCH") == "1")
