@@ -155,3 +155,17 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# --- Python / harness runtime (added) ---
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+*.db
+*.db-wal
+*.db-shm
+data/
+.env
+.env.*
+*.pem
