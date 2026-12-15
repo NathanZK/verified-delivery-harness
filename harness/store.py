@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS orphans(approval_id TEXT PRIMARY KEY, decision TEXT, 
 CREATE TABLE IF NOT EXISTS events(kind TEXT, event_id TEXT, PRIMARY KEY(kind, event_id));
 CREATE TABLE IF NOT EXISTS webhook_events(msg_id TEXT PRIMARY KEY, body TEXT, processed INT DEFAULT 0, at REAL);
 CREATE TABLE IF NOT EXISTS diagnostics(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, payload TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS ops(op_key TEXT PRIMARY KEY, run TEXT, order_id TEXT, line_id TEXT, action TEXT,
+  ticket TEXT, state TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -163,12 +165,29 @@ class Store:
         with self._lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM steps WHERE state IN ('INTENT','SENT')")]
 
+    # -- business operations: one holder per (order, line, action family), whatever the ticket ------
+    def claim_op(self, op_key, run, order_id, line_id, action, ticket) -> tuple[str, str]:
+        """Claim the operation for `ticket`. Returns (holder ticket, state); the holder is `ticket` itself on a fresh or repeated claim."""
+        with self._lock:
+            self._insert_ignore("INSERT OR IGNORE INTO ops(op_key,run,order_id,line_id,action,ticket,state,at) VALUES(?,?,?,?,?,?, 'active', ?)",
+                                (op_key, run, order_id, line_id, action, ticket, time.time()))
+            r = self._one("SELECT ticket, state FROM ops WHERE op_key=?", (op_key,))
+            return r["ticket"], r["state"]
+
+    def finish_op(self, op_key, state="done"):
+        with self._lock:
+            self.db.execute("UPDATE ops SET state=? WHERE op_key=?", (state, op_key))
+
     # -- policy schedule ------------------------------------------------------------------
     def add_policy_change(self, effective_from, version, params, order_id=None, run_id="") -> bool:
         with self._lock:
             return self._insert_ignore(
                 "INSERT OR IGNORE INTO policy_schedule(order_id, run_id, effective_from, version, params) VALUES(?,?,?,?,?)",
                 (order_id, run_id, effective_from, version, json.dumps(params)))
+
+    def update_policy_params(self, order_id, params) -> bool:
+        with self._lock:
+            return self.db.execute("UPDATE policy_schedule SET params=? WHERE order_id=?", (json.dumps(params), order_id)).rowcount == 1
 
     def version_for(self, virtual_time, run_id="") -> str:
         t = parse_virtual(virtual_time)
@@ -191,6 +210,10 @@ class Store:
         with self._lock:
             self._insert_ignore("INSERT OR IGNORE INTO tickets(ticket, version, opened) VALUES(?,?,?)", (ticket, version, opened))
             return self._one("SELECT version FROM tickets WHERE ticket=?", (ticket,))["version"]
+
+    def set_ticket_version(self, ticket, version):
+        with self._lock:
+            self.db.execute("UPDATE tickets SET version=? WHERE ticket=?", (version, ticket))
 
     def get_ticket(self, ticket):
         with self._lock:
@@ -230,7 +253,11 @@ class Store:
         with self._lock:
             a = self._one("SELECT * FROM approvals WHERE approval_id=?", (approval_id,))
             if a is None:
-                self.db.execute("INSERT OR REPLACE INTO orphans(approval_id, decision, amount) VALUES(?,?,?)", (approval_id, decision, amount))
+                first = self._one("SELECT decision, amount FROM orphans WHERE approval_id=?", (approval_id,))
+                if first and (first["decision"], first["amount"]) != (decision, amount):    # first decision wins
+                    self.diag("approval.orphan_conflict", {"approval": approval_id, "kept": [first["decision"], first["amount"]],
+                                                           "ignored": [decision, amount]})
+                self.db.execute("INSERT OR IGNORE INTO orphans(approval_id, decision, amount) VALUES(?,?,?)", (approval_id, decision, amount))
                 return "orphan"
             if a["decision"] is None:
                 self.db.execute("UPDATE approvals SET decision=?, decided_amount=? WHERE approval_id=?", (decision, amount, approval_id))

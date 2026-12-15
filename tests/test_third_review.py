@@ -30,24 +30,25 @@ def test_b1_reply_and_status_survive_an_outage_that_looks_uncertain(env):
 
 def test_i2_first_message_that_declines_the_replacement_is_honoured(env):
     fw, st, desk = env
-    fw.add_order("A-1004", "e4@x.com", "2025-12-10", [line("L1", "Headlamp", 45)], shipping="6.95")
+    fw.add_order("A-1004", "e4@x.com", "2025-12-10", [line("L1", "Headlamp", 4500)], shipping=695)
     desk.handle_ticket("rq", ticket("T4", "Order A-1004. It arrived cracked. I don't want a replacement, refund me instead."),
                        "2025-12-11T09:00:00Z")
     assert fw.effects_of("payments_replacement") == []
-    assert [e[2]["amount"] for e in refunds(fw)] == ["51.95"]
+    assert [e[2]["amount"] for e in refunds(fw)] == [5195]
 
 
-def test_i1_declining_after_the_replacement_shipped_never_refunds_as_well(env):
+def test_i1_declining_after_the_replacement_refunds_once_without_a_second_replacement(env):
     fw, st, desk = env
-    fw.add_order("A-1004", "e4@x.com", "2025-12-10", [line("L1", "Headlamp", 45)], shipping="6.95")
+    fw.add_order("A-1004", "e4@x.com", "2025-12-10", [line("L1", "Headlamp", 4500)], shipping=695)
     desk.handle_ticket("rq", ticket("T4", "Order A-1004. It arrived cracked."), "2025-12-11T09:00:00Z")
     desk.handle_ticket("rq2", ticket("T4", "No thanks, I don't want a replacement, refund me instead"), "2025-12-11T12:00:00Z")
-    assert len(fw.effects_of("payments_replacement")) == 1 and refunds(fw) == []
-    assert st.get_ticket(scope("run1", "T4"))["state"] == "handed"
+    assert len(fw.effects_of("payments_replacement")) == 1 and len(fw.effects_of("payments_label")) == 1
+    assert [e[2]["amount"] for e in refunds(fw)] == [5195]          # E4: $45 + $6.95 shipping
+    assert st.get_ticket(scope("run1", "T4"))["state"] == "decided"
 
 
 def _two_line_order(fw):
-    fw.add_order("A-1010", "m@x.com", "2025-12-05", [line("L1", "Stove", 100), line("L2", "Tent", 200)])
+    fw.add_order("A-1010", "m@x.com", "2025-12-05", [line("L1", "Stove", 10000), line("L2", "Tent", 20000)])
 
 
 def test_i3_injury_on_a_multi_line_order_escalates_before_asking_which_item(env):
@@ -59,24 +60,24 @@ def test_i3_injury_on_a_multi_line_order_escalates_before_asking_which_item(env)
 
 def test_i3_four_prior_returns_on_a_multi_line_order_escalate(env):
     fw, st, desk = env
-    fw.add_order("A-1011", "r@x.com", "2025-12-05", [line("L1", "Stove", 100), line("L2", "Tent", 200)], returns=4)
+    fw.add_order("A-1011", "r@x.com", "2025-12-05", [line("L1", "Stove", 10000), line("L2", "Tent", 20000)], returns=4)
     desk.handle_ticket("rq", ticket("T9", "Order A-1011. I want to return something."), T1)
     assert st.get_ticket(scope("run1", "T9"))["state"] == "handed"
 
 
 def test_i4_refusing_store_credit_is_not_acceptance(env):
     fw, st, desk = env
-    fw.add_order("A-1003", "e3@x.com", "2025-10-20", [line("L1", "Hiking boots", 160)])
+    fw.add_order("A-1003", "e3@x.com", "2025-10-20", [line("L1", "Hiking boots", 16000)])
     desk.handle_ticket("rq", ticket("T3", "Order A-1003. Unworn boots, wants a refund."), T1)
     for said in ("I don't want store credit, I want my money back", "I want a refund, not credit.", "no credit please"):
         r = desk.handle_ticket("rq" + said[:4], ticket("T3", said), T2)
         assert fw.effects_of("payments_credit") == [], said
-    assert st.get_ticket(scope("run1", "T3"))["state"] == "offered"
+    assert st.get_ticket(scope("run1", "T3"))["state"] == "handed"    # a refusal is never an acceptance; a person takes it
 
 
 def test_i6_a_malformed_world_date_escalates_instead_of_wedging_the_retry_loop(env):
     fw, st, desk = env
-    fw.add_order("A-1012", "d@x.com", "12/01/2025", [line("L1", "Stove", 100)])
+    fw.add_order("A-1012", "d@x.com", "12/01/2025", [line("L1", "Stove", 10000)])
     r = desk.handle_ticket("rq", ticket("TA", "Order A-1012. unused"), T1)
     assert r.status == "handled" and st.get_ticket(scope("run1", "TA"))["state"] == "handed"
 

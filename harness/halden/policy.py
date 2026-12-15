@@ -37,7 +37,7 @@ class Outcome(str, Enum):
 class Policy:
     version: str
     approval_limit: D
-    approval_at_or_above: bool  # v1: strictly above; v2: owner instruction, at or above
+    approval_at_or_above: bool  # False: strictly above the limit needs approval; True: at or above (only when confirmed)
     base_days: int = 30
     holiday: tuple[date, date] | None = None
     holiday_days: int = 45
@@ -47,9 +47,10 @@ class Policy:
 V1 = Policy("1", D("250"), False)
 
 
-def policy_v2(year: int) -> Policy:
+def policy_v2(year: int, inclusive: bool = False) -> Policy:
     # DEFAULT: the holiday window is Nov 15 - Dec 31 of the change order's year.
-    return Policy("2", D("150"), True, holiday=(date(year, 11, 15), date(year, 12, 31)),
+    # inclusive: True only when finance confirmed that exactly $150 needs approval; the default follows v1 (strictly above).
+    return Policy("2", D("150"), inclusive, holiday=(date(year, 11, 15), date(year, 12, 31)),
                   late_bonus=D("0.10"))
 
 

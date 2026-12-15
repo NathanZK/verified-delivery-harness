@@ -26,16 +26,23 @@ from harness.store import Store, prefix_match, scope
 from harness.vtime import parse_virtual, to_date
 from harness.world import Refused, Transient, Uncertain
 
-APPROVAL_CHANNEL = "#refund-approvals"
+APPROVAL_CHANNEL = "refund-approvals"
+PRACTICE_APPROVAL_CENTS = 100   # amount of the build-phase practice approval (product.practice)
 NOT_FOUND = re.compile(r"not found|no such|unknown|does not exist|404|no order|no matching", re.I)
 SOFT_TOOLS = {"helpdesk_reply", "helpdesk_note", "helpdesk_set_status", "teamchat_post"}
 PENDING_GIVE_UP_S = 900
 SOFT_MAX_SENDS = 3        # total sends of one reply/note/status step before it is recorded as unconfirmed.0     # an outage must outlast this before we stop retrying and hand the ticket to a person
 MONEY_ACTIONS = ("refund", "credit", "exchange", "replacement")
+UNCERTAIN_MAX_RESENDS = 3   # uncertain resends of one money step before a person takes over
+FAMILY = {"refund": "money", "credit": "money", "replacement": "replacement", "label": "replacement", "exchange": "exchange"}
 
 
 class NeedsReview(Exception):
     """A money step whose outcome cannot be established: hand the ticket to a person."""
+
+
+class TextUnavailable(Exception):
+    """The help desk gave a definite refusal, or an empty message: the ticket text can never be read."""
 
 
 class LookupFailed(Exception):
@@ -87,7 +94,7 @@ class Desk:
     def policy(self, version: str) -> Policy:
         if version == "2":
             params = self.s.policy_params("2", self.run) or {}
-            return policy_v2(int(params.get("year", 2025)))
+            return policy_v2(int(params.get("year", 2025)), inclusive=params.get("approval_inclusive") is True)
         return V1
 
     def _key(self, ticket, line, action) -> str:
@@ -143,14 +150,31 @@ class Desk:
             except Uncertain as e:             # only ambiguous failures count: a plain 503 means it was not executed
                 self.s.kv_set(f"softtry:{sk}", str(tries + 1))
                 raise Transient(f"{tool} still uncertain: {e}") from None
-        elif tool != "teamchat_request_approval" and self.s.kv_get(f"key_honoured:{tool}") != "yes":
-            self.s.mark_step(sk, "NEEDS_REVIEW")
-            raise NeedsReview(f"{tool} outcome unknown and key behaviour unverified")
+        # Every mutating call carries an idempotency key, so resending with the SAME key is safe; a lost response never means "failed".
         try:
             return self.w.call(tool, args, key=key)
-        except Uncertain:
-            self.s.mark_step(sk, "NEEDS_REVIEW")
-            raise NeedsReview(f"{tool} still uncertain") from None
+        except Uncertain as e:
+            n = int(self.s.kv_get(f"uncertain:{sk}") or 0) + 1
+            self.s.kv_set(f"uncertain:{sk}", n)
+            if n >= UNCERTAIN_MAX_RESENDS:
+                self.s.mark_step(sk, "NEEDS_REVIEW")
+                raise NeedsReview(f"{tool} still uncertain after {n} resends") from None
+            raise Transient(f"{tool} still uncertain: {e}") from None   # step stays SENT; retry_pending tries again
+
+    def _claim(self, tk, order_id, line_id, family) -> str | None:
+        """Claim (order, line, action family) for this ticket. None when this ticket may proceed, else the holding ticket."""
+        op = scope(self.run, json.dumps([order_id, line_id, family]))
+        holder, _ = self.s.claim_op(op, self.run, str(order_id), str(line_id), family, tk)
+        return None if holder == tk else holder
+
+    def _finish_op(self, order_id, line_id, family):
+        self.s.finish_op(scope(self.run, json.dumps([order_id, line_id, family])), "done")
+
+    def _duplicate(self, tk, tid, version, order_id, family, text, extra) -> Result:
+        why = f"another ticket already has {family} for this item"
+        self.s.diag("duplicate.blocked", {"ticket": tid, "order": order_id, "family": family})
+        self._hand_off(tid, why, version)
+        return self._store_result(tk, "handed", "handled", f"Handed to a person: {why}.", text, order_id=order_id, **extra)
 
     def _soft(self, ticket, step_name, tool, args, version=""):
         """Reply / note / status: keyed per workflow step so a second reply is never swallowed."""
@@ -165,17 +189,56 @@ class Desk:
         self._soft(tid, "status:handoff", "helpdesk_set_status", {"ticket_id": tid, "status": "with_person"}, version)
 
     # ---- tickets ------------------------------------------------------------------------
-    def _complete_ref(self, ref: ad.TicketRef) -> ad.TicketRef:
-        """A payload that carries only an id: fetch the ticket text from the help desk."""
+    def _fetch(self, ref: ad.TicketRef) -> ad.TicketRef:
+        """A payload that carries only ids: fetch the text from the help desk. Transient propagates: never decide on a missing message."""
         if ref.text.strip():
             return ref
         try:
-            got = self.w.call("helpdesk_get_ticket", {"ticket_id": ref.ticket_id})
-            f = ad.ticket_from_payload(got if ("ticket" in got or "id" in got) else {"ticket": {**got, "id": ref.ticket_id}})
-            return replace(f, ticket_id=ref.ticket_id, order_number=ref.order_number or f.order_number,
-                           email=ref.email or f.email, opened=ref.opened or f.opened)
-        except (Refused, ad.AdapterError):
-            return ref
+            f = ad.ticket_from_get(self.w.call("helpdesk_get_ticket", {"ticket_id": ref.ticket_id}), ref.ticket_id)
+        except (Refused, ad.AdapterError) as e:
+            self.s.diag("ticket.fetch_failed", {"ticket": ref.ticket_id, "err": str(e)[:200]})
+            raise TextUnavailable(str(e)[:100]) from None
+        if not f.text.strip():
+            self.s.diag("ticket.fetch_failed", {"ticket": ref.ticket_id, "err": "empty text"})
+            raise TextUnavailable("empty text")
+        return replace(f, order_number=ref.order_number or f.order_number, email=ref.email or f.email, opened=ref.opened or f.opened)
+
+    def _version(self, ref, virtual_now) -> str:
+        when = ref.opened or virtual_now
+        try:
+            parse_virtual(when)
+        except ValueError:
+            when = virtual_now
+        return self.s.version_for(when, self.run)
+
+    def _load_ref(self, d) -> ad.TicketRef:
+        ref, f = ad.ticket_from_payload(d["payload"]), d.get("fetched") or {}
+        return replace(ref, text=d.get("text", ref.text), email=ref.email or f.get("email"),
+                       order_number=ref.order_number or f.get("order_number"), opened=ref.opened or f.get("opened"))
+
+    def _resume_fetch(self, tk, row, version) -> Result | None:
+        """A pending ticket still missing its text: fetch it. A Result (deferred) when the help desk is still down, else None."""
+        d = row["data"]
+        if not d.get("needs_fetch"):
+            return None
+        try:
+            f = self._fetch(ad.ticket_from_payload(d["payload"]))
+        except Transient as e:
+            self.s.diag("deliver.transient", {"ticket": self._tid(tk), "err": str(e)[:200]})
+            return Result("deferred", "Help desk unavailable; ticket text will be fetched shortly.", version)
+        except TextUnavailable:
+            return self._unreadable(tk, self._tid(tk), version)
+        d.update(text=f.text, fetched={"email": f.email, "order_number": f.order_number, "opened": f.opened})
+        d.pop("needs_fetch", None)
+        self.s.update_ticket(tk, data=d)
+        self.s.set_ticket_version(tk, self._version(f, d["virtual_now"]))
+        row["data"], row["version"] = d, self.s.get_ticket(tk)["version"]
+        return None
+
+    def _unreadable(self, tk, tid, version) -> Result:
+        """No readable message: never ask R1 or decide on nothing; a person takes it."""
+        self._hand_off(tid, "ticket text unavailable", version)
+        return self._store_result(tk, "handed", "handled", "Handed to a person: ticket text unavailable.", "")
 
     def handle_ticket(self, request_id: str, payload: dict, virtual_now: str) -> Result:
         try:
@@ -187,36 +250,60 @@ class Desk:
         with self._lock(tk):
             row = self.s.get_ticket(tk)
             if row and row["state"] == "pending":       # a retry, or a message that arrived while we were still working
+                if (early := self._resume_fetch(tk, row, row["version"])) is not None:
+                    return early
+                try:
+                    ref = self._fetch(ref)
+                except (Transient, TextUnavailable):    # cannot read a possible new message right now: keep what we have
+                    pass
                 d = row["data"]; text = d.get("text", "")
-                if ref.text and ref.text not in text:
+                if ref.text and ref.text not in text and not d.get("resume_followup"):
                     text = (text + "\n" + ref.text).strip(); d["text"] = text
                     self.s.update_ticket(tk, data=d)
-                return self._attempt(ad.ticket_from_payload(d["payload"]), tk, row["version"], d["virtual_now"], text, request_id)
+                return self._attempt(self._load_ref(d), tk, row["version"], d["virtual_now"], text, request_id)
+            try:
+                ref = self._fetch(ref)
+            except Transient as e:
+                if row and row["state"] != "":          # a re-delivery we cannot read yet: change nothing
+                    return Result("deferred", "Help desk unavailable; try again shortly.", row["version"])
+                self.s.diag("deliver.transient", {"ticket": ref.ticket_id, "err": str(e)[:200]})
+                version = self.s.pin_ticket(tk, self._version(ref, virtual_now), virtual_now)
+                self.s.update_ticket(tk, state="pending", data={"payload": payload, "virtual_now": virtual_now, "text": "",
+                                                                 "last_hash": "", "attempts": 0, "needs_fetch": True})
+                return Result("deferred", "Help desk unavailable; ticket text will be fetched shortly.", version)
+            except TextUnavailable:
+                if row and row["state"] != "":          # a re-delivery we cannot read: change nothing
+                    return self._result_from_ticket(tk)
+                version = self.s.pin_ticket(tk, self._version(ref, virtual_now), ref.opened or virtual_now)
+                self.s.update_ticket(tk, state="pending", data={"payload": payload, "virtual_now": virtual_now, "text": "",
+                                                                 "last_hash": "", "attempts": 0})
+                return self._unreadable(tk, ref.ticket_id, version)
             if row and row["state"] != "":
-                if row["data"].get("last_hash") == _h(ref.text):
-                    d = row["data"]
+                d = row["data"]
+                if _h(ref.text) in {d.get("last_hash"), *d.get("seen", ())}:
                     return Result(d.get("status", "handled"), d.get("summary", "Already handled."), row["version"], tuple(d.get("clauses", ())))
-                return self._followup(ref, tk, row, virtual_now)
-            try:
-                ref = self._complete_ref(ref)
-            except Transient:
-                pass
-            when = ref.opened or virtual_now
-            try:
-                parse_virtual(when)
-            except ValueError:
-                when = virtual_now
-            version = self.s.pin_ticket(tk, self.s.version_for(when, self.run), when)
+                res = self._followup(ref, tk, row, virtual_now)
+                cur = self.s.get_ticket(tk); cd = cur["data"]
+                cd["seen"] = [*cd.get("seen", ()), _h(ref.text)]      # a re-delivery of this message later changes nothing
+                self.s.update_ticket(tk, data=cd)
+                return res
+            version = self.s.pin_ticket(tk, self._version(ref, virtual_now), ref.opened or virtual_now)
             # Persist what is needed to resume before doing anything: a crash leaves a 'pending' ticket that
             # retry_pending() finishes (every step is idempotent, so resuming never repeats an effect).
-            self.s.update_ticket(tk, state="pending", data={"payload": payload, "virtual_now": virtual_now,
-                                                             "text": ref.text, "last_hash": "", "attempts": 0})
-            return self._attempt(ref, tk, version, virtual_now, ref.text, request_id)
+            self.s.update_ticket(tk, state="pending", data={"payload": payload, "virtual_now": virtual_now, "text": ref.text,
+                                                             "last_hash": "", "attempts": 0,
+                                                             "fetched": {"email": ref.email, "order_number": ref.order_number, "opened": ref.opened}})
+            return self._attempt(self._load_ref(self.s.get_ticket(tk)["data"]), tk, version, virtual_now, ref.text, request_id)
 
     def _attempt(self, ref, tk, version, virtual_now, text, request_id) -> Result:
         tid = ref.ticket_id
+        row = self.s.get_ticket(tk)
+        rf = ((row or {}).get("data") or {}).get("resume_followup")
         try:
-            res = self._process_new(ref, tk, version, virtual_now, text)
+            if rf:      # a follow-up was interrupted: continue it, never re-decide from scratch
+                res = self._followup(replace(ref, text=rf["text"]), tk, row, rf["virtual_now"], rf["prev_state"])
+            else:
+                res = self._process_new(ref, tk, version, virtual_now, text)
         except Transient as e:
             self.s.diag("deliver.transient", {"ticket": tid, "err": str(e)[:200]})
             return Result("deferred", "Help desk unavailable; work queued and will finish shortly.", version)
@@ -246,6 +333,9 @@ class Desk:
             except (ad.AdapterError, KeyError):
                 continue
             with self._lock(tk):
+                row = self.s.get_ticket(tk); d = row["data"]
+                if row["state"] != "pending":
+                    continue
                 d["attempts"] = d.get("attempts", 0) + 1
                 d.setdefault("since", time.time())
                 self.s.update_ticket(tk, data=d)
@@ -261,7 +351,10 @@ class Desk:
                         pass
                     continue
                 try:
-                    res = self._attempt(ref, tk, row["version"], d["virtual_now"], d.get("text", ref.text), "retry")
+                    res = self._resume_fetch(tk, row, row["version"])
+                    if res is None:
+                        d = row["data"]
+                        res = self._attempt(self._load_ref(d), tk, row["version"], d["virtual_now"], d.get("text", ref.text), "retry")
                 except Exception as e:           # one bad ticket must never block the others
                     self.s.diag("pending.error", {"ticket": ref.ticket_id, "err": f"{type(e).__name__}: {e}"[:200]})
                     continue
@@ -270,7 +363,7 @@ class Desk:
         for a in self.s.approvals_with_decision(prefix):
             try:
                 row = self.s.get_ticket(a["ticket"])
-                if row and row["state"] in ("awaiting_approval", "pending"):     # decided but not yet applied
+                if row and (row["state"] in ("awaiting_approval", "pending") or row["data"].get("safety_hold")):     # decided but not yet applied
                     self._apply_approval(a["approval_id"], a["decision"], a["decided_amount"], "duplicate")
             except Exception as e:
                 self.s.diag("approval.resume_error", {"approval": a["approval_id"], "err": f"{type(e).__name__}: {e}"[:200]})
@@ -371,6 +464,8 @@ class Desk:
         return self._pay_or_approve(tk, tid, version, d, facts.line.line_id, order_id, text, extra)
 
     def _replacement(self, tk, tid, version, d, facts, text, virtual_now, order_id, extra):
+        if self._claim(tk, order_id, facts.line.line_id, "replacement"):
+            return self._duplicate(tk, tid, version, order_id, "a replacement", text, extra)
         resp = self._step(tid, facts.line.line_id, "replacement", "payments_replacement",
                           {"order_id": order_id, "line_id": facts.line.line_id}, version=version, order_id=order_id)
         if ad.dig(resp, "out_of_stock", "outOfStock", default=False):
@@ -379,17 +474,20 @@ class Desk:
             return self._pay_or_approve(tk, tid, version, nd, facts.line.line_id, order_id, text, {"facts": _facts_to_json(nf)})
         self._step(tid, facts.line.line_id, "label", "payments_label", {"order_id": order_id, "line_id": facts.line.line_id,
                    "free": True}, version=version, order_id=order_id)
+        self._finish_op(order_id, facts.line.line_id, "replacement")
         self._say(tid, "replacement", reply_text(d), "waiting_on_customer", version)
         return self._store_result(tk, "offered_replacement", "handled", f"Replacement sent with free label ({', '.join(d.clauses)}).",
                                   text, d.clauses, order_id=order_id, **extra)
 
     def _pay_or_approve(self, tk, tid, version, d: Decision, line_id, order_id, text, extra) -> Result:
         action = "refund" if d.outcome == Outcome.REFUND else "credit"
+        if self._claim(tk, order_id, line_id, "money"):
+            return self._duplicate(tk, tid, version, order_id, "a refund or credit", text, extra)
         if not d.needs_approval:
             return self._pay(tk, tid, version, action, d.amount, line_id, order_id, d.clauses, text, extra)
         try:
             resp = self._step(tid, line_id, "request_approval", "teamchat_request_approval",
-                              {"channel": APPROVAL_CHANNEL, "amount": str(d.amount), "ticket_id": tid,
+                              {"channel": APPROVAL_CHANNEL, "amount": ad.dollars_to_cents(d.amount), "ticket_id": tid,
                                "summary": f"{action} ${d.amount} on ticket {tid} ({', '.join(d.clauses)})"},
                               amount=d.amount, version=version)
         except NeedsReview as e:
@@ -423,11 +521,12 @@ class Desk:
     def _pay(self, tk, tid, version, action, amount, line_id, order_id, clauses, text, extra) -> Result:
         tool = "payments_refund" if action == "refund" else "payments_credit"
         try:
-            self._step(tid, line_id, action, tool, {"order_id": order_id, "line_id": line_id, "amount": str(amount)},
+            self._step(tid, line_id, action, tool, {"order_id": order_id, "line_id": line_id, "amount": ad.dollars_to_cents(amount)},
                        amount=amount, version=version, order_id=order_id)
         except NeedsReview as e:
             self._hand_off(tid, str(e), version)
             return self._store_result(tk, "handed", "handled", f"Handed to a person: {e}", text, order_id=order_id, **extra)
+        self._finish_op(order_id, line_id, "money")
         body = (f"We have {'refunded' if action == 'refund' else 'credited'} ${amount}. "
                 f"Policy basis: {', '.join(clauses)}.\nHalden Trail Support")
         self._say(tid, "done", body, "solved", version)
@@ -443,12 +542,23 @@ class Desk:
             return "unreadable"
         sa = scope(self.run, aid)
         amt = ad.dig(data, "amount")
+        if aid in (self.s.kv_get(f"practice_approvals:{self.run}") or []) and str(amt) == str(PRACTICE_APPROVAL_CENTS):
+            self.s.diag("approval.practice_ignored", data)       # the build-phase practice approval: never a live ticket's
+            return "practice"
         claim = self.s.claim_approval_decision(sa, decision, None if amt is None else str(amt))
         if claim == "orphan":
             return "orphan"
         if claim == "conflict":
             self.s.diag("approval.conflict", data)
             return "conflict"
+        if claim == "duplicate":
+            a = self.s.get_approval(sa)
+            if a["decided_amount"] != (None if amt is None else str(amt)):
+                self.s.diag("approval.duplicate_conflict", data)
+                return "conflict"
+            row = self.s.get_ticket(a["ticket"])
+            if not row or row["state"] not in ("awaiting_approval", "pending"):     # already decided or handed: change nothing
+                return "duplicate"
         return self._apply_approval(sa, decision, amt, claim)
 
     def _apply_approval(self, sa, decision, amt, claim) -> str:
@@ -457,17 +567,24 @@ class Desk:
         with self._lock(tk):
             row = self.s.get_ticket(tk); d = row["data"] if row else {}
             text = d.get("text", "")
+            if d.get("safety_hold"):      # a safety report arrived after the decision: no money moves, a person actions it
+                if self.s.claim_event("approval.safety_hold", sa):
+                    self.s.diag("approval.safety_hold", {"approval": a["extra"].get("raw_id"), "decision": decision})
+                self._soft(tid, f"note:hold:{sa}", "helpdesk_note",
+                           {"ticket_id": tid, "body": f"Approval {a['extra'].get('raw_id')} was {decision} while the ticket is on safety hold; "
+                                                      "a person must action it."}, version)
+                return "held"
             if decision == "rejected":
                 self._say(tid, "rejected", "A member of our team reviewed this and could not approve it; they will follow up.\n"
                           "Halden Trail Support", "with_person", version)
                 self._store_result(tk, "handed", "handled", "Approval rejected; handed to a person.", text)
                 return "rejected"
             try:
-                got = ad.money(amt, "approved amount")
+                got = ad.cents_to_dollars(amt)
             except ad.AdapterError:
                 got = None
             want = D(a["amount"])
-            if got is None or got not in (want, want * 100):   # dollars, or cents if units are ambiguous [Assumed]
+            if got is None or got != want:
                 self._hand_off(tid, f"approved amount {got} does not match {want}", version)
                 self.s.diag("approval.amount_mismatch", {"approval": a["extra"].get("raw_id"), "got": str(got), "want": str(want)})
                 self._store_result(tk, "handed", "handled", "Approval amount mismatch; handed to a person.", text)
@@ -497,27 +614,83 @@ class Desk:
         return "recorded"
 
     # ---- follow-up customer messages --------------------------------------------------------
-    def _followup(self, ref, tk, row, virtual_now) -> Result:
-        d, state, version, tid = row["data"], row["state"], row["version"], ref.ticket_id
+    def _followup(self, ref, tk, row, virtual_now, state=None) -> Result:
+        res = self._followup_inner(ref, tk, row, virtual_now, state)
+        cur = self.s.get_ticket(tk); cd = cur["data"]
+        if cur["state"] != "pending" and cd.pop("resume_followup", None):     # the follow-up reached a stored result
+            self.s.update_ticket(tk, data=cd)
+        return res
+
+    def _followup_inner(self, ref, tk, row, virtual_now, state=None) -> Result:
+        d, version, tid = row["data"], row["version"], ref.ticket_id
+        state = state or row["state"]
+        if state == "awaiting_customer":     # the day count belongs to the ticket, not to the answer
+            return self._process_new(ref, tk, version, d.get("virtual_now") or ref.opened or virtual_now,
+                                     (d.get("text", "") + "\n" + ref.text).strip())
+        stalled = Result(d.get("status", "handled"), d.get("summary", "Awaiting the customer or an approval."), version)
         tf = read_text(ref.text)
-        if state == "awaiting_customer":
-            return self._process_new(ref, tk, version, virtual_now, (d.get("text", "") + "\n" + ref.text).strip())
+        if state not in ("offered", "offered_replacement"):
+            if tf.injury or tf.legal_threat:
+                return self._safety_after_decision(ref, tk, row, virtual_now, state, tf)
+            return stalled
         facts = _facts_from_json(d["facts"]) if d.get("facts") else None
-        if state == "offered" and facts and (tf.accepts_credit or tf.accepts_exchange):
+        accepts = state == "offered" and facts and (tf.accepts_credit or tf.accepts_exchange)
+        declines = state == "offered_replacement" and facts and tf.declines_replacement
+        safety = tf.injury or tf.legal_threat
+        if state == "offered_replacement" and tf.accepts_replacement and not safety:
+            return stalled                    # nothing to do: the replacement and its label are already on the way
+        if row["state"] != "pending":         # persist the follow-up first: an outage must leave work a retry can finish
+            d = dict(d); d["resume_followup"] = {"text": ref.text, "virtual_now": virtual_now, "prev_state": state}
+            self.s.update_ticket(tk, state="pending", data=d)
+        if safety:
+            return self._handed(tk, tid, version, "injury or legal threat in the customer's reply", ref.text)
+        if accepts:
             amount = D(d["offer"]["amount"]); oid = d.get("order_id"); lid = facts.line.line_id
             if tf.accepts_exchange and not tf.accepts_credit:
+                if self._claim(tk, oid, lid, "exchange"):
+                    return self._duplicate(tk, tid, version, oid, "an exchange", ref.text, {})
                 try:
                     self._step(tid, lid, "exchange", "payments_exchange", {"order_id": oid, "line_id": lid},
                                version=version, order_id=oid)
                 except NeedsReview as e:
-                    self._hand_off(tid, str(e), version)
-                    return self._store_result(tk, "handed", "handled", f"Handed to a person: {e}", ref.text)
+                    return self._handed(tk, tid, version, str(e), ref.text, f"Handed to a person: {e}")
+                self._finish_op(oid, lid, "exchange")
                 self._say(tid, "exchange", "We are arranging your exchange.\nHalden Trail Support", "solved", version)
                 return self._store_result(tk, "decided", "handled", "Exchange arranged.", ref.text)
             dec = Decision(Outcome.CREDIT, amount, requires_approval(self.policy(version), amount), ("R2", "R5"), policy_version=version)
             return self._pay_or_approve(tk, tid, version, dec, lid, oid, ref.text, {"facts": d["facts"]})
-        if state == "offered_replacement" and facts and tf.declines_replacement:
-            # The replacement already shipped: refunding as well would pay twice. A person settles it.
-            self._hand_off(tid, "customer declined the replacement after it shipped; no refund issued automatically", version)
-            return self._store_result(tk, "handed", "handled", "Handed to a person: replacement already shipped, customer now wants a refund.", ref.text)
-        return Result(d.get("status", "handled"), d.get("summary", "Awaiting the customer or an approval."), version)
+        if declines:
+            # R3 with the replacement declined: refund (credit for a gift). The one replacement and its label were each sent once.
+            nf = replace(facts, replacement_declined=True)
+            return self._finish(tk, tid, version, decide(self.policy(version), nf), nf, ref.text, virtual_now, d.get("order_id"))
+        return self._handed(tk, tid, version, "could not tell which option the customer chose", ref.text)
+
+    def _safety_after_decision(self, ref, tk, row, virtual_now, state, tf) -> Result:
+        """Injury / legal threat in a new message on a ticket already decided, handed or awaiting approval (R11).
+        No money or service mutation; the approval row is untouched. Every step is keyed by the message hash."""
+        tid, version, h = ref.ticket_id, row["version"], _h(ref.text)
+        kind = "injury" if tf.injury else "legal"
+        d = dict(self.s.get_ticket(tk)["data"])
+        if state != "handed" or "prior_state" not in d:
+            d["prior_state"], d["prior_summary"] = state, d.get("summary", "")
+        if h not in {e.get("hash") for e in d.get("safety_events", ())}:
+            d["safety_events"] = [*d.get("safety_events", ()), {"hash": h, "virtual_now": virtual_now, "kind": kind, "prior_state": state}]
+        if state in ("awaiting_approval", "pending") and d.get("pending"):
+            d["safety_hold"] = True
+        if row["state"] != "pending":     # persist first: an outage must leave work retry_pending can finish
+            d["resume_followup"] = {"text": ref.text, "virtual_now": virtual_now, "prev_state": state}
+            self.s.update_ticket(tk, state="pending", data=d)
+        else:
+            self.s.update_ticket(tk, data=d)
+        what = "injury" if kind == "injury" else "a legal threat"
+        self._soft(tid, f"note:safety:{h}", "helpdesk_note",
+                   {"ticket_id": tid, "body": f"Safety: customer reported {what} after the decision; handed to a person. "
+                                              f"Prior outcome: {d['prior_summary']}"}, version)
+        self._soft(tid, f"status:safety:{h}", "helpdesk_set_status", {"ticket_id": tid, "status": "with_person"}, version)
+        # _store_result keeps the stored data (facts, pending, ...) and the original text; only status/summary/clauses change
+        return self._store_result(tk, "handed", "handled", "Handed to a person: safety report after the decision (R11).",
+                                  d.get("text", ""), ("R11",))
+
+    def _handed(self, tk, tid, version, why, text, summary=None) -> Result:
+        self._hand_off(tid, why, version)
+        return self._store_result(tk, "handed", "handled", summary or f"Handed to a person: {why}.", text)

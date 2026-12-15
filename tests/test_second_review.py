@@ -14,14 +14,14 @@ from tests.test_frontdoor import CHANGE
 def test_b1_mismatched_approval_is_never_paid_by_the_background_loop(env):
     fw, st, desk = env
     desk.handle_ticket("rq", ticket("T2", "Order A-1002. Unused."), T1)
-    assert desk.handle_approval({"approval_id": "AP1", "decision": "approved", "amount": "5.00"}) == "mismatch"
+    assert desk.handle_approval({"approval_id": "AP1", "decision": "approved", "amount": 500}) == "mismatch"
     desk.retry_pending(); desk.retry_pending()
     assert refunds(fw) == []
 
 
 def test_b1_orphan_with_wrong_amount_is_never_paid_later(env):
     fw, st, desk = env
-    desk.handle_approval({"approval_id": "AP1", "decision": "approved", "amount": "999.00"})
+    desk.handle_approval({"approval_id": "AP1", "decision": "approved", "amount": 99900})
     desk.handle_ticket("rq", ticket("T2", "Order A-1002. Unused."), T1)
     desk.retry_pending()
     assert refunds(fw) == []
@@ -30,7 +30,7 @@ def test_b1_orphan_with_wrong_amount_is_never_paid_later(env):
 def test_b1_background_loop_stops_touching_finished_approvals(env):
     fw, st, desk = env
     desk.handle_ticket("rq", ticket("T2", "Order A-1002. Unused."), T1)
-    desk.handle_approval({"approval_id": "AP1", "decision": "approved", "amount": "412.00"})
+    desk.handle_approval({"approval_id": "AP1", "decision": "approved", "amount": 41200})
     n = len(fw.calls)
     desk.retry_pending(); desk.retry_pending()
     assert len(fw.calls) == n
@@ -64,7 +64,7 @@ def test_i4_rejected_decision_whose_reply_failed_is_finished_by_the_loop(env):
     desk.handle_ticket("rq", ticket("T2", "Order A-1002. Unused."), T1)
     fw.fail["helpdesk_reply"] = ["503"] * 20
     try:
-        desk.handle_approval({"approval_id": "AP1", "decision": "rejected", "amount": "412.00"})
+        desk.handle_approval({"approval_id": "AP1", "decision": "rejected", "amount": 41200})
     except Exception:
         pass
     fw.fail["helpdesk_reply"] = []
@@ -80,8 +80,8 @@ def test_scope_is_injective_for_odd_run_ids():
 
 def test_prefix_queries_do_not_match_other_runs_with_wildcard_characters(tmp_path):
     fw = FakeWorld()
-    fw.add_order("A-1001", "e1@x.com", "2025-12-01", [line("L1", "Rain jacket", 180)])
-    fw.add_order("A-1002", "e2@x.com", "2025-11-28", [line("L1", "Tent", 420)])
+    fw.add_order("A-1001", "e1@x.com", "2025-12-01", [line("L1", "Rain jacket", 18000)])
+    fw.add_order("A-1002", "e2@x.com", "2025-11-28", [line("L1", "Tent", 42000)])
     st = Store(str(tmp_path / "h.db"))
     d1, d2 = Desk(st, fw.pair(), "r_1"), Desk(st, fw.pair(), "rx1")
     fw.fail["helpdesk_reply"] = ["503"] * 500
@@ -99,11 +99,12 @@ def test_refund_settled_matches_the_refund_id_exactly(env):
 
 
 # ---- core / front door -------------------------------------------------------------------------
-def test_b2_unreadable_change_order_fails_honestly_and_a_retry_recovers(rig):
+def test_b2_unreadable_change_order_is_not_failed_and_not_reported_live(rig):
     rig.go_live()
     r = rig.order("c1", "run1", kind="change", product_id="o1", request_text=CHANGE, virtual_now="")
     assert r["accepted"] is True
-    assert rig.tool("order_status", {"order_id": "c1"})["state"] == "failed"
+    assert rig.tool("order_status", {"order_id": "c1"})["state"] == "building"      # previous version keeps serving
+    assert rig.fw.effects_of("report_change_live") == []
 
 
 def test_b2_queued_change_order_is_resumed_after_restart(rig):

@@ -1,5 +1,6 @@
 """The only place that knows payload and tool-argument field names.
 
+All world money is integer cents, converted to Decimal dollars here and only here.
 Every shape here is [Assumed] from the brief's prose (the brief gives tool names and the
 fields they report, not exact JSON). Lookups try several candidate names; anything essential
 that is missing raises AdapterError so the desk escalates instead of guessing money.
@@ -10,9 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal as D, InvalidOperation
+from decimal import Decimal as D
 
 from harness.halden.policy import Line
 from harness.vtime import parse_virtual, to_date
@@ -36,13 +38,27 @@ def dig(obj, *paths, default=None):
     return default
 
 
-def money(v, what="amount") -> D:
-    if isinstance(v, bool) or v is None:
-        raise AdapterError(f"missing {what}")
-    try:
-        return D(str(v).replace("$", "").replace(",", "").strip())
-    except InvalidOperation:
-        raise AdapterError(f"bad {what}: {v!r}") from None
+def cents_to_dollars(v) -> D:
+    """World money is an integer number of US cents (int or digit-only string). Anything else is never guessed."""
+    if isinstance(v, int) and not isinstance(v, bool):
+        return D(v).scaleb(-2)
+    if isinstance(v, str) and re.fullmatch(r"-?\d+", v):
+        return D(int(v)).scaleb(-2)
+    raise AdapterError(f"money is not whole cents: {v!r}")
+
+
+def dollars_to_cents(d: D) -> int:
+    if not isinstance(d, D) or not d.is_finite():
+        raise AdapterError(f"not a dollar amount: {d!r}")
+    c = d * 100
+    if c != c.to_integral_value():
+        raise AdapterError(f"not a whole number of cents: {d}")
+    return int(c)
+
+
+def first_text(*cands) -> str:
+    """The first candidate that is a non-empty string; empty strings never win."""
+    return next((c.strip() for c in cands if isinstance(c, str) and c.strip()), "")
 
 
 @dataclass(frozen=True)
@@ -58,11 +74,22 @@ def ticket_from_payload(payload: dict) -> TicketRef:
     tid = dig(payload, "ticket.id", "ticket.ticket_id", "ticket_id", "id")
     if tid is None:
         raise AdapterError("no ticket id in payload")
-    parts = [dig(payload, "ticket.subject", "subject"), dig(payload, "ticket.body", "ticket.text", "ticket.message",
-                                                              "body", "text", "message")]
-    text = "\n".join(str(p) for p in parts if p)
+    return _ref(payload, str(tid), first_text(
+        *(dig(payload, k) for k in ("ticket.body", "ticket.text", "ticket.message", "body", "text", "message"))))
+
+
+def ticket_from_get(resp: dict, tid: str) -> TicketRef:
+    """helpdesk_get_ticket: the customer message is the TOP-LEVEL `text`; the nested ticket.text may be empty."""
+    resp = resp or {}
+    return _ref(resp, tid, first_text(*(dig(resp, k) for k in ("text", "ticket.text", "ticket.body", "body", "message",
+                                                                    "ticket.message"))))
+
+
+def _ref(payload: dict, tid: str, body: str) -> TicketRef:
+    subject = first_text(dig(payload, "ticket.subject", "subject"))
+    text = f"{subject}\n{body}" if subject and body else (body or subject)
     return TicketRef(
-        ticket_id=str(tid), text=text,
+        ticket_id=tid, text=text,
         email=dig(payload, "ticket.customer_email", "ticket.email", "customer_email", "email", "customer.email"),
         order_number=dig(payload, "ticket.order_number", "ticket.order_id", "order_number", "order_id"),
         opened=dig(payload, "ticket.created_at", "ticket.opened_at", "created_at", "opened_at"),
@@ -97,13 +124,13 @@ def order_from_response(resp: dict) -> OrderView:
         raise AdapterError("order has no delivery date")
     lines = []
     for ln in dig(o, "lines", "items", default=[]) or []:
-        parts = tuple((str(dig(p, "name", "sku", default="")), money(dig(p, "list_price", "price"), "kit part list price"))
+        parts = tuple((str(dig(p, "name", "sku", default="")), cents_to_dollars(dig(p, "list_price", "price")))
                       for p in dig(ln, "kit_parts", "parts", default=[]) or [])
         lines.append(RawLine(
             line_id=str(dig(ln, "line_id", "id", "sku", default="")), name=str(dig(ln, "name", "sku", "description", default="")),
-            price_paid=money(dig(ln, "price_paid", "paid", "amount_paid"), "price paid"),
+            price_paid=cents_to_dollars(dig(ln, "price_paid", "paid", "amount_paid")),
             final_sale=bool(dig(ln, "final_sale", "is_final_sale", default=False)),
-            already_refunded=money(dig(ln, "amount_refunded", "already_refunded", "refunded", default="0")),
+            already_refunded=cents_to_dollars(dig(ln, "amount_refunded", "already_refunded", "refunded", default=0)),
             kit_parts=parts))
     if not lines:
         raise AdapterError("order has no lines")
@@ -111,7 +138,7 @@ def order_from_response(resp: dict) -> OrderView:
         order_id=str(dig(o, "order_id", "id", "order_number", default="")), email=dig(o, "customer_email", "email"),
         is_gift=bool(dig(o, "gift", "is_gift", default=False)),
         delivered=to_date(parse_virtual(delivered)),
-        shipping_fee=money(dig(o, "shipping_fee", "shipping", default="0"), "shipping fee"),
+        shipping_fee=cents_to_dollars(dig(o, "shipping_fee", "shipping", default=0)),
         open_dispute=bool(dig(o, "open_dispute", "dispute_open", "disputed", default=False)), lines=tuple(lines))
 
 

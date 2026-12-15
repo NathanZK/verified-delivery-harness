@@ -109,10 +109,12 @@ def test_v1_approval_limit_is_strictly_above_250():
     assert not decide(V1, facts("257.99", delivered=date(2025, 12, 1))).needs_approval
 
 
-def test_v2_approval_at_or_above_150_owner_instruction():
+def test_v2_approval_boundary_default_strict_inclusive_only_when_confirmed():
+    V2I = policy_v2(2025, inclusive=True)
     assert not decide(V2, facts("157.99")).needs_approval   # 149.99
-    assert decide(V2, facts("158")).needs_approval          # 150.00 exactly: owner instruction
-    assert decide(V2, facts("158.01")).needs_approval       # 150.01
+    assert not decide(V2, facts("158")).needs_approval      # 150.00 exactly: strict by default (no owner instruction invented)
+    assert decide(V2I, facts("158")).needs_approval         # inclusive only when finance confirmed it
+    assert decide(V2, facts("158.01")).needs_approval and decide(V2I, facts("158.01")).needs_approval   # 150.01
 
 
 def test_v2_e1_type_refund_172_needs_approval():
