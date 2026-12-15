@@ -50,6 +50,35 @@ class RelayError(Exception):
     pass
 
 
+class HandlerError(RuntimeError):
+    """A handler failure with the machine-readable `code` the relay's endpoint_reply.error object requires."""
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+ERROR_CODE = re.compile(r"^[a-z][a-z0-9_.]{0,63}$")      # endpoint_reply.error.code pattern, from the relay's own schema (relay.tools)
+
+
+def error_json(e: Exception, key: str = "") -> str:
+    """The stored form of a handler failure: JSON {code, message} (message <= 500 chars, relay key scrubbed)."""
+    code = getattr(e, "code", None)
+    if not (isinstance(code, str) and ERROR_CODE.match(code)):
+        code = "output_too_large" if isinstance(e, RelayError) and "too large" in str(e) else "handler_error"
+    return json.dumps({"code": code, "message": scrub(f"{e}" or type(e).__name__, key)[:500]})
+
+
+def error_object(stored: str, key: str = "") -> dict:
+    """The endpoint_reply `error` argument for a stored error. Rows written before this format hold a bare string."""
+    try:
+        d = json.loads(stored)
+    except (TypeError, ValueError):
+        d = None
+    if isinstance(d, dict) and isinstance(d.get("code"), str) and ERROR_CODE.match(d["code"]):
+        return {"code": d["code"], "message": scrub(d.get("message") or "", key)[:500]}
+    return {"code": "handler_error", "message": scrub(stored, key)[:500]}
+
+
 class RelayClient(Protocol):
     def call(self, tool: str, args: dict) -> dict: ...
 
@@ -697,8 +726,8 @@ class RelayRunner:
             try:
                 out, err = sanitize_output(self.dispatch(item)), None
             except Exception as e:
-                out, err = None, scrub(f"{e}" or type(e).__name__, self.key)[:500]
-                if isinstance(e, RelayError) and "too large" in err:
+                out, err = None, error_json(e, self.key)
+                if isinstance(e, RelayError) and "too large" in str(e):
                     self._diag("relay.output_too_large", {"message_id": mid})
             self._mark(mid, "dispatch_end", n=dn, ok=err is None)
             self._sql("UPDATE relay_messages SET state='done', output=?, error=?, updated=?, done_at=COALESCE(done_at, ?) WHERE message_id=?",
@@ -714,7 +743,7 @@ class RelayRunner:
         if row is None or row["state"] not in ("done", "replied"):
             return
         if row["error"] is not None:
-            args = {"message_id": mid, "error": row["error"]}
+            args = {"message_id": mid, "error": error_object(row["error"], self.key)}
         else:
             out = json.loads(row["output"])
             args = {"message_id": mid, "output": row["output"] if self.output_is_string else out}
@@ -750,9 +779,9 @@ class RelayRunner:
             if it.tool == "order_status":
                 return self._call_tool(it, "order_status")
             self._diag("relay.probe_unhandled", {"message_id": it.message_id, "tool": it.tool, "arguments": it.arguments})
-            raise RuntimeError("probe not supported")
+            raise HandlerError("probe_unsupported", "probe not supported")
         self._diag("relay.unknown_kind", {"message_id": it.message_id, "kind": it.kind})
-        raise RuntimeError(f"unknown kind: {it.kind or 'none'}")
+        raise HandlerError("unknown_kind", f"unknown kind: {it.kind or 'none'}")
 
     def _call_tool(self, it: Item, tool: str):
         a = it.arguments
@@ -760,7 +789,7 @@ class RelayRunner:
         def need(*names):
             for n in names:
                 if a.get(n) in (None, ""):
-                    raise RuntimeError(f"missing argument {n}")
+                    raise HandlerError("missing_argument", f"missing argument {n}")
         if tool == "describe":
             return self.core.describe()
         if tool == "order_status":
@@ -778,7 +807,7 @@ class RelayRunner:
                 request_id=a["request_id"], product_id=a.get("product_id", ""), kind=a.get("kind", ""),
                 virtual_now=a.get("virtual_now", ""), payload=a.get("payload") or {}))
         self._diag("relay.unknown_tool", {"message_id": it.message_id, "tool": tool, "raw": self._row(it.message_id)["raw"][:2000]})
-        raise RuntimeError("unknown tool")
+        raise HandlerError("unknown_tool", "unknown tool")
 
     def _webhook(self, it: Item):
         try:
@@ -787,11 +816,11 @@ class RelayRunner:
             ev = None
         if not isinstance(ev, dict) or not ev.get("type"):
             self._diag("relay.webhook_bad_body", {"message_id": it.message_id, "body": (it.body or "")[:500]})
-            raise RuntimeError("webhook body is not JSON with a type")
+            raise HandlerError("bad_webhook_body", "webhook body is not JSON with a type")
         run = self.s.kv_get(ACTIVE)
         if not run:
             self._diag("relay.webhook_no_run", {"message_id": it.message_id, "type": ev.get("type")})
-            raise RuntimeError("no active run")
+            raise HandlerError("no_active_run", "no active run")
         wid = next((v for k, v in it.headers.items() if str(k).lower() == "webhook-id" and v), None) or it.message_id
         self.core.accept_webhook(str(wid), run, it.body)
         return {"ok": True}

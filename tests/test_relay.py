@@ -112,8 +112,8 @@ def test_deliver_duplicate_message_handled_once(rig):
 def test_missing_argument_and_unknown_tool_reply_errors(rig):
     rig.runner.process_item(rig.call("m1", "deliver"))
     rig.runner.process_item(rig.call("m2", "nuke"))
-    assert rig.relay.replies[0] == {"message_id": "m1", "error": "missing argument request_id"}
-    assert rig.relay.replies[1]["error"] == "unknown tool"
+    assert rig.relay.replies[0] == {"message_id": "m1", "error": {"code": "missing_argument", "message": "missing argument request_id"}}
+    assert rig.relay.replies[1]["error"] == {"code": "unknown_tool", "message": "unknown tool"}
     assert rig.store.diags("relay.unknown_tool")
 
 
@@ -142,7 +142,7 @@ def test_webhook_no_run_and_bad_body(rig):
     rig.store.kv_set("active_run", "r1")
     rig.runner.process_item({"message_id": "w2", "kind": "webhook", "body": "not json"})
     rig.runner.process_item({"message_id": "w3", "kind": "webhook", "body": json.dumps({"nope": 1})})
-    assert [r["error"] for r in rig.relay.replies][0] == "no active run"
+    assert [r["error"] for r in rig.relay.replies][0] == {"code": "no_active_run", "message": "no active run"}
     assert all("error" in r for r in rig.relay.replies)
     assert rig.store.diags("relay.webhook_no_run") and len(rig.store.diags("relay.webhook_bad_body")) == 2
 
@@ -182,7 +182,7 @@ def test_malformed_items_never_crash(rig):
     rig.runner.process_item("garbage")
     rig.runner.process_item({"message_id": "u1", "kind": "mystery"})
     assert rig.store.diags("relay.malformed") and "T0PSECRET" not in json.dumps(rig.store.diags("relay.malformed"))
-    assert rig.relay.replies == [{"message_id": "u1", "error": "unknown kind: mystery"}]
+    assert rig.relay.replies == [{"message_id": "u1", "error": {"code": "unknown_kind", "message": "unknown kind: mystery"}}]
     assert rig.store.diags("relay.shape")
 
 
@@ -193,7 +193,7 @@ def test_nul_stripped_and_oversize_rejected(rig):
     assert len(rig.relay.replies[0]["output"]["summary"]) == 2000
     rig.core.deliver = lambda a: {"blob": "x" * 70000}
     rig.runner.process_item(rig.call("d2", "deliver", request_id="q2"))
-    assert rig.relay.replies[1] == {"message_id": "d2", "error": "output too large"}
+    assert rig.relay.replies[1] == {"message_id": "d2", "error": {"code": "output_too_large", "message": "output too large"}}
     assert rig.store.diags("relay.output_too_large")
 
 
@@ -202,7 +202,7 @@ def test_probe_has_no_side_effects(rig):
     rig.runner.process_item({"message_id": "p1", "kind": "probe"})
     rig.runner.process_item({"message_id": "p2", "kind": "probe", "tool": "submit_order", "arguments": {"order_id": "o"}})
     assert rig.relay.replies[0]["output"]["contract_version"] == "1"
-    assert rig.relay.replies[1]["error"] == "probe not supported" and rig.store.diags("relay.probe_unhandled")
+    assert rig.relay.replies[1]["error"] == {"code": "probe_unsupported", "message": "probe not supported"} and rig.store.diags("relay.probe_unhandled")
 
 
 def test_parse_item_variants_and_redaction():

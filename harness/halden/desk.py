@@ -257,6 +257,15 @@ class Desk:
                 except (Transient, TextUnavailable):    # cannot read a possible new message right now: keep what we have
                     pass
                 d = row["data"]; text = d.get("text", "")
+                rf = d.get("resume_followup")
+                if rf and ref.text and ref.text != rf.get("text") and ref.text not in text:
+                    tf = read_text(ref.text)
+                    if tf.injury or tf.legal_threat:    # a safety report must not be dropped while an earlier follow-up is resuming
+                        d = dict(d); d["resume_followup"] = {**rf, "text": ref.text}
+                        self.s.update_ticket(tk, data=d)
+                        self._hold_open_approvals(tk)
+                        row = self.s.get_ticket(tk); d = row["data"]
+                        return self._attempt(self._load_ref(d), tk, row["version"], d["virtual_now"], text, request_id)
                 if ref.text and ref.text not in text and not d.get("resume_followup"):
                     text = (text + "\n" + ref.text).strip(); d["text"] = text
                     self.s.update_ticket(tk, data=d)
@@ -447,6 +456,8 @@ class Desk:
         extra = {"facts": _facts_to_json(facts)} if facts else {}
         o = d.outcome
         if o == Outcome.HAND_TO_PERSON:
+            if "R11" in d.clauses:
+                self._hold_open_approvals(tk)
             self._hand_off(tid, d.note or clauses, version)
             return self._store_result(tk, "handed", "handled", f"Handed to a person ({clauses}).", text, d.clauses, order_id=order_id, **extra)
         if o == Outcome.ASK_CUSTOMER:
@@ -462,6 +473,24 @@ class Desk:
         if o == Outcome.OFFER_REPLACEMENT:
             return self._replacement(tk, tid, version, d, facts, text, virtual_now, order_id, extra)
         return self._pay_or_approve(tk, tid, version, d, facts.line.line_id, order_id, text, extra)
+
+    def _paid(self, a) -> bool:
+        """The money step of this approval's action already completed."""
+        st = self.s.get_step(scope(self.run, self._key(self._tid(a["ticket"]), a["line"], a["action"])))
+        return bool(st and st["state"] == "DONE")
+
+    def _approval_open(self, tk) -> bool:
+        """An approval is recorded for this ticket that has not been rejected and whose payment has not happened. Read from the
+        approvals table (written before anything else can fail), not from ticket data, so it holds in every crash window."""
+        return any(r["decision"] != "rejected" and not self._paid({**r, "ticket": tk}) for r in self.s.approvals_for_ticket(tk))
+
+    def _hold_open_approvals(self, tk):
+        """Persist safety_hold for a ticket with an open approval. Called BEFORE any hand-off or note write an outage could
+        interrupt, so a late approval can never pay after an escalation (_apply_approval refuses while safety_hold is set)."""
+        row = self.s.get_ticket(tk)
+        if row and not row["data"].get("safety_hold") and self._approval_open(tk):
+            data = dict(row["data"]); data["safety_hold"] = True
+            self.s.update_ticket(tk, data=data)
 
     def _replacement(self, tk, tid, version, d, facts, text, virtual_now, order_id, extra):
         if self._claim(tk, order_id, facts.line.line_id, "replacement"):
@@ -557,7 +586,9 @@ class Desk:
                 self.s.diag("approval.duplicate_conflict", data)
                 return "conflict"
             row = self.s.get_ticket(a["ticket"])
-            if not row or row["state"] not in ("awaiting_approval", "pending"):     # already decided or handed: change nothing
+            if not row or row["state"] not in ("awaiting_approval", "pending"):     # already decided or handed: change nothing,
+                if row and row["state"] == "handed" and decision == "approved" and not self._paid(a):
+                    return self._apply_approval(sa, decision, amt, claim)           # ... except tell the person (idempotent)
                 return "duplicate"
         return self._apply_approval(sa, decision, amt, claim)
 
@@ -574,6 +605,14 @@ class Desk:
                            {"ticket_id": tid, "body": f"Approval {a['extra'].get('raw_id')} was {decision} while the ticket is on safety hold; "
                                                       "a person must action it."}, version)
                 return "held"
+            if decision != "rejected" and row and row["state"] == "handed" and not self._paid(a):
+                # A person owns this ticket: never pay automatically, not even a first decision. The decision stays recorded.
+                if self.s.claim_event("approval.handed_refused", sa):
+                    self.s.diag("approval.handed_refused", {"approval": a["extra"].get("raw_id"), "decision": decision})
+                self._soft(tid, f"note:handed_approval:{sa}", "helpdesk_note",
+                           {"ticket_id": tid, "body": f"Approval {a['extra'].get('raw_id')} was {decision} for ${a['amount']} after this ticket was "
+                                                      "handed to a person. No automatic payment was made; manual handling is required."}, version)
+                return "handed"
             if decision == "rejected":
                 self._say(tid, "rejected", "A member of our team reviewed this and could not approve it; they will follow up.\n"
                           "Halden Trail Support", "with_person", version)
@@ -675,7 +714,7 @@ class Desk:
             d["prior_state"], d["prior_summary"] = state, d.get("summary", "")
         if h not in {e.get("hash") for e in d.get("safety_events", ())}:
             d["safety_events"] = [*d.get("safety_events", ()), {"hash": h, "virtual_now": virtual_now, "kind": kind, "prior_state": state}]
-        if state in ("awaiting_approval", "pending") and d.get("pending"):
+        if self._approval_open(tk):         # whatever the ticket's state: a handed ticket can still have an open approval
             d["safety_hold"] = True
         if row["state"] != "pending":     # persist first: an outage must leave work retry_pending can finish
             d["resume_followup"] = {"text": ref.text, "virtual_now": virtual_now, "prev_state": state}
