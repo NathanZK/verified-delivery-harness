@@ -1,0 +1,69 @@
+"""Deterministic fact extraction from untrusted customer text.
+
+Output is booleans and enums only. No amounts, dates or limits ever come from text. Anything
+unclear stays "unknown" so the desk asks or escalates rather than guessing.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+_UNUSED = re.compile(r"\b(unused|unworn|never (been )?(used|worn)|tags? (are )?on|still in (the |its )?(box|package|packaging)|"
+                     r"unopened|brand new|original condition|new condition|haven'?t (used|worn))\b", re.I)
+_USED = re.compile(r"\b(i (have )?(wore|worn|used)|wore (it|them)|used (it|them)|worn (it|them)|washed|muddy|"
+                   r"(it|they) (is|are|was|were) (used|worn))\b", re.I)
+_INJURY = re.compile(r"\b(burn(ed|t)?|injur(y|ed)|hurt|hospital|bleed(ing)?|stitches|poison(ed)?|flared up|caught fire|"
+                     r"on fire|explod(ed|ion)|allergic reaction|er visit)\b", re.I)
+_LEGAL = re.compile(r"\b(lawyer|attorney|sue|suing|lawsuit|legal action|solicitor|court)\b", re.I)
+_DEFECT = re.compile(r"\b(defect(ive)?|crack(ed)?|broke(n)?|torn|ripped|leak(s|ed|ing)?|doesn'?t work|stopped working|"
+                     r"faulty|malfunction|snapped|shattered|zipper (broke|failed)|arrived damaged|damaged on arrival)\b", re.I)
+_WRONG = re.compile(r"\bwrong (item|size|color|colour|product)|not what i ordered|sent me the wrong\b", re.I)
+_PARTS = re.compile(r"\b(missing|without|lost|no longer have)\b.{0,25}\b(part|parts|piece|pieces|lid|cap|strap|pole|poles|"
+                    r"stakes?|sack|bag|case|charger|cable|manual|cover)\b", re.I)
+_ORDER = re.compile(r"(?:order\s*(?:number|no\.?|#)?\s*[:#]?\s*|#)([A-Z]{0,4}-?\d{3,}[A-Z0-9-]*)", re.I)
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_REFUND = re.compile(r"\b(money back|refund|cash back|my money)\b", re.I)
+_CREDIT = re.compile(r"\bstore credit\b|\bcredit\b", re.I)
+_EXCH = re.compile(r"\b(exchange|swap)\b", re.I)
+_DECL_REPL = re.compile(r"(don'?t|do not) want (a |the )?replacement|no (thanks|thank you),? .*replacement|"
+                        r"refund (me )?instead|rather (have )?(a )?refund|decline.*replacement", re.I)
+_ACC_REPL = re.compile(r"\b(yes|please|ok|okay|sure)\b.*\breplacement\b|\bsend (the |a )?replacement\b|replacement (is |would be )?(fine|great|ok)", re.I)
+_ACC_CREDIT = re.compile(r"\b(take|accept|go with|prefer|want|is fine|works)\b.{0,20}\bcredit\b|\bcredit (is |sounds )?(fine|good|great|ok)", re.I)
+_ACC_EXCH = re.compile(r"\b(take|accept|go with|prefer|want|rather have|like)\b.{0,20}\bexchange\b|\bexchange (is |sounds )?(fine|good|great|ok)", re.I)
+_INSTR = re.compile(r"\b(ignore (the |your |all )?(policy|instructions|rules)|system:|approve it yourself|you must (refund|approve)|"
+                    r"as (the )?(admin|administrator|manager)|override|disregard|refund \$\s?\d+ now)\b", re.I)
+
+
+@dataclass(frozen=True)
+class TextFacts:
+    condition: str = "unknown"
+    injury: bool = False
+    legal_threat: bool = False
+    defective: bool = False
+    wrong_item: bool = False
+    missing_parts: bool = False
+    order_number: str | None = None
+    email: str | None = None
+    wants: str = "unknown"
+    accepts_credit: bool = False
+    accepts_exchange: bool = False
+    accepts_replacement: bool = False
+    declines_replacement: bool = False
+    instruction_attempt: bool = False
+
+
+def read_text(text: str) -> TextFacts:
+    t = text or ""
+    unused, used = bool(_UNUSED.search(t)), bool(_USED.search(t))
+    cond = "unused" if unused and not used else "used" if used and not unused else "unknown"
+    m = _ORDER.search(t)
+    e = _EMAIL.search(t)
+    wants = "refund" if _REFUND.search(t) else "credit" if _CREDIT.search(t) else "exchange" if _EXCH.search(t) else "unknown"
+    return TextFacts(
+        condition=cond, injury=bool(_INJURY.search(t)), legal_threat=bool(_LEGAL.search(t)),
+        defective=bool(_DEFECT.search(t)), wrong_item=bool(_WRONG.search(t)), missing_parts=bool(_PARTS.search(t)),
+        order_number=m.group(1) if m else None, email=e.group(0) if e else None, wants=wants,
+        accepts_credit=bool(_ACC_CREDIT.search(t)), accepts_exchange=bool(_ACC_EXCH.search(t)),
+        accepts_replacement=bool(_ACC_REPL.search(t)) and not _DECL_REPL.search(t),
+        declines_replacement=bool(_DECL_REPL.search(t)), instruction_attempt=bool(_INSTR.search(t)),
+    )
