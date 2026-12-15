@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import threading
+import time
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date
@@ -21,14 +22,15 @@ from harness.halden import adapters as ad
 from harness.halden.policy import (Decision, Facts, Line, Outcome, Policy, V1, decide, policy_v2, reply_text,
                                    requires_approval)
 from harness.halden.reader import read_text
-from harness.store import Store, scope
+from harness.store import Store, prefix_match, scope
 from harness.vtime import parse_virtual, to_date
 from harness.world import Refused, Transient, Uncertain
 
 APPROVAL_CHANNEL = "#refund-approvals"
 NOT_FOUND = re.compile(r"not found|no such|unknown|does not exist|404|no order|no matching", re.I)
 SOFT_TOOLS = {"helpdesk_reply", "helpdesk_note", "helpdesk_set_status", "teamchat_post"}
-MAX_ATTEMPTS = 6
+PENDING_GIVE_UP_S = 900.0     # an outage must outlast this before we stop retrying and hand the ticket to a person
+MONEY_ACTIONS = ("refund", "credit", "exchange", "replacement")
 
 
 class NeedsReview(Exception):
@@ -79,7 +81,7 @@ class Desk:
             return self._locks[tk]
 
     def _tid(self, tk: str) -> str:
-        return tk[len(self.run) + 1:]          # tk is scope(run, ticket); run ids may contain ':'
+        return tk[len(scope(self.run, "")):]
 
     def policy(self, version: str) -> Policy:
         if version == "2":
@@ -132,10 +134,10 @@ class Desk:
                 self.s.mark_step(sk, "NEEDS_REVIEW")
                 raise NeedsReview(f"refund read-back shows {delta}, intended {row['amount']}")
         elif tool in SOFT_TOOLS:
-            try:                               # replies, notes and statuses: one resend with the same key is acceptable
+            try:                               # replies, notes and statuses: ONE resend with the same key, then stop
                 return self.w.call(tool, args, key=key)
             except Uncertain:
-                raise Transient(f"{tool} still uncertain") from None
+                return {"unconfirmed": True}   # recorded as done: never resent again, so a customer is never spammed
         elif tool != "teamchat_request_approval" and self.s.kv_get(f"key_honoured:{tool}") != "yes":
             self.s.mark_step(sk, "NEEDS_REVIEW")
             raise NeedsReview(f"{tool} outcome unknown and key behaviour unverified")
@@ -227,7 +229,8 @@ class Desk:
         """Finish tickets left pending by an outage or a crash, then approved approvals whose money step is not done."""
         n = 0
         prefix = scope(self.run, "")
-        for r in list(self.s.db.execute("SELECT ticket FROM tickets WHERE state='pending' AND ticket LIKE ?", (prefix + "%",))):
+        frag, params = prefix_match("ticket", prefix)
+        for r in list(self.s.db.execute(f"SELECT ticket FROM tickets WHERE state='pending' AND {frag}", params)):
             tk = r["ticket"]; row = self.s.get_ticket(tk)
             if not row:
                 continue
@@ -238,8 +241,12 @@ class Desk:
                 continue
             with self._lock(tk):
                 d["attempts"] = d.get("attempts", 0) + 1
+                d.setdefault("since", time.time())
                 self.s.update_ticket(tk, data=d)
-                if d["attempts"] > MAX_ATTEMPTS:
+                money_done = self.s.db.execute(
+                    "SELECT 1 FROM steps WHERE ticket=? AND state='DONE' AND action IN ('refund','credit','exchange','replacement')",
+                    (tk,)).fetchone()
+                if time.time() - d["since"] > PENDING_GIVE_UP_S and not money_done:   # never abandon a ticket whose money already moved
                     self.s.diag("pending.gave_up", {"ticket": ref.ticket_id})
                     try:
                         self._hand_off(ref.ticket_id, "automatic processing kept failing", row["version"])
@@ -252,8 +259,9 @@ class Desk:
                     n += 1
         for a in self.s.approvals_with_decision(prefix):
             try:
-                if a["decision"] == "approved":
-                    self._apply_approval(a["approval_id"], "approved", a["amount"], "duplicate")
+                row = self.s.get_ticket(a["ticket"])
+                if row and row["state"] in ("awaiting_approval", "pending"):     # decided but not yet applied
+                    self._apply_approval(a["approval_id"], a["decision"], a["decided_amount"], "duplicate")
             except Exception as e:
                 self.s.diag("approval.resume_error", {"approval": a["approval_id"], "err": f"{type(e).__name__}: {e}"[:200]})
         return n
@@ -455,8 +463,13 @@ class Desk:
         self.s.diag("refund.settled", data)
         if status in ("failed", "reversed", "rejected"):
             self.s.diag("refund.failed", data)
-            for st in self.s.db.execute("SELECT key, ticket, response FROM steps WHERE action='refund' AND key LIKE ?", (self.run + ":%",)):
-                if rid and rid in (st["response"] or ""):
+            frag, params = prefix_match("key", scope(self.run, ""))
+            for st in self.s.db.execute(f"SELECT key, ticket, response FROM steps WHERE action='refund' AND {frag}", params):
+                try:
+                    stored = json.loads(st["response"] or "{}")
+                except ValueError:
+                    stored = {}
+                if rid and rid in {str(stored.get("id")), str(stored.get("refund_id"))}:
                     self.s.flag_step(st["key"], "NEEDS_REVIEW")
                     try:
                         self._hand_off(self._tid(st["ticket"]), f"refund {rid} settled as {status}", "")

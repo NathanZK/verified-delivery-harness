@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS policy_schedule(id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT DEFAULT '', effective_from TEXT, version TEXT, params TEXT);
 CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY, version TEXT, opened TEXT, state TEXT DEFAULT '', data TEXT DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS approvals(approval_id TEXT PRIMARY KEY, ticket TEXT, line TEXT, action TEXT,
-  amount TEXT, version TEXT, decision TEXT, extra TEXT DEFAULT '{}');
+  amount TEXT, version TEXT, decision TEXT, extra TEXT DEFAULT '{}', decided_amount TEXT);
 CREATE TABLE IF NOT EXISTS orphans(approval_id TEXT PRIMARY KEY, decision TEXT, amount TEXT);
 CREATE TABLE IF NOT EXISTS events(kind TEXT, event_id TEXT, PRIMARY KEY(kind, event_id));
 CREATE TABLE IF NOT EXISTS webhook_events(msg_id TEXT PRIMARY KEY, body TEXT, processed INT DEFAULT 0, at REAL);
@@ -35,7 +35,13 @@ CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 
 
 def scope(run_id: str, key: str) -> str:
-    return f"{run_id}:{key}"
+    """Injective: the run id's length is part of the key, so no pair of (run, key) can collide whatever characters they hold."""
+    return f"{len(run_id)}.{run_id}.{key}"
+
+
+def prefix_match(col: str, prefix: str):
+    """SQL fragment and params for 'col starts with prefix' without LIKE wildcards ('_' and '%' are ordinary characters)."""
+    return f"substr({col},1,?)=?", (len(prefix), prefix)
 
 
 class Store:
@@ -214,9 +220,10 @@ class Store:
             d = dict(r); d["extra"] = json.loads(d["extra"] or "{}"); return d
 
     def approvals_with_decision(self, prefix):
+        frag, params = prefix_match("approval_id", prefix)
         with self._lock:
-            rows = self.db.execute("SELECT approval_id, decision, amount FROM approvals WHERE approval_id LIKE ? AND decision IS NOT NULL",
-                                   (prefix + "%",)).fetchall()
+            rows = self.db.execute(f"SELECT approval_id, ticket, decision, decided_amount FROM approvals WHERE {frag} "
+                                   "AND decision IS NOT NULL", params).fetchall()
             return [dict(r) for r in rows]
 
     def claim_approval_decision(self, approval_id, decision, amount=None) -> str:
@@ -226,7 +233,7 @@ class Store:
                 self.db.execute("INSERT OR REPLACE INTO orphans(approval_id, decision, amount) VALUES(?,?,?)", (approval_id, decision, amount))
                 return "orphan"
             if a["decision"] is None:
-                self.db.execute("UPDATE approvals SET decision=? WHERE approval_id=?", (decision, approval_id))
+                self.db.execute("UPDATE approvals SET decision=?, decided_amount=? WHERE approval_id=?", (decision, amount, approval_id))
                 return "execute"
             return "duplicate" if a["decision"] == decision else "conflict"
 

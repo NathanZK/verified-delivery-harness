@@ -6,7 +6,7 @@ from decimal import Decimal as D
 import pytest
 
 from harness.halden.desk import Desk
-from harness.store import Store
+from harness.store import Store, scope
 from harness.world import Transient
 from tests.fakes import FakeWorld, line, ticket
 from tests.test_desk import T1, T2, refunds
@@ -112,7 +112,7 @@ def test_b3_approval_during_helpdesk_outage_pays_once(env):
     fw.fail["helpdesk_note"] = []
     desk.retry_pending()
     assert [e[2]["amount"] for e in refunds(fw)] == ["412.00"]          # finishing the ticket does not repeat it
-    assert st.get_ticket("run1:T2")["state"] == "decided"               # and does not regress its state
+    assert st.get_ticket(scope("run1", "T2"))["state"] == "decided"               # and does not regress its state
 
 
 def test_b3_orphan_keeps_the_event_amount_and_mismatch_is_caught(env):
@@ -153,8 +153,8 @@ def test_b4_approval_ids_reused_across_runs_never_cross(env):
     desk2.handle_approval({"approval_id": "AP1", "decision": "approved", "amount": "412.00"})
     assert len(refunds(fw)) == 1
     assert refunds(fw)[0][2]["order_id"] == "A-1002"
-    assert st.get_ticket("run2:T5")["state"] == "decided"
-    assert st.get_ticket("run1:T2")["state"] == "awaiting_approval"
+    assert st.get_ticket(scope("run2", "T5"))["state"] == "decided"
+    assert st.get_ticket(scope("run1", "T2"))["state"] == "awaiting_approval"
 
 
 # ---- I1-I3: reader and policy ---------------------------------------------------------------
@@ -195,7 +195,7 @@ def test_i4_message_for_pending_ticket_is_appended_not_overwritten(env):
     fw.fail["helpdesk_reply"] = ["503"] * 30
     desk.handle_ticket("rq", ticket(*REFUND_T), T1)
     desk.handle_ticket("rq2", ticket("T1", "Also my email is e1@x.com"), T2)
-    d = st.get_ticket("run1:T1")["data"]
+    d = st.get_ticket(scope("run1", "T1"))["data"]
     assert "wants money back" in d["text"] and "e1@x.com" in d["text"]
     assert "Order A-1001" in d["payload"]["ticket"]["body"]
 

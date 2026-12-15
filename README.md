@@ -43,4 +43,7 @@ Discovery that drives a generated mold, coding-agent stages with routing and a l
 - The idempotency result row is written after the world call, not inside one transaction with it (a world call cannot be inside a SQLite transaction); a crash in between is handled by recovery, not by atomicity.
 - The v2 rule "exactly $150 requires approval" follows the owner's instruction, not the brief's literal wording; the change order also asks finance the question and logs the answer without changing the rule.
 - Defaults not in the brief are listed in `mold/halden.md` and `docs/issues/001-wednesday-halden-interim.md` (POL-8), including: a gift recipient who states no condition is treated as unused.
+- A lost response from `mark_build_complete` or `report_change_live` followed by an error answer on the retry is treated as failure (the world's own `repeat` semantics for `mark_build_complete` should make this rare); the order is then marked failed honestly.
+- Refund read-back assumes the world updates the line's refunded amount immediately; if it only updates on settlement, recovery could resend a refund when the world ignores keys. Check this on the first real traffic.
+- Order ids are assumed unique across runs.
 - `submit_order` is not atomic across its store writes; a crash between them is repaired by resuming in-progress orders at startup.

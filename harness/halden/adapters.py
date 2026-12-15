@@ -180,6 +180,6 @@ def schema_mismatches(tools: dict) -> list[str]:
         sent = set(ours) | ({"idempotency_key"} if name in WITH_KEY else set())
         if required - sent:
             out.append(f"{name}: world requires {sorted(required - sent)} that we do not send")
-        if props and (sent - props):
-            out.append(f"{name}: we send {sorted(sent - props)} that the world does not list")
+        if props and (sent - props) and sch.get("additionalProperties") is False:
+            out.append(f"{name}: we send {sorted(sent - props)} that the world's schema forbids")
     return out

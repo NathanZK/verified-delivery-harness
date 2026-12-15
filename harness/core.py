@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 from harness.config import Config
 from harness.evidence import Evidence
 from harness.store import Store, scope
-from harness.world import WorldPair
+from harness.world import FACTORY_ONLY, WorldPair
 
 ACTIVE = "active_run"
 IN_PROGRESS = ("queued", "discovering", "building", "testing", "deploying")
@@ -31,8 +31,12 @@ class RunWorld:
     def __init__(self, core: "Core", run_id: str):
         self.core, self.run = core, run_id
 
-    def call(self, *a, **k):
-        return self.core.world(self.run).call(*a, **k)
+    def call(self, tool, args=None, **k):
+        schema = (self.core.s.kv_get(f"schemas:{self.run}") or {}).get(tool)
+        if args and schema and schema.get("properties") and tool not in FACTORY_ONLY:
+            keep = set(schema["properties"])
+            args = {n: v for n, v in args.items() if n in keep}      # send only what the world's own schema lists
+        return self.core.world(self.run).call(tool, args, **k)
 
 
 class Core:
@@ -46,8 +50,8 @@ class Core:
         self._dl = threading.Lock()
         # Separate executors so a burst of slow deliveries can never starve describe, order_status or submit_order.
         self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="orders")
-        self.work_pool = ThreadPoolExecutor(max_workers=48, thread_name_prefix="work")
-        self.deliver_pool = ThreadPoolExecutor(max_workers=96, thread_name_prefix="deliver")
+        self.work_pool = ThreadPoolExecutor(max_workers=96, thread_name_prefix="work")
+        self.deliver_pool = ThreadPoolExecutor(max_workers=256, thread_name_prefix="deliver")
         self._events: "queue.Queue[str]" = queue.Queue()
         self._attempts: dict[str, int] = {}
         self._stash: dict = {}
@@ -83,10 +87,12 @@ class Core:
 
     def webhook_secrets(self):
         out = []
-        for r in self.s.db.execute("SELECT DISTINCT run_id FROM orders"):
-            for w in self._world_blocks(r["run_id"]):
+        active = self.s.kv_get(ACTIVE)
+        runs = sorted((r["run_id"] for r in self.s.db.execute("SELECT DISTINCT run_id FROM orders")), key=lambda x: x != active)
+        for run in runs:
+            for w in self._world_blocks(run):
                 if w.get("webhook_secret"):
-                    out.append((r["run_id"], w["webhook_secret"]))
+                    out.append((run, w["webhook_secret"]))
         return out
 
     # ---- contract tools ----------------------------------------------------------------------
@@ -116,6 +122,9 @@ class Core:
                 self._start_change(order_id, run_id, product_id, a)
         else:
             product_id = self.s.kv_get(f"order_product:{order_id}", product_id)
+            prior = self.s.get_order(order_id)
+            if kind == "change" and prior and prior["state"] == "queued":      # an earlier attempt died before it started
+                self._start_change(order_id, run_id, product_id, a)
         return {"accepted": True, "product_id": product_id, "message": "order accepted"}
 
     def order_status(self, order_id: str) -> dict:
@@ -130,13 +139,16 @@ class Core:
 
     def resume_orders(self):
         """After a restart, finish orders that were still in progress (every stage is idempotent)."""
+        active = self.s.kv_get(ACTIVE)
         for r in self.s.db.execute("SELECT order_id, run_id, kind, state, payload FROM orders").fetchall():
-            if r["state"] not in IN_PROGRESS:
+            if r["state"] not in IN_PROGRESS or r["run_id"] != active:      # an old run's tokens have expired: leave it
                 continue
             payload = json.loads(r["payload"])
             if r["kind"] == "new_product":
                 pid = self.s.kv_get(f"order_product:{r['order_id']}", r["order_id"])
                 self.pool.submit(self._pipeline, r["order_id"], r["run_id"], pid)
+            elif r["state"] == "queued":
+                self._start_change(r["order_id"], r["run_id"], payload.get("product_id") or "", payload)
             elif r["state"] == "deploying":
                 change = self.product.change_from_text(payload.get("request_text", ""), payload.get("virtual_now", ""))
                 if change:
@@ -161,7 +173,7 @@ class Core:
             self._set(order_id, "building", "build")
             self.ev.mold(self.product.name.split()[0].lower(), self.product.mold(answers or []))
             self._set(order_id, "testing", "practice-check")
-            self._once(order_id, "practice", lambda: self._practice_check(order_id, w))
+            self._once(order_id, "practice", lambda: self._practice_check(order_id, run_id, w))
             self._set(order_id, "deploying", "release")
             commit = self.commit_fn()
             version = self.product.version_label("1")
@@ -202,13 +214,14 @@ class Core:
         self.ev.conversation(order_id, [f"## {p}\nQ: {q}\nA: {a}\n" for p, q, a in answers])
         return answers
 
-    def _practice_check(self, order_id, w):
+    def _practice_check(self, order_id, run_id, w):
         """Factory token, practice copy only. Compares our tool arguments with the world's own schemas so a wrong
         field-name guess fails here, before the shift, with a precise list."""
         tools = None
         try:
             tools = w.list_tools("practice").get("tools")
             self.s.diag("world.tools", {"tools": tools})
+            self.s.kv_set(f"schemas:{run_id}", tools or {})
         except Exception as e:
             self.s.diag("world.tools.error", {"err": str(e)[:200]})
         check = getattr(self.product, "schema_mismatches", None)
@@ -228,8 +241,12 @@ class Core:
 
     # ---- change order -------------------------------------------------------------------------
     def _start_change(self, order_id, run_id, product_id, a):
-        change = self.product.change_from_text(a.get("request_text", ""), a.get("virtual_now", ""))
         self.s.diag("change.order", {"order": order_id, "text": a.get("request_text"), "virtual_now": a.get("virtual_now")})
+        try:
+            change = self.product.change_from_text(a.get("request_text", ""), a.get("virtual_now", ""))
+        except Exception as e:                       # e.g. an unreadable virtual_now: fail honestly, never leave it queued
+            self._set(order_id, "failed", "change", f"unreadable change order: {type(e).__name__}"[:200])
+            return
         if change is None:
             self._set(order_id, "failed", "change", "unrecognised change text; previous policy stays active")
             return
@@ -251,7 +268,7 @@ class Core:
                     raise RuntimeError("build not complete yet")
                 w = self.world(run_id)
                 label = self.product.version_label(version)
-                self._ask_owner_question(order_id, w)
+                self._once(order_id, "change_question", lambda: self._ask_owner_question(order_id, w))
                 commit = self.commit_fn()
                 w.call("report_change_live", {"order_id": order_id, "version": label, "commit_sha": commit})
                 self.ev.release(label, commit, run_id, "change order: same commit, v2 activated by policy schedule, no rebuild")
