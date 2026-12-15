@@ -13,20 +13,37 @@ import random
 import re
 import threading
 import time
+import uuid
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Protocol
 
 from harness.core import ACTIVE, Core
 from harness.store import Store
 from harness.world import describe_error
 
+_mono, _wall = time.monotonic, time.time     # patchable clocks for the timing instrumentation (durations use _mono)
+LONG_POLL_S = 1.0       # a poll in flight at least this long counts as a held long poll (diagnostics only)
 MAX_OUTPUT = 64 * 1024
 MAX_ATTEMPTS = 10
 CALL_TOOLS = ("describe", "submit_order", "order_status", "deliver")
 TABLE = ("CREATE TABLE IF NOT EXISTS relay_messages(message_id TEXT PRIMARY KEY, kind TEXT, raw TEXT, state TEXT, "
-         "output TEXT, error TEXT, attempts INT DEFAULT 0, at REAL, updated REAL)")
+         "output TEXT, error TEXT, attempts INT DEFAULT 0, at REAL, updated REAL, timeline TEXT, done_at REAL, replied_at REAL)")
+NEW_COLS = (("timeline", "TEXT"), ("done_at", "REAL"), ("replied_at", "REAL"))    # added to databases made before the instrumentation
+
+
+def migrate(db):
+    """Add any missing instrumentation columns. Errors propagate: a half-migrated table must stop startup, not fail messages later."""
+    have = {r[1] for r in db.execute("PRAGMA table_info(relay_messages)")}
+    for col, typ in NEW_COLS:
+        if col not in have:
+            db.execute(f"ALTER TABLE relay_messages ADD COLUMN {col} {typ}")
+    have = {r[1] for r in db.execute("PRAGMA table_info(relay_messages)")}
+    missing = [c for c, _ in NEW_COLS if c not in have]
+    if missing:
+        raise RuntimeError(f"relay_messages migration incomplete, missing columns: {missing}")
 
 
 class RelayError(Exception):
@@ -68,6 +85,7 @@ class Item:
     arguments: dict = field(default_factory=dict)
     body: str | None = None
     headers: dict = field(default_factory=dict)
+    delivery: Any = None
 
 
 def _path(d: Any, dotted: str) -> Any:
@@ -117,7 +135,23 @@ def parse_item(raw: Any) -> Item:
     it.body = body if isinstance(body, str) else (json.dumps(body) if isinstance(body, (dict, list)) else None)
     h = raw.get("headers")
     it.headers = h if isinstance(h, dict) else {}
+    it.delivery = raw.get("delivery")
     return it
+
+
+def _deadline_wall(raw: Any) -> float | None:
+    d = raw if isinstance(raw, dict) else {}
+    ms = d.get("deadline_ms")
+    if isinstance(ms, (int, float)) and not isinstance(ms, bool):
+        return ms / 1000
+    iso = d.get("deadline")
+    if isinstance(iso, str):
+        try:
+            dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+            return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()      # a zone-less deadline is read as UTC
+        except ValueError:
+            return None
+    return None
 
 
 def extract_items(res: Any) -> list:
@@ -213,6 +247,7 @@ class McpRelayClient:
         self._stopping = False
         self._session = None
         self._broken: asyncio.Event | None = None
+        self._mu, self._running, self._queued, self._last = threading.Lock(), {}, 0, threading.local()   # diagnostics only
         self._thread = threading.Thread(target=self._loop.run_until_complete, args=(self._run(),), daemon=True, name="relay-mcp")
         self._thread.start()
 
@@ -241,24 +276,58 @@ class McpRelayClient:
                 await asyncio.sleep(delay * random.uniform(0.8, 1.2))
                 delay = min(delay * 2, 30.0)
 
-    async def _acall(self, tool, args):
+    async def _acall(self, tool, args, t_submit=None, box=None):
+        with self._mu:
+            self._queued -= 1
+            self._running[tool] = self._running.get(tool, 0) + 1
+        if box is not None:
+            box["loop_wait_s"] = round(_mono() - t_submit, 6)     # submit -> coroutine running: client event-loop queueing
+        t = _mono()
         try:
             return await self._session.call_tool(tool, args, read_timeout_seconds=timedelta(seconds=60))
         except Exception as e:
             self._broken.set()
             raise RelayError(scrub(describe_error(e), self.key)[:300]) from None
+        finally:
+            if box is not None:
+                box["call_total_s"] = round(_mono() - t, 6)       # whole call_tool: SDK hand-off + transport + network + relay server
+            with self._mu:
+                self._running[tool] -= 1
+
+    def snapshot(self) -> dict:
+        """Diagnostics: calls running on the session loop (by tool) and calls submitted but not yet started."""
+        with self._mu:
+            return {"running": {k: v for k, v in self._running.items() if v}, "queued": self._queued}
+
+    def last_call(self) -> dict | None:
+        """Timing of the calling thread's most recent call (a copy, safe to serialise)."""
+        return getattr(self._last, "info", None)
 
     def call(self, tool: str, args: dict) -> dict:
-        if not self._ready.wait(30):
-            raise RelayError("relay not connected")
-        fut = asyncio.run_coroutine_threadsafe(self._acall(tool, args), self._loop)
+        box: dict = {}
+        t0 = _mono()
         try:
-            res = fut.result(75)
-        except RelayError:
-            raise
-        except Exception as e:
-            raise RelayError(scrub(describe_error(e), self.key)[:300]) from None
-        return _parse_result(res, self.key)
+            if not self._ready.wait(30):
+                raise RelayError("relay not connected")
+            box["ready_wait_s"] = round(_mono() - t0, 6)
+            with self._mu:
+                self._queued += 1
+            try:
+                fut = asyncio.run_coroutine_threadsafe(self._acall(tool, args, _mono(), box), self._loop)
+            except BaseException:
+                with self._mu:
+                    self._queued -= 1
+                raise
+            try:
+                res = fut.result(75)
+            except RelayError:
+                raise
+            except Exception as e:
+                raise RelayError(scrub(describe_error(e), self.key)[:300]) from None
+            return _parse_result(res, self.key)
+        finally:
+            box["client_total_s"] = round(_mono() - t0, 6)
+            self._last.info = dict(box)
 
     def close(self):
         self._stopping = True
@@ -282,8 +351,15 @@ class RelayRunner:
         self._active: set[str] = set()
         self._mu = threading.Lock()
         self._shapes: set = set()
+        self.proc = uuid.uuid4().hex[:8]                    # monotonic stamps are comparable only within one proc
+        self._polls: dict[int, dict] = {}                   # polls in flight (diagnostics)
+        self._poll_hist: deque = deque(maxlen=64)
+        self._poll_seq, self._pl = 0, threading.Lock()
+        self._tlines: dict[str, dict] = {}                  # per-message append-only stage events (diagnostics)
+        self._tmu = threading.Lock()
         with self.s._lock:
             self.s.db.execute(TABLE)
+            migrate(self.s.db)
 
     def _default_client(self):
         return McpRelayClient(self.cfg.relay_url, self.key, diag=self.s.diag)
@@ -302,6 +378,196 @@ class RelayRunner:
     def _sql(self, sql, args=()):
         with self.s._lock:
             return self.s.db.execute(sql, args)
+
+    # -- timing instrumentation: append-only, never raises, never changes behaviour ---------------------
+    def _load_events(self, mid) -> list:
+        try:
+            row = self._row(mid)
+            tl = json.loads(row["timeline"]) if row is not None and row["timeline"] else {}
+            return list(tl.get("events") or [])
+        except Exception:
+            return []
+
+    def _tl(self, mid) -> dict:
+        with self._tmu:
+            tl = self._tlines.get(mid)
+        if tl is None:
+            events = self._load_events(mid)                 # history of earlier deliveries/restarts is kept
+            with self._tmu:
+                ok = sum(1 for e in events if e.get("stage") == "reply_end" and e.get("ok"))       # successes already in the history
+                tl = self._tlines.setdefault(mid, {"events": events, "open": 0, "flushed": ok, "ok_total": ok})
+                if len(self._tlines) > 1000:                # evict the oldest entry with no reply in flight
+                    idle = next((k for k, v in self._tlines.items() if k != mid and v["open"] <= 0), None)
+                    if idle is not None:
+                        del self._tlines[idle]
+        return tl
+
+    def _seq(self, mid, stage) -> int:
+        """Next attempt number for a stage, allocated atomically so concurrent attempts never share one."""
+        try:
+            tl = self._tl(mid)
+            with self._tmu:
+                seq = tl.setdefault("seq", {})
+                if stage not in seq:                        # continue after the highest number already used (events may be trimmed)
+                    seq[stage] = max((e.get("n") or 0 for e in tl["events"] if e.get("stage") in (stage, f"{stage}_start")), default=0)
+                seq[stage] += 1
+                return seq[stage]
+        except Exception:
+            return 0
+
+    def _mark(self, mid, stage, n=None, **extra):
+        try:
+            tl = self._tl(mid)
+            with self._tmu:
+                tl["events"].append({"stage": stage, "n": n, "mono": _mono(), "wall": _wall(), "proc": self.proc, **extra})
+                if stage == "reply_end" and extra.get("ok"):
+                    tl["ok_total"] = tl.get("ok_total", 0) + 1     # monotonic: the event list below may be trimmed
+                if len(tl["events"]) > 200:
+                    del tl["events"][:50]
+        except Exception:
+            pass
+
+    def _persist(self, mid):
+        """Write the current event list to the row, so a hang or crash leaves the stages reached so far."""
+        try:
+            with self._tmu:
+                tl = self._tlines.get(mid)
+                blob = json.dumps({"events": list(tl["events"])}, default=str) if tl else None
+            if blob:
+                self._sql("UPDATE relay_messages SET timeline=? WHERE message_id=?", (blob, mid))
+        except Exception:
+            pass
+
+    def _open(self, mid, d):
+        try:
+            tl = self._tl(mid)
+            with self._tmu:
+                tl["open"] = max(0, tl["open"] + d)
+        except Exception:
+            pass
+
+    def _poll_begin(self):
+        try:
+            with self._pl:
+                self._poll_seq += 1
+                pid = self._poll_seq
+                self._polls[pid] = {"id": pid, "mono": _mono(), "wall": _wall(), "poller": threading.current_thread().name}
+            return pid
+        except Exception:
+            return None
+
+    def _poll_end(self, pid, items, ok):
+        try:
+            with self._pl:
+                p = self._polls.pop(pid, None)
+                if p:
+                    self._poll_hist.append({**p, "end_mono": _mono(), "end_wall": _wall(), "items": items, "ok": ok})
+        except Exception:
+            pass
+
+    def _polls_ended_since(self, t0) -> list:
+        try:
+            now = _mono()
+            with self._pl:
+                return [{"id": p["id"], "ended_before_call_end_s": round(now - p["end_mono"], 6), "ok": p["ok"], "items": p["items"]}
+                        for p in self._poll_hist if p["end_mono"] >= t0][-8:]
+        except Exception:
+            return []
+
+    def _ctx(self) -> dict:
+        try:
+            now = _mono()
+            with self._pl:
+                ages = sorted(((now - p["mono"], p["id"]) for p in self._polls.values()), reverse=True)
+            oldest = round(ages[0][0], 6) if ages else None
+            snap = self.client.snapshot() if hasattr(self.client, "snapshot") else None
+            return {"pollers_alive": sum(t.is_alive() for t in self.threads if t.name.startswith("relay-poll")),
+                    "polls_in_flight": len(ages), "oldest_poll_age_s": oldest,
+                    "polls": [{"id": i, "age_s": round(a, 6)} for a, i in ages[:4]],
+                    "long_poll_in_progress": oldest is not None and oldest >= LONG_POLL_S, "client": snap}
+        except Exception:
+            return {}
+
+    def _timed(self, mid, stage, tool, args, limiter, dn=None):
+        """client.call with <stage>_start/_end events. Each call is its own attempt (n); start is stamped after the rate limiter."""
+        n = self._seq(mid, stage)
+        t = _mono()
+        limiter.acquire(self.stop_ev)
+        ctx = self._ctx()
+        ctx["limiter_wait_s"] = round(_mono() - t, 6)
+        t_call = _mono()
+        if stage == "reply":
+            self._open(mid, 1)
+        self._mark(mid, f"{stage}_start", n=n, dn=dn, ctx=ctx)
+        self._persist(mid)
+        err = None
+        try:
+            return self.client.call(tool, args)
+        except BaseException as e:
+            err = type(e).__name__
+            raise
+        finally:
+            try:
+                info = self.client.last_call() if hasattr(self.client, "last_call") else None
+            except Exception:
+                info = None
+            self._mark(mid, f"{stage}_end", n=n, dn=dn, client=info, ok=err is None, err=err, polls_ended=self._polls_ended_since(t_call))
+            if stage == "reply":
+                self._open(mid, -1)
+            self._persist(mid)
+
+    def _flush(self, mid, gave_up=False):
+        """After a successful reply (or giving up): one relay.timing diagnostic once no reply attempt is still in flight."""
+        try:
+            tl = self._tl(mid)
+            with self._tmu:
+                if tl["open"] > 0:
+                    return                                  # a later attempt will flush; nothing is overwritten meanwhile
+                events = list(tl["events"])                 # the entry stays (evicted by cap): a concurrent redelivery keeps writing to it
+                n_ok = tl.get("ok_total", 0)
+                if n_ok <= tl["flushed"] and not gave_up:
+                    return                                  # nothing new since the last summary
+                tl["flushed"] = n_ok
+            cur = [e for e in events if e.get("proc") == self.proc]
+            starts = lambda st: {e["n"]: e for e in cur if e["stage"] == f"{st}_start"}
+            ends = lambda st: [e for e in cur if e["stage"] == f"{st}_end"]
+            attempts = lambda st: [{"n": e["n"], "delivery_n": s.get("dn"), "s": round(e["mono"] - s["mono"], 6), "start_wall": s["wall"],
+                                    "ctx": s.get("ctx"), "client": e.get("client"), "ok": e.get("ok"), "err": e.get("err"),
+                                    "polls_ended": e.get("polls_ended")}
+                                   for e in ends(st) for s in [starts(st).get(e["n"])] if s]
+            recv = [e for e in events if e["stage"] == "received"]
+            cur_recv = [e for e in cur if e["stage"] == "received"]
+            acks, replies = attempts("ack"), attempts("reply")
+            ack_start = {e["dn"]: e for e in cur if e["stage"] == "ack_start"}
+            dsp = starts("dispatch")
+            deliveries = [{"n": e["n"], "delivery": e.get("delivery"), "wall": e["wall"], "proc": e.get("proc"),
+                           "to_ack_s": (round(ack_start[e["n"]]["mono"] - e["mono"], 6)
+                                        if e.get("proc") == self.proc and e["n"] in ack_start else None)} for e in recv]
+            ok_replies = [e for e in ends("reply") if e.get("ok")]
+            last = ok_replies[-1] if ok_replies else None
+            row = self._row(mid)
+            raw = json.loads(row["raw"]) if row is not None and row["raw"] else {}
+            dl = _deadline_wall(raw)
+            past = round(last["wall"] - dl, 3) if last and dl is not None else None
+            first_wall = row["at"] if row is not None else None
+            t_first = cur_recv[0]["mono"] if cur_recv else None
+            polls = [{"id": p["id"], "start_wall": p["wall"], "end_wall": p["end_wall"], "s": round(p["end_mono"] - p["mono"], 6),
+                      "items": p["items"], "ok": p["ok"]} for p in list(self._poll_hist)
+                     if t_first is not None and p["end_mono"] >= t_first - 1][-12:]
+            with self._pl:
+                polls += [{"id": p["id"], "start_wall": p["wall"], "in_flight_age_s": round(_mono() - p["mono"], 6)} for p in self._polls.values()]
+            dend = {e["n"]: e for e in ends("dispatch")}
+            self._diag("relay.timing", {
+                "message_id": mid, "kind": row["kind"] if row is not None else None, "tool": raw.get("tool") if isinstance(raw, dict) else None,
+                "proc": self.proc, "gave_up": gave_up, "first_received_wall": first_wall,
+                "deliveries": deliveries, "acks": acks, "replies": replies,
+                "dispatch_s": [round(dend[n]["mono"] - s["mono"], 6) for n, s in dsp.items() if n in dend],
+                "total_s": round(last["mono"] - t_first, 6) if last and t_first is not None else None,
+                "wall_total_s": round(last["wall"] - first_wall, 3) if last and first_wall else None,
+                "past_deadline_s": past, "late": None if past is None else past > 0, "polls": polls,
+                "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"})
+        except Exception:
+            pass
 
     # -- schema discovery ---------------------------------------------------------------------------
     def record_tools(self, tools: dict):
@@ -352,15 +618,19 @@ class RelayRunner:
         delay, wait = 1.0, int(getattr(self.cfg, "relay_wait_s", 20))
         while not self.stop_ev.is_set():
             self.poll_limit.acquire(self.stop_ev)
+            pid = self._poll_begin()
             try:
                 res = self.client.call("endpoint_inbox_next", {"wait_s": wait})
-                delay = 1.0
             except Exception as e:
+                self._poll_end(pid, 0, False)               # the poll is over before the backoff wait
                 self._diag("relay.poll_error", {"err": str(e)[:300]})
                 self.stop_ev.wait(delay * random.uniform(0.8, 1.2))
                 delay = min(delay * 2, 30.0)
                 continue
-            for raw in extract_items(res):
+            items = extract_items(res)
+            self._poll_end(pid, len(items), True)
+            delay = 1.0
+            for raw in items:
                 self.pool.submit(self._guard, self.process_item, raw)
 
     def _retry_loop(self):
@@ -388,13 +658,15 @@ class RelayRunner:
             self._diag("relay.malformed", {"raw": raw})
             return
         mid = item.message_id
+        dn = self._seq(mid, "received")
+        self._mark(mid, "received", n=dn, delivery=(item.delivery if isinstance(item.delivery, (int, float)) else str(item.delivery)[:40] if isinstance(item.delivery, str) else None))
         now = time.time()
         with self.s._lock:
             inserted = self.s.db.execute(
                 "INSERT OR IGNORE INTO relay_messages(message_id,kind,raw,state,at,updated) VALUES(?,?,?,?,?,?)",
                 (mid, item.kind, json.dumps(raw, default=str), "received", now, now)).rowcount == 1
         row = None if inserted else self._row(mid)
-        self._ack(mid)
+        self._ack(mid, dn)
         if row is not None and row["state"] in ("done", "replied"):
             self._send_stored(mid)
             return
@@ -403,10 +675,9 @@ class RelayRunner:
         else:
             self.pool.submit(self._guard, self._handle_and_reply, item)
 
-    def _ack(self, mid):
-        self.poll_limit.acquire(self.stop_ev)
+    def _ack(self, mid, dn=None):
         try:
-            self.client.call("endpoint_inbox_ack", {"message_id": mid})
+            self._timed(mid, "ack", "endpoint_inbox_ack", {"message_id": mid}, self.poll_limit, dn=dn)
         except Exception as e:
             self._diag("relay.ack_error", {"message_id": mid, "err": str(e)[:200]})
 
@@ -420,14 +691,19 @@ class RelayRunner:
             row = self._row(mid)
             if row is not None and row["state"] != "received":
                 return self._send_stored(mid)
+            dn = self._seq(mid, "dispatch")
+            self._mark(mid, "dispatch_start", n=dn)
+            self._persist(mid)                              # dispatch can be long: keep the stage on the row meanwhile
             try:
                 out, err = sanitize_output(self.dispatch(item)), None
             except Exception as e:
                 out, err = None, scrub(f"{e}" or type(e).__name__, self.key)[:500]
                 if isinstance(e, RelayError) and "too large" in err:
                     self._diag("relay.output_too_large", {"message_id": mid})
-            self._sql("UPDATE relay_messages SET state='done', output=?, error=?, updated=? WHERE message_id=?",
-                      (out, err, time.time(), mid))
+            self._mark(mid, "dispatch_end", n=dn, ok=err is None)
+            self._sql("UPDATE relay_messages SET state='done', output=?, error=?, updated=?, done_at=COALESCE(done_at, ?) WHERE message_id=?",
+                      (out, err, time.time(), _wall(), mid))
+            self._persist(mid)
             self._send_stored(mid)
         finally:
             with self._mu:
@@ -442,16 +718,23 @@ class RelayRunner:
         else:
             out = json.loads(row["output"])
             args = {"message_id": mid, "output": row["output"] if self.output_is_string else out}
-        self.reply_limit.acquire(self.stop_ev)
         try:
-            self.client.call("endpoint_reply", args)
+            self._timed(mid, "reply", "endpoint_reply", args, self.reply_limit)
         except Exception as e:
             n = (row["attempts"] or 0) + 1
             self._sql("UPDATE relay_messages SET attempts=?, updated=? WHERE message_id=?", (n, time.time(), mid))
             self._diag("relay.reply_gave_up" if n >= MAX_ATTEMPTS else "relay.reply_error", {"message_id": mid, "attempts": n, "err": str(e)[:200]})
+            try:
+                late = self._row(mid)
+            except Exception:
+                late = None
+            if n >= MAX_ATTEMPTS or (late is not None and late["state"] == "replied"):
+                self._flush(mid, gave_up=n >= MAX_ATTEMPTS)    # last open attempt failing after another attempt succeeded
             return
         if row["state"] == "done":
-            self._sql("UPDATE relay_messages SET state='replied', updated=? WHERE message_id=?", (time.time(), mid))
+            self._sql("UPDATE relay_messages SET state='replied', updated=?, replied_at=COALESCE(replied_at, ?) WHERE message_id=?",
+                      (time.time(), _wall(), mid))
+        self._flush(mid)
 
     # -- routing ------------------------------------------------------------------------------------
     def dispatch(self, it: Item) -> Any:
