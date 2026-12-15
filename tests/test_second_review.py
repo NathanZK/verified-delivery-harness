@@ -154,3 +154,16 @@ def test_webhook_for_shared_secret_goes_to_the_active_run(rig):
     rig.order("o2", "run2"); rig.wait_state("o2", "live")
     secrets = rig.core.webhook_secrets()
     assert secrets[0][0] == "run2"
+
+
+def test_give_up_is_by_elapsed_time_and_never_for_a_ticket_whose_money_moved(env, monkeypatch):
+    import harness.halden.desk as dk
+    fw, st, desk = env
+    fw.fail["helpdesk_reply"] = ["503"] * 500
+    desk.handle_ticket("rq", ticket("T1", "Order A-1001. Tags on, too big, wants money back."), T1)       # refund done, reply failing
+    fw.fail["helpdesk_reply"] = ["503"] * 500
+    desk.handle_ticket("rq2", ticket("T6", "I want to return the stove"), T1)                              # nothing paid, reply failing
+    monkeypatch.setattr(dk, "PENDING_GIVE_UP_S", -1)
+    desk.retry_pending()
+    assert st.get_ticket(scope("run1", "T1"))["state"] == "pending"      # money moved: keep retrying
+    assert st.get_ticket(scope("run1", "T6"))["state"] in ("handed", "pending")
