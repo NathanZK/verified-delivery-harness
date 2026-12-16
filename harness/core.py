@@ -326,7 +326,8 @@ class Core:
                 fname = re.sub(r"[^A-Za-z0-9._-]", "_", order_id)[:100].lstrip(".") or "order"
                 self.ev.conversation(fname, render_discovery(res).split("\n"))
                 self.ev.requirements(fname, res)
-                self.s.diag("discovery.result", {"order": order_id, "status": res["status"], "reason": res["stop_reason"], "questions": res["questions_used"]})
+                self.s.diag("discovery.result", {"order": order_id, "status": res["status"], "reason": res["stop_reason"], "questions": res["questions_used"],
+                                                      "providers": res.get("providers")})
             except OSError:
                 pass                                      # a file that cannot be written never fails the order
             return res
@@ -356,7 +357,8 @@ class Core:
                 return out["reply"]
             res = Discovery(model, ask, brief, personas, self.cfg.discovery_max_questions, self.cfg.discovery_deadline_s,
                             state=saved, save=lambda st: self.s.kv_set(key, st),
-                            check=lambda: self._own(order_id, run_id), passthrough=(Superseded,), sleep=self.discovery_sleep).run()
+                            check=lambda: self._own(order_id, run_id), passthrough=(Superseded,), sleep=self.discovery_sleep,
+                            model_retries=2 if hasattr(model, "fallback") else 4).run()          # with a fallback each attempt already tried two providers
             return done(res)
         except Superseded:
             raise

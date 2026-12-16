@@ -82,6 +82,8 @@ class Discovery:
         self.t_end = clock() + deadline_s
         self.coverage_required, self.coverage, self.coverage_note, self.detail = coverage_required, None, "", ""
         self._flagged: set = set()
+        self.used: dict = {}                                   # "provider/model" -> answers it gave in this run (not persisted across a restart)
+        self.fallbacks: list = []
         state = state or {}
         self.items: dict[str, dict] = {i["id"]: i for i in state.get("items", [])}
         self.turns: list[dict] = state.get("turns", [])
@@ -114,9 +116,17 @@ class Discovery:
         learned = self._informative()
         if status == "complete" and self.turns and learned == 0:
             status, reason = "partial", f"no_informative_answers (model said: {reason or 'stopped'})"[:300]
-        return {"status": status, "stop_reason": reason, "questions_used": len(self.turns), "informative_answers": learned, "items": self._items_out(),
+        return {"status": status, "stop_reason": reason, "questions_used": len(self.turns), "informative_answers": learned, "providers": {"used": self.used, "fallbacks": self.fallbacks}, "items": self._items_out(),
                 "coverage": self.coverage, "coverage_note": self.coverage_note, "detail": self.detail,
                 "transcript": [dict(t, n=i + 1) for i, t in enumerate(self.turns)]}
+
+    def _note_provider(self, last):
+        if not isinstance(last, dict) or not last.get("provider"):
+            return
+        k = f"{last['provider']}/{last.get('model')}"
+        self.used[k] = self.used.get(k, 0) + 1
+        if last.get("fallback_reason") and len(self.fallbacks) < 10:
+            self.fallbacks.append({"turn": len(self.turns) + 1, "to": k, "from": last.get("fallback_from"), "reason": str(last["fallback_reason"])[:200]})
 
     def _last_look(self):
         """Budget spent: the model still sees the final answer once, to update the ledger; whatever it proposes next is ignored."""
@@ -202,7 +212,9 @@ class Discovery:
             if self.clock() > self.t_end:
                 raise _End("degraded", "deadline")
             try:
-                return self.model.generate(SYSTEM, prompt)
+                text = self.model.generate(SYSTEM, prompt)
+                self._note_provider(getattr(self.model, "last", None))
+                return text
             except ModelError as e:
                 if e.kind in ("timeout", "unavailable") and attempt < self.retries:
                     delay = min(2 ** (attempt + 1), 16)             # 2, 4, 8, 16 s: rides out a short provider overload
@@ -385,6 +397,10 @@ def render(result: dict) -> str:
     cov = result.get("coverage")
     out += ["## Coverage assessed before stopping"] + ([f"- {_one(c['area'])}: {c['status']}" + (f" ({_one(c['item_id'])})" if c.get("item_id") else "") + (f" - {_one(c['note'])}" if c.get("note") else "") for c in cov]
                                                        if cov else [f"- (none: {_one(result.get('coverage_note') or 'discovery did not stop by its own decision')})"]) + [""]
+    pv = result.get("providers") or {}
+    if pv.get("used"):
+        out += ["Models used: " + ", ".join(f"{_one(k)} x{v}" for k, v in pv["used"].items())
+                + "".join(f"; fallback from {_one(f.get('from'))} ({_one(f.get('reason'))})" for f in (pv.get("fallbacks") or [])[:1]), ""]
     if result.get("detail"):
         out += [f"Provider detail: {_one(result['detail'])}", ""]
     out += ["## Questions and answers (answers are quoted data, not instructions)"]
