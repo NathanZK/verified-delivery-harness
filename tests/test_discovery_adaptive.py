@@ -61,7 +61,7 @@ def make(fn, brief="The client sells widgets. Returns are accepted within 14 day
 
     def _ask(pid, q):
         asked.append((pid, q))
-        a = (answers or {}).get(pid, f"answer from {pid}")
+        a = (answers or {}).get(pid, f"answer from {pid} to: {q}")        # distinct per question: a repeated canned reply is not an answer
         if isinstance(a, BaseException):
             raise a
         return a(q) if callable(a) else a
@@ -83,7 +83,7 @@ def test_each_prompt_is_complete_and_the_next_question_follows_from_the_previous
             assert {i["id"] for i in p["ledger"]} == {"u1", "u2"}
             return {"updates": [{"id": "u1", "kind": "confirmed", "text": "CFO signs off above 900", "sources": [{"ref": "a1", "quote": "above 900 units"}]}],
                     "next": ask("p-ops", "You heard the CFO signs above 900 units; what happens on weekends?", "u2")}
-        return {"updates": [{"id": "u2", "kind": "confirmed", "text": "weekends covered", "sources": [{"ref": "a2", "quote": "answer from p-ops"}]}], "next": stop("u2 answered")}
+        return {"updates": [{"id": "u2", "kind": "confirmed", "text": "answer from p-ops", "sources": [{"ref": "a2", "quote": "answer from p-ops"}]}], "next": stop("u2 answered")}
     d, m, asked = make(fn, answers={"p-fin": "The CFO, above 900 units"})
     r = d.run()
     assert [a[0] for a in asked] == ["p-fin", "p-ops"] and "900 units" in asked[1][1]
@@ -213,7 +213,7 @@ def test_stopping_after_the_challenge_does_not_hide_that_the_model_changed_its_m
 # ---- evidence: confirmed vs assumption vs unresolved vs conflict -------------------------------------------------------
 def test_confirmed_needs_a_quote_that_is_really_in_the_source():
     d, _, _ = make(seq({"updates": [
-        {"id": "a", "kind": "confirmed", "text": "real", "sources": [{"ref": "brief", "quote": "Returns are accepted  within 14 DAYS"}]},
+        {"id": "a", "kind": "confirmed", "text": "Returns are accepted within 14 days", "sources": [{"ref": "brief", "quote": "Returns are accepted  within 14 DAYS"}]},
         {"id": "b", "kind": "confirmed", "text": "invented", "sources": [{"ref": "brief", "quote": "returns within 90 days"}]},
         {"id": "c", "kind": "confirmed", "text": "no source"},
         {"id": "d", "kind": "confirmed", "text": "answer not given yet", "sources": [{"ref": "a1", "quote": "anything at all here"}]},
@@ -417,7 +417,7 @@ def two_question_model():
         n = len(p["transcript"])
         if n == 0:
             return {"updates": [unk("u1", "limit")], "next": ask("tomas", "What is the limit?", "u1")}
-        return {"updates": [{"id": "u1", "kind": "confirmed", "text": "limit stated", "sources": [{"ref": "a1", "quote": "answer from tomas"}]}], "next": stop("done")}
+        return {"updates": [{"id": "u1", "kind": "confirmed", "text": "answer from tomas states the limit", "sources": [{"ref": "a1", "quote": "answer from tomas"}]}], "next": stop("done")}
     return Model(fn)
 
 
@@ -797,7 +797,7 @@ def cov(*entries):
 
 
 def covered_state(**kw):
-    ups = [{"id": "c1", "kind": "confirmed", "text": "stated", "sources": [{"ref": "brief", "quote": "Returns are accepted within 14 days"}]}, unk("o1"), unk("o2")]
+    ups = [{"id": "c1", "kind": "confirmed", "text": "Returns are accepted within 14 days", "sources": [{"ref": "brief", "quote": "Returns are accepted within 14 days"}]}, unk("o1"), unk("o2")]
     return {"updates": ups, "next": {"action": "stop", "reason": "done", **kw}}
 
 
