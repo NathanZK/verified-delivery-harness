@@ -120,6 +120,51 @@ class Discovery:
                 "coverage": self.coverage, "coverage_note": self.coverage_note, "detail": self.detail,
                 "transcript": [dict(t, n=i + 1) for i, t in enumerate(self.turns)]}
 
+    def fallback(self, plan: list, prior: dict) -> dict:
+        """Model discovery did not complete (failed, or learned nothing): ask the product's fixed questions, plan = [(persona_id, topic,
+        question)], to registered people only, within the question budget, never repeating a question already put to that person.
+        A fixed question's ledger item is confirmed only by an informative answer (same test as above: not empty, not a canned reply given
+        verbatim to another question), quoted verbatim with its source. The result is never "complete": a fixed list cannot establish that
+        nothing is left open, so it is "partial" with informative answers and "degraded" without."""
+        reason = f"fixed-question fallback after {prior.get('status')}: {prior.get('stop_reason') or 'no reason'}"
+        asked = {(t["persona_id"], _norm(t["question"])) for t in self.turns}
+        try:
+            for i, (pid, topic, q) in enumerate(plan):
+                if self.clock() > self.t_end:
+                    raise _End("degraded", "deadline")
+                if len(self.turns) >= self.cap:
+                    break
+                if pid not in self.ids or not isinstance(q, str) or not 1 <= len(q.strip()) <= MAX_QUESTION or (pid, _norm(q)) in asked:
+                    continue
+                iid = f"fixed-{re.sub(r'[^a-z0-9]+', '-', str(topic).lower())[:20]}-{i + 1}"
+                self.items.setdefault(iid, {"id": iid, "kind": "unresolved", "text": q.strip()[:400], "sources": []})
+                self._ask({"persona_id": pid, "question": q.strip(), "unknown_id": iid})
+                self.turns[-1]["source"] = "fixed_fallback"
+                self._persist()
+        except _End as e:
+            reason += f"; stopped: {e.reason}"
+        except self.passthrough:
+            raise
+        except Exception as e:                                  # whatever was recorded is kept
+            reason += f"; internal_error:{type(e).__name__}"
+        for n, t in enumerate(self.turns, 1):
+            it = self.items.get(t.get("unknown_id"))
+            if t.get("source") != "fixed_fallback" or not it or it["kind"] != "unresolved":
+                continue
+            if t.get("answer") is not None and not self._uninformative(n):
+                it.update(kind="confirmed", text=f"{t['persona_id']} answered: {t['question']}"[:400],
+                          sources=[{"ref": f"a{n}", "quote": " ".join(t["answer"].split())[:300]}])
+            else:
+                it.setdefault("note", "fixed fallback question: no usable answer (" + (t.get("error") or "empty or canned reply") + ")")
+        self._revalidate()
+        self._persist()
+        learned = self._informative()
+        return {"status": "partial" if learned else "degraded", "stop_reason": f"{reason}; {learned} informative of {len(self.turns)} answers"[:300],
+                "questions_used": len(self.turns), "informative_answers": learned, "fallback": "fixed_questions",
+                "providers": prior.get("providers") or {"used": self.used, "fallbacks": self.fallbacks}, "items": self._items_out(),
+                "coverage": None, "coverage_note": "fixed-question fallback: no coverage assessment", "detail": prior.get("detail", ""),
+                "transcript": [dict(t, n=i + 1) for i, t in enumerate(self.turns)]}
+
     def _note_provider(self, last):
         if not isinstance(last, dict) or not last.get("provider"):
             return

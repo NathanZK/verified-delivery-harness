@@ -454,9 +454,11 @@ def test_model_failures_never_fail_the_order(tmp_path, fn, why):
     env = DEnv(tmp_path, Model(fn))
     env.core.discovery_sleep = lambda s: None
     env.order("o1", "run1"); st = env.wait("o1", "live")
-    assert st["state"] == "live" and env.store.diags("discovery.result")[0]["reason"] == why
+    res = env.store.diags("discovery.result")[0]
+    # the model failed, so the product's fixed questions were asked; the fake world's canned replies are not informative, so never "complete"
+    assert st["state"] == "live" and res["status"] == "degraded" and f"after degraded: {why};" in res["reason"]
     assert "degraded" in (tmp_path / "ev" / "conversations" / "o1.md").read_text()
-    assert not env.fw.effects_of("ask_person") and [c[1] for c in env.fw.calls].count("mark_build_complete") == 1
+    assert env.fw.effects_of("ask_person") and [c[1] for c in env.fw.calls].count("mark_build_complete") == 1
 
 
 def test_a_world_that_refuses_view_or_lists_nobody_still_goes_live_from_the_brief(tmp_path):
@@ -475,7 +477,11 @@ def test_no_model_configured_skips_discovery_and_the_order_still_goes_live(tmp_p
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     env = DEnv(tmp_path, None)
     env.order("o1", "run1"); env.wait("o1", "live")
-    assert env.store.diags("discovery.result")[0]["status"] == "skipped" and [c[1] for c in env.fw.calls] == ["mark_build_complete"]
+    # no model: the fixed questions are still asked; canned fake replies teach nothing, so the result is degraded, never complete
+    res = env.store.diags("discovery.result")[0]
+    assert res["status"] == "degraded" and res["reason"].startswith("fixed-question fallback after skipped: no model configured")
+    calls = [c[1] for c in env.fw.calls]
+    assert calls[0] == "view" and calls.count("ask_person") == 12 and calls.count("mark_build_complete") == 1
 
 
 def test_discovery_is_off_by_default_and_wednesday_behaviour_is_unchanged(tmp_path):
@@ -564,7 +570,8 @@ def test_ask_person_is_never_resent_after_a_transport_failure(tmp_path):
     env.fw.people = [{"id": "tomas", "name": "T"}]
     env.fw.fail["ask_person"] = ["503"] * 3
     env.order("o1", "run1"); env.wait("o1", "live")
-    assert [c[1] for c in env.fw.calls].count("ask_person") == 1
+    asked = [(c[2]["persona_id"], c[2]["question"]) for c in env.fw.calls if c[1] == "ask_person"]
+    assert asked.count(("tomas", "q?")) == 1 and len(asked) == len(set(asked))     # the fixed fallback follows, but nothing is ever resent
 
 
 def test_an_order_caught_mid_discovery_by_a_restart_is_resumed_and_does_not_resend(tmp_path):
@@ -579,7 +586,7 @@ def test_an_order_caught_mid_discovery_by_a_restart_is_resumed_and_does_not_rese
     env2.__dict__.update(env.__dict__)
     env2.core = Core(env.cfg, store, HaldenProduct(), world_factory=env._factory, commit_fn=lambda: "abc1234", model=Model(lambda p: {"updates": [], "next": stop("fine")}))
     env2.wait("o1", "live")
-    assert not env.fw.effects_of("ask_person")
+    assert not [e for e in env.fw.effects_of("ask_person") if e[2]["question"] == "lost?"]       # the fixed fallback may ask; the lost question never
     assert "interrupted" in store.kv_get(key)["done"]["transcript"][0]["error"]
 
 
@@ -673,7 +680,8 @@ def test_a_superseded_run_cannot_overwrite_the_new_runs_evidence(tmp_path):
     env.order("o1", "run2"); env.wait("o1", "live")
     gate.set(); time.sleep(0.5)
     assert "fresh run2" in (tmp_path / "ev" / "conversations" / "o1.md").read_text()
-    assert [d["reason"] for d in env.store.diags("discovery.result")] == ["fresh run2"]
+    reasons = [d["reason"] for d in env.store.diags("discovery.result")]       # run2 learned nothing, so its fixed fallback ran too
+    assert len(reasons) == 1 and "fresh run2" in reasons[0] and "stale" not in reasons[0]
 
 
 def test_a_hostile_order_id_cannot_write_outside_the_evidence_folder_and_a_bad_file_never_fails_the_order(tmp_path):

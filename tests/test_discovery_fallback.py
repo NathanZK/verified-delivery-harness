@@ -173,7 +173,8 @@ def test_the_pipeline_records_which_provider_finished_discovery(tmp_path):
     env.order("o1", "run1", request_text=BRIEF)
     env.wait("o1", "live")
     d = env.store.diags("discovery.result")[0]
-    assert d["status"] == "complete" and set(d["providers"]["used"]) == {"groq/groq-model"} and d["providers"]["fallbacks"][0]["from"] == "scripted"        # the fake class name; the HTTP tests above cover the real "gemini"
+    # the model stopped without asking anyone, so the fixed questions followed; canned fake replies keep it from being "complete"
+    assert d["status"] == "degraded" and "after complete" in d["reason"] and set(d["providers"]["used"]) == {"groq/groq-model"} and d["providers"]["fallbacks"][0]["from"] == "scripted"        # the fake class name; the HTTP tests above cover the real "gemini"
     ev = json.loads((tmp_path / "ev" / "requirements" / "o1.json").read_text())
     assert set(ev["providers"]["used"]) == {"groq/groq-model"}
     assert "Models used: groq/groq-model x" in (tmp_path / "ev" / "conversations" / "o1.md").read_text()
