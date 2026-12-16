@@ -339,7 +339,8 @@ class Core:
             if saved.get("done"):
                 return saved["done"]                      # a resumed order never asks again
             model = self.model or model_from_env()
-            if model is None:
+            plan_fn = getattr(self.product, "plan_questions", None)
+            if model is None and plan_fn is None:
                 return done({**empty, "status": "skipped", "stop_reason": "no model configured (GEMINI_API_KEY)"})
             w = RunWorld(self, run_id)
             view = w.call("view", {}, copy="practice")
@@ -356,10 +357,18 @@ class Core:
                 if not isinstance(out.get("reply"), str) or not out["reply"].strip():
                     raise ValueError("ask_person answered without a reply")
                 return out["reply"]
-            res = Discovery(model, ask, brief, personas, self.cfg.discovery_max_questions, self.cfg.discovery_deadline_s,
-                            state=saved, save=lambda st: self.s.kv_set(key, st),
-                            check=lambda: self._own(order_id, run_id), passthrough=(Superseded,), sleep=self.discovery_sleep,
-                            model_retries=2 if hasattr(model, "fallback") else 4).run()          # with a fallback each attempt already tried two providers
+            t0 = time.monotonic()
+
+            def disc(m, state):                           # one deadline for both stages: the fallback gets only what is left
+                return Discovery(m, ask, brief, personas, self.cfg.discovery_max_questions,
+                                 max(self.cfg.discovery_deadline_s - (time.monotonic() - t0), 0),
+                                 state=state, save=lambda st: self.s.kv_set(key, st),
+                                 check=lambda: self._own(order_id, run_id), passthrough=(Superseded,), sleep=self.discovery_sleep,
+                                 model_retries=2 if hasattr(m, "fallback") else 4)          # with a fallback each attempt already tried two providers
+            res = disc(model, saved).run() if model is not None else \
+                {**empty, "status": "skipped", "stop_reason": "no model configured (GEMINI_API_KEY)"}
+            if plan_fn is not None and (res["status"] != "complete" or not res.get("informative_answers")):   # models failed or learned nothing
+                res = disc(model, self.s.kv_get(key) or {}).fallback(plan_fn(personas)[0], res)
             return done(res)
         except Superseded:
             raise
