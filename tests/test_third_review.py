@@ -34,7 +34,7 @@ def test_i2_first_message_that_declines_the_replacement_is_honoured(env):
     desk.handle_ticket("rq", ticket("T4", "Order A-1004. It arrived cracked. I don't want a replacement, refund me instead."),
                        "2025-12-11T09:00:00Z")
     assert fw.effects_of("payments_replacement") == []
-    assert [e[2]["amount"] for e in refunds(fw)] == [5195]
+    assert [e[2]["amount"] for e in refunds(fw)] == [4500, 695]
 
 
 def test_i1_declining_after_the_replacement_refunds_once_without_a_second_replacement(env):
@@ -43,7 +43,7 @@ def test_i1_declining_after_the_replacement_refunds_once_without_a_second_replac
     desk.handle_ticket("rq", ticket("T4", "Order A-1004. It arrived cracked."), "2025-12-11T09:00:00Z")
     desk.handle_ticket("rq2", ticket("T4", "No thanks, I don't want a replacement, refund me instead"), "2025-12-11T12:00:00Z")
     assert len(fw.effects_of("payments_replacement")) == 1 and len(fw.effects_of("payments_label")) == 1
-    assert [e[2]["amount"] for e in refunds(fw)] == [5195]          # E4: $45 + $6.95 shipping
+    assert [e[2]["amount"] for e in refunds(fw)] == [4500, 695]          # E4: $45 + $6.95 shipping
     assert st.get_ticket(scope("run1", "T4"))["state"] == "decided"
 
 

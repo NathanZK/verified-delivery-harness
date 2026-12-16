@@ -55,13 +55,11 @@ def test_submit_order_acks_fast_even_when_world_is_slow_and_is_idempotent(rig):
     assert len(rig.fw.effects_of("mark_build_complete")) == 1
 
 
-def test_pipeline_runs_real_discovery_and_records_real_release(rig, tmp_path):
+def test_the_wednesday_pipeline_asks_nothing_and_records_the_real_release(rig, tmp_path):
     seen = {}
     rig.fw.on_factory = lambda tool, a: seen.update({tool: rig.store.kv_get("serving:run1")})
     rig.go_live()
-    asks = rig.fw.effects_of("ask_person")
-    assert {a[2]["persona_id"] for a in asks} == {"rosa", "tomas", "ivy", "sam"}
-    assert all(len(a[2]["question"]) <= 500 for a in asks)
+    assert [c[1] for c in rig.fw.calls if c[1] in ("view", "ask_person", "policy_list", "policy_read", "practice_reset", "__list_tools__")] == []
     mark = rig.fw.effects_of("mark_build_complete")[0][2]
     rel = mark["release"]
     assert rel["commit_sha"] == "abc123def456" and rel["product_id"] == "o1" and rel["version"] == "1.0.0"
@@ -69,7 +67,7 @@ def test_pipeline_runs_real_discovery_and_records_real_release(rig, tmp_path):
     assert seen["mark_build_complete"] is True                  # serving was enabled before the shift could start
     ev = tmp_path / "ev"
     assert "abc123def456" in (ev / "RELEASES.md").read_text()
-    assert (ev / "conversations" / "o1.md").exists() and "DEFAULT" in (ev / "mold" / "halden.md").read_text()
+    assert "beyond the brief" in (ev / "mold" / "halden.md").read_text()
     assert rig.tool("order_status", {"order_id": "o1"})["release"] == "1.0.0"
 
 

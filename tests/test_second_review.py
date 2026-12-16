@@ -69,7 +69,7 @@ def test_i4_rejected_decision_whose_reply_failed_is_finished_by_the_loop(env):
         pass
     fw.fail["helpdesk_reply"] = []
     desk.retry_pending()
-    assert any("could not approve" in e[2]["body"] for e in fw.effects_of("helpdesk_reply"))
+    assert any("could not approve" in e[2]["text"] for e in fw.effects_of("helpdesk_reply"))
     assert refunds(fw) == []
 
 
@@ -115,30 +115,14 @@ def test_b2_queued_change_order_is_resumed_after_restart(rig):
     rig.wait_state("c2", "live")
 
 
-def test_b3_extra_arguments_are_dropped_not_fatal_and_missing_required_is_fatal(rig):
-    orig = rig.fw._apply
-    def apply(tool, a):
-        if tool == "__list_tools__":
-            r = orig(tool, a)
-            r["tools"]["teamchat_request_approval"] = {"type": "object", "properties": {"amount": {}, "summary": {}, "idempotency_key": {}},
-                                                      "required": ["amount", "summary"]}
-            return r
-        return orig(tool, a)
-    rig.fw._apply = apply
+def test_b3_extra_arguments_are_dropped_not_fatal(rig):
+    """RunWorld sends only what the world's own schema lists (our arguments now match the real schemas, so nothing is normally dropped)."""
+    from harness.core import RunWorld
     rig.go_live()
-    from tests.test_frontdoor import deliver
-    deliver(rig, "r2", ticket("T2", "Order A-1002. Unused."))
-    sent = rig.fw.effects_of("teamchat_request_approval")[0][2]
-    assert set(sent) == {"amount", "summary"}                                 # unlisted ticket_id/channel were dropped
-
-
-def test_i3_finance_question_is_asked_once_even_when_reporting_is_retried(rig):
-    rig.go_live()
-    rig.fw.fail["report_change_live"] = ["refuse"] * 3
-    rig.order("c1", "run1", kind="change", product_id="o1", request_text=CHANGE, virtual_now="2025-12-14T10:00:00Z")
-    rig.wait_state("c1", "live")
-    qs = [e for e in rig.fw.effects_of("ask_person") if e[2]["persona_id"] == "tomas" and "$150" in e[2]["question"]]
-    assert len(qs) == 1
+    rig.store.kv_set("schemas:run1", {"helpdesk_note": {"properties": {"ticket_id": {}, "text": {}, "idempotency_key": {}}}})
+    RunWorld(rig.core, "run1").call("helpdesk_note", {"ticket_id": "T9", "text": "x", "not_in_the_schema": 1}, key="k-b3")
+    sent = [e for e in rig.fw.effects_of("helpdesk_note") if e[2]["ticket_id"] == "T9"][0][2]
+    assert set(sent) == {"ticket_id", "text"}                                 # the unlisted argument was dropped
 
 
 def test_orders_from_an_old_run_are_not_resumed_after_restart(rig):

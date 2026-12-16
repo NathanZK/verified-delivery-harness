@@ -83,6 +83,18 @@ def _kw_match(person: dict, keywords) -> bool:
     return any(re.search(k, hay) for k in keywords)
 
 
+def recognises_holiday_change(text: str) -> bool:
+    """CHG-5: the holiday change order carries all three elements: a 45-day window, a 10 percent late-credit bonus and a $150 approval
+    limit. Tolerates wording: digits or words ("45" / "forty-five", "10%" / "ten percent" / "10 per cent", "$150" / "$150.00" /
+    "150 dollars" / "USD 150" / "one hundred and fifty dollars"). It does not parse the Nov 15 - Dec 31 dates (the policy holds them)."""
+    t = re.sub(r"[\u2010-\u2015]", "-", text.lower())
+    t = re.sub(r"\s+", " ", t)
+    window = re.search(r"(?<![\d.])(45|forty[- ]?five)(?!\d|,\d)", t)
+    bonus = re.search(r"(?<![\d.])(10|ten)(?:\.0+)? ?(%|percent|per ?cent|pct)", t)
+    limit = re.search(r"((\$|us\$|usd) ?150(\.0+)?(?!\d|,\d)|(?<![\d.])150(\.0+)? ?(dollars|usd|us dollars|bucks)|one hundred (and )?fifty( dollars| usd)?(?!\w))", t)
+    return bool(window and bonus and limit)
+
+
 class HaldenProduct:
     name = "Halden Trail refund desk"
 
@@ -226,10 +238,8 @@ class HaldenProduct:
             if r1 is not None and r2 is not None:
                 record("idempotency.teamchat_post", "responses equal" if r1 == r2 else "responses differ")
         if have("teamchat_request_approval"):
-            args = {"channel": "refund-approvals", "amount": 100, "summary": f"practice check {order_id}"}
-            if ids.get("ticket_id"):
-                args["ticket_id"] = ids["ticket_id"]
-            missing = [f for f in ((tools["teamchat_request_approval"] or {}).get("required") or []) if f not in args]
+            args = ad.approval_args("refund-approvals", 100, ids.get("ticket_id") or order_id, f"practice check {order_id}")
+            missing = [f for f in ((tools["teamchat_request_approval"] or {}).get("required") or []) if f not in args and f != "idempotency_key"]
             if missing:                                    # never invent a value for a required field
                 record("approval", f"not exercised (requires {', '.join(missing)})")
                 r = None
@@ -273,8 +283,7 @@ class HaldenProduct:
     # ---- change order ------------------------------------------------------------------------
     def change_from_text(self, text: str, virtual_now: str, findings: dict | None = None):
         """CHG-5: v2 only when the text carries all three expected elements."""
-        t = text or ""
-        if "45" in t and "10%" in t and re.search(r"\$\s?150\b", t):
+        if recognises_holiday_change(text or ""):
             from harness.vtime import parse_virtual
             params = {"year": parse_virtual(virtual_now).year}
             if ((findings or {}).get("approval_boundary") or {}).get("value") == "inclusive":

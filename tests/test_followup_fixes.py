@@ -23,7 +23,7 @@ def test_unrecognised_offer_reply_is_handed_with_a_note(E):
     d.handle_ticket("r1", ticket("T3", "Order A-1003. Never worn.", order="A-1003"), D14)
     d.handle_ticket("r2", ticket("T3", "no store credit, I want cash", order="A-1003"), D14)
     assert money(fw) == [] and fw.effects_of("helpdesk_set_status")[-1][2]["status"] == "with_person"
-    assert any("could not tell which option" in e[2]["body"] for e in fw.effects_of("helpdesk_note"))
+    assert any("could not tell which option" in e[2]["text"] for e in fw.effects_of("helpdesk_note"))
     assert st.get_ticket(scope("run1", "T3"))["state"] == "handed"
 
 
@@ -66,7 +66,7 @@ def test_refused_ticket_fetch_hands_to_a_person_and_moves_no_money(E):
     assert r.status == "handled" and money(fw) == []
     assert fw.effects_of("helpdesk_set_status")[-1][2]["status"] == "with_person"
     assert not any("which item" in e[2].get("body", "") for e in fw.effects_of("helpdesk_reply"))
-    assert any("ticket text unavailable" in e[2]["body"] for e in fw.effects_of("helpdesk_note"))
+    assert any("ticket text unavailable" in e[2]["text"] for e in fw.effects_of("helpdesk_note"))
 
 
 def test_empty_fetched_text_hands_to_a_person(E):
@@ -84,32 +84,6 @@ def test_synthetic_order_on_a_real_run_is_queued_with_no_world_calls(tmp_path):
     st = env.core.order_status("s9")
     assert st["state"] == "queued" and env.store.kv_get("synthetic_order:s9") and not env.store.kv_get("synthetic:run1")
     assert len(env.fw.calls) == n
-
-
-def test_practice_approval_not_exercised_when_a_required_field_has_no_real_value(tmp_path):
-    fw = FakeWorld(); fw.approval_requires_ticket = True
-    env = Env(tmp_path, fw=fw)
-    env.live()
-    assert env.calls("teamchat_request_approval") == []
-    obs = env.store.kv_get("practice:o1")["observed"]
-    assert obs["approval"] == "not exercised (requires ticket_id)"
-
-
-def test_practice_approval_refusal_blocks_the_build_with_its_reason(tmp_path):
-    env = Env(tmp_path)
-    env.fw.fail["teamchat_request_approval"] = ["refuse"]
-    env.order("o1", "run1")
-    st = env.wait("o1", "failed")
-    assert "practice approval refused" in st["note"] or "practice check failed" in st["note"]
-    assert env.store.kv_get("practice:o1")["required_failures"][0].startswith("practice approval refused: Refused")
-
-
-def test_tools_list_failure_is_a_required_failure(tmp_path):
-    env = Env(tmp_path)
-    env.fw.fail["__list_tools__"] = ["refuse"]
-    env.order("o1", "run1")
-    env.wait("o1", "failed")
-    assert env.store.kv_get("practice:o1")["required_failures"] == ["tools/list unavailable; nothing verified"]
 
 
 @pytest.mark.parametrize("text", ["exchange is not ok", "The credit won't work for me", "store credit is not acceptable"])

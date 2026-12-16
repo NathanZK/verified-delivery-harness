@@ -60,21 +60,6 @@ def test_mark_build_complete_is_retried(rig):
     assert len(rig.fw.effects_of("mark_build_complete")) == 1
 
 
-def test_schema_mismatch_fails_the_order_loudly_before_the_shift(rig):
-    orig = rig.fw._apply
-    def apply(tool, a):
-        if tool == "__list_tools__":
-            r = orig(tool, a)
-            r["tools"]["helpdesk_reply"]["required"] = ["ticket_id", "message_text"]
-            return r
-        return orig(tool, a)
-    rig.fw._apply = apply
-    rig.order()
-    st = rig.wait_state("o1", "failed")
-    assert "SCHEMA MISMATCH" in st["note"] and "message_text" in st["note"]
-    assert rig.fw.effects_of("mark_build_complete") == []
-
-
 def test_i6_newest_tokens_from_a_change_order_are_used(rig):
     seen = []
     rig.core.world_factory = lambda w: (seen.append(w["app_token"]), rig.fw.pair())[1]
@@ -97,14 +82,6 @@ def test_aut5_key_mode_is_recorded_after_first_success_and_then_fixed(rig):
     rig.rpc("tools/list")
     assert rig.store.kv_get("key_mode:registration") == "base64"
     assert rig.rpc("tools/list").status_code == 200
-
-
-def test_i12_change_asks_finance_the_boundary_question_and_logs_the_answer(rig):
-    rig.go_live()
-    rig.order("c1", "run1", kind="change", product_id="o1", request_text=CHANGE, virtual_now="2025-12-14T10:00:00Z")
-    rig.wait_state("c1", "live")
-    qs = [e for e in rig.fw.effects_of("ask_person") if e[2]["persona_id"] == "tomas" and "$150" in e[2]["question"]]
-    assert len(qs) == 1 and rig.store.diags("change.question")
 
 
 def test_i12_failed_refund_settlement_flags_the_ticket_for_a_person(rig):

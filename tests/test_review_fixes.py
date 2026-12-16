@@ -68,7 +68,7 @@ def test_b1_readback_failure_during_recovery_keeps_the_step_unresolved_not_resen
     fw, st, desk = env
     fw.honours = False
     fw.fail["payments_refund"] = ["lost"]
-    fw.fail["payments_get_order"] = [None, None, "503", "503", "503", "503", "503", "503"]   # first reads ok, then down
+    fw.fail["payments_get_order"] = [None, None, None, "503", "503", "503", "503", "503", "503"]   # the reads before the refund are ok, then down
     try:
         desk.handle_ticket("rq", ticket(*REFUND_T), T1)
     except Exception:

@@ -1,6 +1,6 @@
 """End-to-end Halden lifecycle through the Relay runner (fake relay + fake world, no network).
 
-Order -> discovery/practice/release -> deliveries -> approval webhooks (duplicated) -> change order -> post-change
+Order -> release (no interview, no practice check) -> deliveries -> approval webhooks (duplicated) -> change order -> post-change
 ticket -> final replay under new request ids -> process restart. Counts every world effect.
 """
 import json
@@ -38,7 +38,7 @@ class Life:
 
     def boot(self):
         self.store = Store(self.cfg.db_path)
-        self.core = Core(self.cfg, self.store, HaldenProduct(), world_factory=lambda w: self.fw.pair(), commit_fn=lambda: "c0ffee")
+        self.core = Core(self.cfg, self.store, HaldenProduct(), world_factory=lambda w: self.fw.pair(), commit_fn=lambda: "c0ffee1")
         self.relay = FakeRelay(self.store)
         self.runner = RelayRunner(self.core, self.store, self.cfg, client_factory=lambda: self.relay)
 
@@ -80,7 +80,7 @@ def test_full_halden_lifecycle_over_relay_is_exactly_once(tmp_path):
     (mbc,) = [e for e in fw.effects if e[0] == "mark_build_complete"]
     assert set(mbc[2]["release"]) == {"version", "product_id", "repo_url", "commit_sha", "notes"}
     assert mbc[2]["release"]["product_id"] == "halden"
-    assert fw.effects_of("ask_person"), "discovery asked people"
+    assert not fw.effects_of("ask_person"), "Wednesday: answered from the brief, nobody is asked"
 
     # 2. E1: refund 17200 cents, no approval
     r1 = L.deliver("d1", ticket("T1", "Rain jacket, tags on, too big. I want my money back.", order="A-1001",

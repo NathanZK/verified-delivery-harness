@@ -105,6 +105,45 @@ def scrub(text: Any, *secrets: str) -> str:
     return text
 
 
+# ---- the relay's own tool documentation (diagnostic metadata) -------------------------------------
+_OPAQUE = [re.compile(p, re.I) for p in (
+    r"swrelay\.v1\.[A-Za-z0-9_.\-]+", r"bearer\s+[A-Za-z0-9_.\-+/=]{8,}",
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",          # session / run / message ids in uuid form
+    r"\b[0-9a-f]{32,}\b", r"\b[A-Za-z0-9_\-+/=]{40,}\b",                       # long opaque strings (tokens, keys)
+    r"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+", r"\b(?:sk|ghp|gho|xox[a-z])[-_][A-Za-z0-9_\-]{16,}",           # JWTs, prefixed API tokens
+    r"(?:api[_-]?key|token|secret|password)\s*[=:]\s*\S+")]
+DOC_MAX_TOOLS, DOC_TEXT, DOC_SCHEMA = 30, 1500, 1500
+
+
+def _clean(text: Any, key: str, limit: int) -> str:
+    t = scrub(text, key)
+    for rx in _OPAQUE:
+        t = rx.sub("[redacted]", t)
+    return t[:limit]
+
+
+def tool_docs(tools: Any, key: str = "") -> list:
+    """What the relay says about its own tools (name, description, annotations, output schema), bounded and scrubbed, for a diagnostic.
+    Input schemas are recorded elsewhere (relay.tools). Never raises."""
+    out = []
+    for t in list(tools or [])[:DOC_MAX_TOOLS]:
+        try:
+            ann = getattr(t, "annotations", None)
+            ann = ann.model_dump(exclude_none=True) if hasattr(ann, "model_dump") else ann if isinstance(ann, dict) else {}
+            ann = {_clean(k, key, 40): (v if isinstance(v, (bool, int, float)) else _clean(v, key, 120))
+                   for k, v in list(ann.items())[:12] if isinstance(v, (bool, int, float, str))}
+            schema = getattr(t, "outputSchema", None)
+            out.append({"name": re.sub(r"[^A-Za-z0-9_.\-]", "?", _clean(getattr(t, "name", ""), key, 64)),
+                        "title": _clean(getattr(t, "title", "") or "", key, 120),
+                        "description": _clean(getattr(t, "description", "") or "", key, DOC_TEXT),
+                        "annotations": ann,
+                        "has_output_schema": schema is not None,
+                        "output_schema": _clean(json.dumps(schema, default=str, sort_keys=True), key, DOC_SCHEMA) if schema is not None else None})
+        except Exception:
+            out.append({"name": "?", "error": "unreadable tool entry"})
+    return out
+
+
 # ---- item parsing ---------------------------------------------------------------------------------
 @dataclass
 class Item:
@@ -355,6 +394,10 @@ class McpRelayClient:
                         listed = await s.list_tools()
                         if self.on_tools:
                             self.on_tools({t.name: t.inputSchema for t in listed.tools})
+                        try:                                           # the same response, once per session: the relay's own description of its tools
+                            self.diag("relay.tool_docs", {"tools": tool_docs(listed.tools, self.key)})
+                        except Exception:
+                            pass
                         self._session, delay = s, 1.0
                         self._ready.set()
                         await self._broken.wait()
@@ -440,6 +483,7 @@ class RelayRunner:
         self.threads: list[threading.Thread] = []
         self.poll_limit, self.reply_limit = Limiter(), Limiter()
         self._active: set[str] = set()
+        self._replying: set[str] = set()                   # message ids with an endpoint_reply request in flight from this worker
         self._mu = threading.Lock()
         self._shapes: set = set()
         self.proc = uuid.uuid4().hex[:8]                    # monotonic stamps are comparable only within one proc
@@ -696,7 +740,7 @@ class RelayRunner:
             if r["state"] == "received":
                 self.pool.submit(self._guard, self._handle_and_reply, parse_item(r["raw"]))
             else:
-                self.pool.submit(self._guard, self._send_stored, r["message_id"])
+                self.pool.submit(self._guard, self._send_stored, r["message_id"], True)
 
     def _guard(self, fn, *a):
         try:
@@ -735,7 +779,7 @@ class RelayRunner:
                                      (MAX_ATTEMPTS,)).fetchall()
         for r in rows:
             if force or now - (r["updated"] or 0) >= min(2 ** r["attempts"], 30):
-                self._send_stored(r["message_id"])
+                self._send_stored(r["message_id"], require_done=True)       # selected as 'done': never re-send what has been replied since
 
     # -- item processing ----------------------------------------------------------------------------
     def process_item(self, raw: Any, inline: bool = True):
@@ -766,9 +810,33 @@ class RelayRunner:
         else:
             self.pool.submit(self._guard, self._handle_and_reply, item)
 
+    _SAFE_SCALAR = re.compile(r"^[A-Za-z0-9_.:-]{1,40}$")
+
+    def _note_response(self, tool, mid, resp):
+        """Record the STRUCTURE of what the relay answers to endpoint_reply / endpoint_inbox_ack (their output is not documented by the relay's
+        own tool schema): top-level key names with value types, plus the scalar `status` / `acked` values when they are short identifiers.
+        No other value, and nothing nested, is ever stored (a response could echo a payload with customer data). Each new signature is
+        logged once; handling is unchanged."""
+        try:
+            if isinstance(resp, dict):
+                keys = {str(k)[:40]: type(v).__name__ for k, v in list(resp.items())[:20]}
+                scalars = {k: (v if isinstance(v, bool) or (isinstance(v, str) and self._SAFE_SCALAR.match(v)) else f"<{type(v).__name__}>")
+                           for k, v in resp.items() if k in ("status", "acked") and not isinstance(v, (dict, list))}
+            else:
+                keys, scalars = {}, {}
+            shape = {"tool": tool, "type": type(resp).__name__, "keys": keys, **scalars}
+            sig = json.dumps(shape, sort_keys=True)
+            with self._mu:
+                if sig in self._shapes:
+                    return
+                self._shapes.add(sig)
+            self._diag("relay.response", {**shape, "message_id": mid})
+        except Exception:
+            pass
+
     def _ack(self, mid, dn=None):
         try:
-            self._timed(mid, "ack", "endpoint_inbox_ack", {"message_id": mid}, self.poll_limit, dn=dn)
+            self._note_response("endpoint_inbox_ack", mid, self._timed(mid, "ack", "endpoint_inbox_ack", {"message_id": mid}, self.poll_limit, dn=dn))
         except Exception as e:
             self._diag("relay.ack_error", {"message_id": mid, "err": str(e)[:200]})
 
@@ -800,9 +868,26 @@ class RelayRunner:
             with self._mu:
                 self._active.discard(mid)
 
-    def _send_stored(self, mid):
+    def _send_stored(self, mid, require_done: bool = False):
+        """Send the stored output/error of a message as its endpoint_reply. At most ONE reply request per message is in flight from this worker:
+        the guard is taken before the request starts and released on every path (success, error, any exception). `require_done`: the retry
+        paths only (selected because the state was 'done'): the state is re-read under the guard and a message replied since is not sent again.
+        A redelivery of an already replied message keeps its existing behaviour (the stored reply is sent again).
+        The guard covers THIS worker's request as seen by the caller; a request that timed out has been cancelled client-side, but the relay
+        may still have processed it, which is why a timed-out reply stays eligible for the (unchanged) retry."""
+        with self._mu:
+            if mid in self._replying:
+                return
+            self._replying.add(mid)
+        try:
+            self._send_stored_locked(mid, require_done)
+        finally:
+            with self._mu:
+                self._replying.discard(mid)
+
+    def _send_stored_locked(self, mid, require_done):
         row = self._row(mid)
-        if row is None or row["state"] not in ("done", "replied"):
+        if row is None or row["state"] not in ("done", "replied") or (require_done and row["state"] != "done"):
             return
         if row["error"] is not None:
             args = {"message_id": mid, "error": error_object(row["error"], self.key)}
@@ -810,7 +895,7 @@ class RelayRunner:
             out = json.loads(row["output"])
             args = {"message_id": mid, "output": row["output"] if self.output_is_string else out}
         try:
-            self._timed(mid, "reply", "endpoint_reply", args, self.reply_limit)
+            self._note_response("endpoint_reply", mid, self._timed(mid, "reply", "endpoint_reply", args, self.reply_limit))
         except Exception as e:
             n = (row["attempts"] or 0) + 1
             self._sql("UPDATE relay_messages SET attempts=?, updated=? WHERE message_id=?", (n, time.time(), mid))
@@ -820,7 +905,8 @@ class RelayRunner:
             except Exception:
                 late = None
             if n >= MAX_ATTEMPTS or (late is not None and late["state"] == "replied"):
-                self._flush(mid, gave_up=n >= MAX_ATTEMPTS)    # last open attempt failing after another attempt succeeded
+                # the second condition can only be met by ANOTHER process replying (within this worker the guard allows one attempt at a time)
+                self._flush(mid, gave_up=n >= MAX_ATTEMPTS)
             return
         if row["state"] == "done":
             self._sql("UPDATE relay_messages SET state='replied', updated=?, replied_at=COALESCE(replied_at, ?) WHERE message_id=?",
