@@ -254,7 +254,7 @@ def test_stages_reached_are_persisted_before_the_call_returns(tmp_path, clock):
 
 
 # ---- H1: reply attempts timed independently ------------------------------------------------------------
-def test_inflight_reply_keeps_its_own_timing_when_retry_loop_sends_another(tmp_path, clock):
+def test_inflight_reply_keeps_its_own_timing_and_the_retry_loop_does_not_send_a_second_one(tmp_path, clock):
     rig = make(tmp_path, clock)
     entered, gate = threading.Event(), threading.Event()
     rig.relay.hold["endpoint_reply"] = (entered, gate)
@@ -262,14 +262,14 @@ def test_inflight_reply_keeps_its_own_timing_when_retry_loop_sends_another(tmp_p
     th.start()
     assert entered.wait(10)                                     # first reply is in flight
     clock.advance(3)
-    rig.runner.retry_pending(force=True)                        # existing behaviour: a second reply goes out
-    assert timings(rig) == []                                   # not flushed while an attempt is still open
+    rig.runner.retry_pending(force=True)                        # the in-flight guard: no second reply goes out
+    assert timings(rig) == []                                   # not flushed while the attempt is still open
     gate.set()
     th.join(10)
     (t,) = timings(rig)
-    r1, r2 = sorted(t["replies"], key=lambda r: r["n"])
-    assert (r1["n"], r1["s"]) == (1, 3.0) and (r2["n"], r2["s"]) == (2, 0.0)       # the 3 s stall is not hidden
-    assert len(rig.relay.replies) == 2
+    (r1,) = t["replies"]
+    assert (r1["n"], r1["s"]) == (1, 3.0)                       # the 3 s stall is not hidden
+    assert len(rig.relay.replies) == 1
 
 
 # ---- H2: redelivery ------------------------------------------------------------------------------------
@@ -512,7 +512,7 @@ def test_real_client_loop_wait_measures_event_loop_queueing(local_mcp, clock):
 
 
 # ============================ 5. second-review corrections =================================================
-def test_stalled_first_reply_that_fails_after_a_later_one_succeeded_still_gets_a_diagnostic(tmp_path, clock):
+def test_stalled_first_reply_that_fails_is_retried_afterwards_and_the_summary_has_both_attempts(tmp_path, clock):
     rig = make(tmp_path, clock)
     entered, gate = threading.Event(), threading.Event()
     rig.relay.hold["endpoint_reply"] = (entered, gate, "fail")      # reply #1 stalls, then fails
@@ -520,13 +520,15 @@ def test_stalled_first_reply_that_fails_after_a_later_one_succeeded_still_gets_a
     th.start()
     assert entered.wait(10)
     clock.advance(3)
-    rig.runner.retry_pending(force=True)                           # reply #2 succeeds while #1 is open: summary deferred
-    assert timings(rig) == []
+    rig.runner.retry_pending(force=True)                           # skipped: #1 is still in flight
+    assert timings(rig) == [] and len(rig.relay.replies) == 0
     gate.set()
     th.join(10)
+    assert timings(rig) == []                                      # #1 failed; the message waits for its retry
+    rig.runner.retry_pending(force=True)                           # #2 succeeds
     (t,) = timings(rig)
     assert [(r["n"], r["ok"]) for r in sorted(t["replies"], key=lambda r: r["n"])] == [(1, False), (2, True)]
-    assert rig.runner._tlines["m1"]["open"] == 0
+    assert rig.runner._tlines["m1"]["open"] == 0 and len(rig.relay.replies) == 1
 
 
 def test_event_appended_in_the_flush_window_is_kept_and_delivery_numbers_stay_unique(tmp_path, clock):

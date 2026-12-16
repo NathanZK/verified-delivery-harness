@@ -119,6 +119,27 @@ class Store:
                 "INSERT OR IGNORE INTO orders(order_id, run_id, kind, payload, at) VALUES(?,?,?,?,?)",
                 (order_id, run_id, kind, json.dumps(payload), time.time()))
 
+    def supersede_order(self, order_id) -> str | None:
+        """An order id that a NEW run reuses: move the earlier run's order (and what is keyed by its id) aside under `<id>@<run>`, so the new
+        order is created for real instead of being ignored. Returns the earlier run's id, or None when there was nothing to move."""
+        with self._lock:
+            r = self._one("SELECT run_id FROM orders WHERE order_id=?", (order_id,))
+            if not r:
+                return None
+            old = r["run_id"]
+            new = f"{order_id}@{old}"
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                self.db.execute("UPDATE orders SET order_id=? WHERE order_id=?", (new, order_id))
+                self.db.execute("UPDATE policy_schedule SET order_id=? WHERE order_id=?", (new, order_id))
+                for prefix in ("order_product:", "synthetic_order:"):
+                    self.db.execute("UPDATE OR REPLACE kv SET k=? WHERE k=?", (prefix + new, prefix + order_id))
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+            return old
+
     def get_order(self, order_id):
         with self._lock:
             r = self._one("SELECT * FROM orders WHERE order_id=?", (order_id,))
@@ -126,10 +147,13 @@ class Store:
                 return None
             d = dict(r); d["payload"] = json.loads(d["payload"]); return d
 
-    def set_order_state(self, order_id, state, stage="", note="", release=None):
+    def set_order_state(self, order_id, state, stage="", note="", release=None, run_id=None) -> bool:
+        """With run_id, only that run's order is updated: a thread of a superseded run can no longer write to the order that replaced it.
+        Returns whether a row was updated."""
         with self._lock:
-            self.db.execute("UPDATE orders SET state=?, stage=?, note=?, release=COALESCE(?, release) WHERE order_id=?",
-                            (state, stage, note, release, order_id))
+            return self.db.execute(
+                "UPDATE orders SET state=?, stage=?, note=?, release=COALESCE(?, release) WHERE order_id=? AND (? IS NULL OR run_id=?)",
+                (state, stage, note, release, order_id, run_id, run_id)).rowcount == 1
 
     def take_question(self, order_id, limit=60) -> bool:
         with self._lock:
@@ -246,6 +270,12 @@ class Store:
         with self._lock:
             rows = self.db.execute("SELECT approval_id, line, action, decision FROM approvals WHERE ticket=?", (ticket,)).fetchall()
             return [dict(r) for r in rows]
+
+    def approvals_undecided(self, prefix):
+        frag, params = prefix_match("approval_id", prefix)
+        with self._lock:
+            rows = self.db.execute(f"SELECT approval_id, ticket, amount, extra FROM approvals WHERE {frag} AND decision IS NULL", params).fetchall()
+            return [{**dict(r), "extra": json.loads(r["extra"] or "{}")} for r in rows]
 
     def approvals_with_decision(self, prefix):
         frag, params = prefix_match("approval_id", prefix)

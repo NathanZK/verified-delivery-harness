@@ -21,7 +21,7 @@ def _msg(fw, tid, text, order):
 
 
 def _notes(fw, frag):
-    return [e for e in fw.effects_of("helpdesk_note") if frag in e[2]["body"]]
+    return [e for e in fw.effects_of("helpdesk_note") if frag in e[2]["text"]]
 
 
 def test_injury_after_refund_escalates_without_money(E):

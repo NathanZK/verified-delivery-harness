@@ -6,30 +6,30 @@ from __future__ import annotations
 
 import json
 import queue
-import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 
 from harness.config import Config
 from harness.evidence import Evidence
+from harness.release import served_commit
 from harness.store import Store, scope
-from harness.world import FACTORY_ONLY, Refused, WorldPair
+from harness.shape import signature
+from harness.world import FACTORY_ONLY, OBSERVED, Transient, Uncertain, WorldPair, _scrub
 
 ACTIVE = "active_run"
 SYNTHETIC_NOTE = "synthetic world (Check contract): no background work"
-IN_PROGRESS = ("queued", "discovering", "building", "testing", "deploying")
+IN_PROGRESS = ("queued", "building", "deploying")
+
+
+class Superseded(Exception):
+    """This thread belongs to a run whose order id another run has since reused: it must stop without touching anything."""
 
 
 def is_real_world(world) -> bool:
     """Contract guide: a world is REAL only if its mcp_url is an https:// string; anything else is the synthetic Check world."""
     url = (world or {}).get("mcp_url")
     return isinstance(url, str) and url.startswith("https://")
-
-
-def git_head(repo_dir: str) -> str:
-    return subprocess.run(["git", "-C", repo_dir, "rev-parse", "--verify", "HEAD^{commit}"], capture_output=True,
-                          text=True, check=True).stdout.strip()
 
 
 class RunWorld:
@@ -49,8 +49,10 @@ class RunWorld:
 class Core:
     def __init__(self, cfg: Config, store: Store, product, world_factory=None, commit_fn=None, evidence: Evidence | None = None):
         self.cfg, self.s, self.product = cfg, store, product
-        self.world_factory = world_factory or (lambda w: WorldPair(w["mcp_url"], w["factory_token"], w["app_token"]))
-        self.commit_fn = commit_fn or (lambda: git_head(cfg.repo_dir))
+        self._shapes_seen: dict[str, set] = {}
+        self._schemas_requested = False
+        self.world_factory = world_factory or (lambda w: WorldPair(w["mcp_url"], w["factory_token"], w["app_token"], observer=self._observe_world))
+        self.commit_fn = commit_fn or served_commit(cfg.repo_dir, cfg.allow_dirty, lambda snap: self.s.diag("release.served_code", snap))
         self.ev = evidence or Evidence(cfg.evidence_dir)
         self.started = time.time()
         self._desks: dict[str, object] = {}
@@ -67,6 +69,32 @@ class Core:
             self._events.put(e["msg_id"])
         threading.Thread(target=self._retry_loop, daemon=True).start()
         self.resume_orders()
+
+    # ---- structure-only diagnostics of selected world reads (see harness/shape.py); never alters a response ---------------
+    SHAPES_PER_TOOL = 5
+
+    def _observe_world(self, tool, rep):
+        sig = signature(rep)
+        with self._dl:
+            seen = self._shapes_seen.setdefault(tool, set())
+            if sig in seen or len(seen) >= self.SHAPES_PER_TOOL:
+                return
+            seen.add(sig)
+            first = not self._schemas_requested
+            self._schemas_requested = True
+        self.s.diag("world.shape", rep)
+        if first:                                              # once per process: does the server publish output schemas?
+            self.work_pool.submit(self._record_output_schemas)
+
+    def _record_output_schemas(self):
+        try:
+            run = self.s.kv_get(ACTIVE)
+            listed = self.world(run).list_tools("practice") if run else {}
+            schemas = listed.get("output_schemas") or {}
+            self.s.diag("world.output_schemas", {"tools_listed": len(listed.get("tools") or {}), "provided_for": sorted(schemas),
+                                                  "observed": {t: json.dumps(schemas[t], default=str)[:3000] for t in OBSERVED if t in schemas}})
+        except Exception as e:
+            self.s.diag("world.output_schemas", {"error": type(e).__name__})
 
     # ---- runs, worlds, desks ----------------------------------------------------------------
     def _world_blocks(self, run_id):
@@ -113,6 +141,12 @@ class Core:
         order_id, run_id = str(a["order_id"]), str(a["run_id"])
         kind = a.get("kind", "new_product")
         world = dict(a.get("world") or {})
+        prior = self.s.get_order(order_id)
+        if prior and prior["run_id"] != run_id:
+            # The contract says the same order_id twice is ONE order; it says nothing about another run reusing an id. Never ignore it:
+            # a new run is a new order, and the earlier run's rows are kept under another key.
+            old = self.s.supersede_order(order_id)
+            self.s.diag("order.id_reused", {"order": order_id, "earlier_run": old, "new_run": run_id, "earlier_state": prior["state"]})
         created = self.s.create_order(order_id, run_id, kind, {k: v for k, v in a.items() if k != "world"})
         product_id = a.get("product_id") or order_id
         # a change order on a synthetic run, or carrying a synthetic world, never reaches the world
@@ -162,8 +196,19 @@ class Core:
         return {"state": o["state"], "stage": o["stage"], "note": o["note"], "release": o["release"]}
 
     # ---- order pipeline (new_product) --------------------------------------------------------
-    def _set(self, order_id, state, stage="", note="", release=None):
-        self.s.set_order_state(order_id, state, stage=stage, note=note, release=release)
+    def _set(self, order_id, state, stage="", note="", release=None, run_id=None) -> bool:
+        return self.s.set_order_state(order_id, state, stage=stage, note=note, release=release, run_id=run_id)
+
+    def _own(self, order_id, run_id):
+        """The order row for this id still belongs to this run; otherwise another run reused the id and this thread is stale."""
+        o = self.s.get_order(order_id)
+        if not o or o["run_id"] != run_id:
+            raise Superseded(f"order {order_id} now belongs to another run")
+
+    def _scrubbed(self, text, run_id) -> str:
+        secrets = [v for b in self._world_blocks(run_id) for k in ("factory_token", "app_token", "webhook_secret", "inbound_secret")
+                   if isinstance(v := b.get(k), str) and len(v) >= 8]        # real credentials are long; a short test value would mangle the text
+        return _scrub(str(text), *secrets)
 
     def resume_orders(self):
         """After a restart, finish orders that were still in progress (every stage is idempotent)."""
@@ -178,8 +223,7 @@ class Core:
             elif r["state"] == "queued":
                 self._start_change(r["order_id"], r["run_id"], payload.get("product_id") or "", payload)
             elif r["state"] == "deploying":
-                change = self.product.change_from_text(payload.get("request_text", ""), payload.get("virtual_now", ""),
-                                                       self._discovery(r["run_id"]).get("findings"))
+                change = self.product.change_from_text(payload.get("request_text", ""), payload.get("virtual_now", ""))
                 if change:
                     self.pool.submit(self._finish_change, r["order_id"], r["run_id"], payload.get("product_id") or "",
                                      change["version"], payload["virtual_now"])
@@ -197,199 +241,85 @@ class Core:
                     raise
                 time.sleep(delay); delay = min(delay * 2, 30)
 
-    def _tools_listing(self, w) -> dict:
-        """tools/list once per world client, shared by discovery and the practice check (a failure is a failure for both).
-        Transient errors are retried; a definite refusal is not."""
-        c = getattr(w, "_tools_listing", None)
-        if c is None:
-            def go():
-                try:
-                    return w.list_tools("practice")
-                except Refused as e:
-                    return e
+    def _retry_until(self, fn, deadline_s, order_id="", run_id=""):
+        """mark_build_complete is idempotent (a second call returns the first result), so it is safe to repeat.
+        Transient / unavailable / uncertain failures are retried with backoff until the deadline. Anything else (a refusal, whose meaning
+        the contract does not document) is retried only cfg.build_refusal_retries times, then fails with the world's own message."""
+        end, delay, refusals, attempt = time.time() + deadline_s, self.cfg.retry_base_s, 0, 0
+        while True:
+            attempt += 1
             try:
-                c = self._retrying(go)
+                return fn()
+            except Superseded:
+                raise
             except Exception as e:
-                c = e
-            w._tools_listing = c
-        if isinstance(c, Exception):
-            raise c
-        return c
+                transient = isinstance(e, (Transient, Uncertain))
+                if not transient:
+                    refusals += 1
+                give_up = time.time() >= end if transient else refusals > self.cfg.build_refusal_retries
+                self.s.diag("build.retry", {"order": order_id, "attempt": attempt, "class": type(e).__name__, "retryable_until_deadline": transient,
+                                            "will_retry": not give_up, "wait_s": 0 if give_up else round(delay, 2),
+                                            "err": self._scrubbed(f"{e}", run_id)[:200]})
+                if give_up:
+                    raise
+                time.sleep(delay); delay = min(delay * 2, 30)
 
     def _pipeline(self, order_id, run_id, product_id):
+        """Week 2 interim: answer every delivery from the brief with deterministic rules. The only world call the contract requires
+        before the shift is mark_build_complete; there is no interview and no practice check on this path.
+        Every write and the world call are tied to run_id: if another run reuses this order id, this thread stops (Superseded)."""
+        def step(state, stage, note="", release=None):
+            if not self._set(order_id, state, stage, note, release, run_id=run_id):
+                raise Superseded(f"order {order_id} is no longer this run's")
         try:
-            w = self.world(run_id)
-            self._set(order_id, "discovering", "discovery")
-            answers = self._once(order_id, "discovery", lambda: self._discover(order_id, w))
-            self._set(order_id, "building", "build")
-            self.ev.mold(self.product.name.split()[0].lower(), self.product.mold(answers or {}))
-            self._set(order_id, "testing", "practice-check")
-            self._once(order_id, "practice", lambda: self._practice_check(order_id, run_id, w))
-            self._set(order_id, "deploying", "release")
+            step("building", "build", "answering from the brief; no interview this week")
+            self.ev.mold(self.product.name.split()[0].lower(), self.product.mold({}))
+            step("deploying", "release")
             relay = self.cfg.transport == "relay"
             if not relay and not self.cfg.public_base_url.startswith("https://"):   # a relative webhook_url would silently never be called
                 raise RuntimeError("PUBLIC_BASE_URL must be the public https address of this service")
-            commit = self.commit_fn()
+            commit = self.commit_fn()                      # refuses when the code on disk is not the committed code
             version = self.product.version_label("1")
-            self.s.kv_set(f"serving:{run_id}", True)     # serve before the shift can start
+            self._own(order_id, run_id)
+            if self.s.kv_get(ACTIVE) == run_id:
+                self.s.kv_set(f"serving:{run_id}", True)     # serve before the shift can start
             release = {"version": version, "product_id": product_id, "repo_url": self.cfg.repo_url, "commit_sha": commit,
                        "notes": "Purpose-built rule-based Halden handler; policy v1."}
             if not relay:                                # over relay the release carries no webhook_url and no endpoints
                 release["webhook_url"] = f"{self.cfg.public_base_url}/webhooks/world"
-            self._retrying(lambda: w.call("mark_build_complete", {"order_id": order_id, "release": release}))
+            w = self.world(run_id)
+
+            def report():
+                self._own(order_id, run_id)                # re-checked before every attempt: a stale thread makes no further world call
+                return w.call("mark_build_complete", {"order_id": order_id, "release": release})
+            self._retry_until(report, self.cfg.build_deadline_s, order_id, run_id)
+            self._own(order_id, run_id)
             self.ev.release(version, commit, run_id, "first release")
-            self._set(order_id, "live", "live", "serving", release=version)
+            step("live", "live", "serving", release=version)
+        except Superseded as e:
+            self.s.diag("pipeline.superseded", {"order": order_id, "run": run_id, "why": str(e)[:200]})
         except Exception as e:  # honest failure, no false success
-            self.s.diag("pipeline.failed", {"order": order_id, "err": f"{type(e).__name__}: {e}"[:300]})
-            self._set(order_id, "failed", "error", f"{type(e).__name__}: {e}"[:200])
-
-    def _once(self, order_id, stage, fn):
-        done = self.s.kv_get(f"done:{order_id}:{stage}")
-        if done is not None:
-            return done.get("result")
-        result = fn()
-        self.s.kv_set(f"done:{order_id}:{stage}", {"result": result})
-        return result
-
-    def _discover(self, order_id, w):
-        view = w.call("view", {})
-        self.s.diag("world.view", view)
-        people = []
-        for p in (view.get("people") or []) if isinstance(view, dict) else []:
-            if isinstance(p, dict) and (p.get("id") or p.get("persona_id")):
-                people.append({"id": str(p.get("id") or p.get("persona_id")), "name": str(p.get("name") or ""),
-                               "role": str(p.get("role") or p.get("title") or "")})
-        self.s.diag("world.view.people", people)
-        asks, not_asked = self.product.plan_questions(people)
-        answers = []
-        for persona, topic, question in asks:
-            if not self.s.take_question(order_id):
-                break
-            rec = {"persona": persona, "topic": topic, "question": question[:500]}
-            try:
-                r = w.call("ask_person", {"persona_id": persona, "question": question[:500]})
-                rec.update(answer=str(r.get("reply") or r.get("answer") or r), status="answered")
-            except Exception as e:  # one odd answer or error never fails the order
-                rec.update(answer=f"(no answer: {type(e).__name__})", status="error")
-            answers.append(rec)
-        pages = self._read_policy_pages(w)
-        findings, recon = self.product.extract(answers, pages)
-        self.s.diag("discovery.reconcile", recon)
-        out = {"people": people, "answers": answers, "not_asked": not_asked, "policy_pages": pages, "findings": findings,
-               "reconcile": recon}
-        self.s.kv_set(f"discovery:{order_id}", out)
-        self.ev.conversation(order_id, [f"## {a['persona']} ({a['topic']})\nQ: {a['question']}\nA: {a['answer']}\n" for a in answers])
-        return out
-
-    def _read_policy_pages(self, w):
-        """Policy pages from the PRACTICE copy. Every failure is recorded and never fatal."""
-        pages = []
-        try:
-            listed = w.call("policy_list", {}, copy="practice")
-            items = listed if isinstance(listed, list) else next(
-                (v for v in (listed or {}).values() if isinstance(v, list)), [])
-            ids = []
-            for it in items:
-                pid = it if isinstance(it, str) else next(
-                    (str(it[k]) for k in ("id", "policy_id", "name", "slug") if isinstance(it, dict) and it.get(k)), None)
-                if pid:
-                    ids.append(pid)
-            try:
-                props = ((self._tools_listing(w).get("tools") or {}).get("policy_read") or {}).get("properties") or {}
-            except Exception:
-                props = {}
-            cands = [next((k for k in ("id", "policy_id", "page", "name", "slug") if k in props), None)] if props else \
-                ["id", "policy_id", "page", "name", "slug"]
-            for pid in ids[:20]:
-                text, err = None, ""
-                for arg in [c for c in cands if c] or ["id"]:
-                    try:
-                        r = w.call("policy_read", {arg: pid}, copy="practice")
-                        text = r.get("text") or r.get("content") or r.get("body") or r.get("markdown") or json.dumps(r, default=str)
-                        break
-                    except Exception as e:
-                        err = f"{type(e).__name__}: {e}"[:150]
-                if text is None:
-                    self.s.diag("discovery.policy_read.error", {"page": pid, "err": err})
-                else:
-                    pages.append({"page": pid, "text": str(text)[:4000]})
-        except Exception as e:
-            self.s.diag("discovery.policy_list.error", {"err": f"{type(e).__name__}: {e}"[:200]})
-        return pages
-
-    def _practice_check(self, order_id, run_id, w):
-        """Factory token, practice copy only. Compares our tool arguments with the world's own schemas so a wrong
-        field-name guess fails here, before the shift; then representative calls on the practice copy. Required
-        failures block mark_build_complete; everything else is recorded as observed or not exercised."""
-        summary: dict = {"order": order_id}
-        fails: list[str] = []
-        try:
-            tools = None
-            try:
-                listed = self._tools_listing(w)
-                tools = listed.get("tools")
-                self.s.diag("world.tools", {"tools": tools})
-                self.s.kv_set(f"schemas:{run_id}", tools or {})
-            except Exception as e:
-                self.s.diag("world.tools.error", {"err": str(e)[:200]})
-                fails.append("tools/list unavailable; nothing verified")
-            if tools is not None:
-                halden = self.product.service_tools() if hasattr(self.product, "service_tools") else None
-                if halden is not None and not (halden & set(tools)):
-                    self.s.diag("practice.non_halden_world", {"tools": sorted(tools)})
-                    summary["non_halden_world"] = True
-                else:
-                    bad = self.product.schema_mismatches(tools) if hasattr(self.product, "schema_mismatches") else []
-                    if bad:
-                        self.s.diag("world.schema_mismatch", {"mismatches": bad})
-                        summary["schema_mismatches"] = bad
-                        if not self.cfg.allow_schema_mismatch:
-                            fails.append("SCHEMA MISMATCH: " + "; ".join(bad)[:400])
-                    if hasattr(self.product, "practice") and not fails:
-                        disc = self.s.kv_get(f"discovery:{order_id}") or {}
-                        ids = self.product.sample_ids(self.s.diags("world.view"), disc.get("policy_pages"))
-                        rec = lambda k, v: summary.setdefault("observed", {}).__setitem__(k, v)
-                        fails += self.product.practice(w, tools, order_id, ids, rec)
-                        if summary.get("observed", {}).get("approval.id"):   # so its later decision is never applied to a live ticket
-                            self.s.kv_set(f"practice_approvals:{run_id}", [summary["observed"]["approval.id"]])
-                        for k, v in summary.get("observed", {}).items():
-                            if k == "units_unconfirmed":
-                                self.s.diag("practice.units_unconfirmed", {"tool": v})
-                        self.s.diag("practice.smoke", summary.get("observed", {}))
-        finally:
-            try:
-                w.call("practice_reset", {})
-            except Exception as e:
-                self.s.diag("practice_reset.error", {"err": str(e)[:200]})
-        summary["required_failures"] = fails
-        self.s.kv_set(f"practice:{order_id}", summary)
-        self.ev.mold(f"practice-{order_id}", json.dumps(summary, indent=2, default=str))
-        if fails:
-            raise RuntimeError("practice check failed: " + "; ".join(fails)[:400])
-        return None
+            err = self._scrubbed(f"{type(e).__name__}: {e}", run_id)
+            self.s.diag("pipeline.failed", {"order": order_id, "run": run_id, "err": err[:300]})
+            self._set(order_id, "failed", "error", err[:200], run_id=run_id)
 
     # ---- change order -------------------------------------------------------------------------
     def _start_change(self, order_id, run_id, product_id, a):
         self.s.diag("change.order", {"order": order_id, "text": a.get("request_text"), "virtual_now": a.get("virtual_now")})
         try:
-            change = self.product.change_from_text(a.get("request_text", ""), a.get("virtual_now", ""),
-                                                   self._discovery(run_id).get("findings"))
+            change = self.product.change_from_text(a.get("request_text", ""), a.get("virtual_now", ""))
         except Exception as e:                       # e.g. an unreadable virtual_now: never failed, never reported live
             self.s.diag("change.unreadable", {"order": order_id, "err": f"{type(e).__name__}: {e}"[:200],
                                               "virtual_now": a.get("virtual_now"), "text": a.get("request_text")})
-            self._set(order_id, "building", "change", f"change order not readable ({type(e).__name__}); previous version still serving")
+            self._set(order_id, "building", "change", f"change order not readable ({type(e).__name__}); previous version still serving", run_id=run_id)
             return
         if change is None:
             self.s.diag("change.unrecognised", {"order": order_id, "text": a.get("request_text"), "virtual_now": a.get("virtual_now")})
-            self._set(order_id, "building", "change", "change not recognised; not implemented; previous version still serving")
+            self._set(order_id, "building", "change", "change not recognised; not implemented; previous version still serving", run_id=run_id)
             return
         self.s.add_policy_change(a["virtual_now"], change["version"], change["params"], order_id=order_id, run_id=run_id)   # before the ack
-        self._set(order_id, "deploying", "change", "policy schedule committed")
+        self._set(order_id, "deploying", "change", "policy schedule committed", run_id=run_id)
         self.pool.submit(self._finish_change, order_id, run_id, product_id, change["version"], a["virtual_now"])
-
-    def _discovery(self, run_id) -> dict:
-        r = self.s.db.execute("SELECT order_id FROM orders WHERE run_id=? AND kind='new_product'", (run_id,)).fetchone()
-        return (self.s.kv_get(f"discovery:{r['order_id']}") if r else None) or {}
 
     def _original_live(self, run_id) -> bool:
         r = self.s.db.execute("SELECT state FROM orders WHERE run_id=? AND kind='new_product'", (run_id,)).fetchone()
@@ -405,50 +335,23 @@ class Core:
                     raise RuntimeError("build not complete yet")
                 w = self.world(run_id)
                 label = self.product.version_label(version)
-                self._once(order_id, "change_question", lambda: self._ask_owner_question(order_id, run_id, w))
                 commit = self.commit_fn()
+                self._own(order_id, run_id)
                 w.call("report_change_live", {"order_id": order_id, "version": label, "commit_sha": commit})
                 self.ev.release(label, commit, run_id, "change order: same commit, v2 activated by policy schedule, no rebuild")
-                self._set(order_id, "live", "live", f"policy v{version} active from {effective}", release=label)
+                if not self._set(order_id, "live", "live", f"policy v{version} active from {effective}", release=label, run_id=run_id):
+                    raise Superseded(f"order {order_id} is no longer this run's")
+                return
+            except Superseded as e:
+                self.s.diag("change.superseded", {"order": order_id, "run": run_id, "why": str(e)[:200]})
                 return
             except Exception as e:
                 last = f"{type(e).__name__}: {e}"[:200]
                 if time.time() >= deadline:
                     self.s.diag("change.failed", {"order": order_id, "err": last})
-                    self._set(order_id, "failed", "change", last)
+                    self._set(order_id, "failed", "change", self._scrubbed(last, run_id), run_id=run_id)
                     return
                 time.sleep(delay); delay = min(delay * 2, 10)
-
-    def _ask_owner_question(self, order_id, run_id, w):
-        """Best effort: ask finance about the exact-limit boundary. The answer is classified deterministically; it only
-        fills the boundary when discovery left it unresolved, and then updates the stored v2 params before the ack."""
-        q = getattr(self.product, "change_question", None)
-        if not q or not self.s.take_question(order_id):
-            return
-        try:
-            persona, text = q()
-            r = w.call("ask_person", {"persona_id": persona, "question": text[:500]})
-            answer = str(r.get("reply") or r.get("answer") or r)
-            verdict = self.product.classify_boundary(answer)
-            self.s.diag("change.question", {"persona": persona, "question": text, "answer": r, "classified": verdict})
-            disc = self._discovery(run_id)
-            cur = ((disc.get("findings") or {}).get("approval_boundary") or {}).get("value", "unresolved")
-            if verdict == "unresolved" or cur != "unresolved":
-                if verdict != "unresolved" and verdict != cur:
-                    self.s.diag("change.boundary_conflict", {"discovery": cur, "change_answer": verdict})
-                return
-            src = f"answer:{persona} (change question)"
-            order = self.s.db.execute("SELECT order_id FROM orders WHERE run_id=? AND kind='new_product'", (run_id,)).fetchone()
-            if order and disc:
-                disc["findings"]["approval_boundary"] = {"value": verdict, "source": src}
-                self.s.kv_set(f"discovery:{order['order_id']}", disc)
-            params = dict(self.s.policy_params("2", run_id) or {})
-            if verdict == "inclusive":
-                params["approval_inclusive"] = True
-            self.s.update_policy_params(order_id, params)
-            self.s.diag("change.boundary_resolved", {"value": verdict, "source": src, "params": params})
-        except Exception as e:
-            self.s.diag("change.question.error", {"err": str(e)[:200]})
 
     # ---- deliver --------------------------------------------------------------------------------
     def deliver(self, a: dict) -> dict:

@@ -44,7 +44,7 @@ class Rig:
         self.cfg = Config(db_path=str(tmp_path / "r.db"), evidence_dir=str(tmp_path / "ev"), deliver_budget_s=5,
                           retry_base_s=0.01, relay_key=KEY, relay_url="https://x/relay")
         self.store = Store(self.cfg.db_path)
-        self.core = Core(self.cfg, self.store, HaldenProduct(), world_factory=lambda w: self.fw.pair(), commit_fn=lambda: "abc")
+        self.core = Core(self.cfg, self.store, HaldenProduct(), world_factory=lambda w: self.fw.pair(), commit_fn=lambda: "abc1234")
         self.relay = FakeRelay(self.store)
         self.runner = RelayRunner(self.core, self.store, self.cfg, client_factory=lambda: self.relay)
 

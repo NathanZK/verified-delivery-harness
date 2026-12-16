@@ -23,12 +23,49 @@ from harness.halden.policy import (Decision, Facts, Line, Outcome, Policy, V1, d
                                    requires_approval)
 from harness.halden.reader import read_text
 from harness.store import Store, prefix_match, scope
-from harness.vtime import parse_virtual, to_date
-from harness.world import Refused, Transient, Uncertain
+from harness.vtime import local_date, parse_virtual
+from harness.world import Refused, Transient, Uncertain, peel_action
 
 APPROVAL_CHANNEL = "refund-approvals"
 PRACTICE_APPROVAL_CENTS = 100   # amount of the build-phase practice approval (product.practice)
 NOT_FOUND = re.compile(r"not found|no such|unknown|does not exist|404|no order|no matching", re.I)
+# A refusal that says the TOOL or the CALL is wrong (a capability / integration failure) is never "the order does not exist".
+_CAPABILITY = re.compile(r"unknown[_ ]tool|no such tool|invalid[_ ]args|invalid[_ ]argument|forbidden|unauthori[sz]ed|permission|run[_ ]ended|"
+                         r"not[_ ]allowed|bad[_ ]request|unsupported|schema|check arguments|rate[_ ]limit", re.I)
+_NOT_FOUND_CODE = re.compile(r"not_found|no_such_(?:order|ticket|customer|item|line)|unknown_(?:order|ticket|customer|item|line|id)|"
+                             r"does_not_exist|no_(?:order|match)", re.I)
+
+
+_SEARCH_KEYS = ("order_ids", "orders", "ids", "items", "result")
+
+
+def _search_hits(found) -> list:
+    """The orders an order search found. A bare list, or an object whose first present key among _SEARCH_KEYS holds a list (possibly empty),
+    or an empty object (nothing found) are the recognised shapes. Anything else is an integration failure, never 'no orders'."""
+    if isinstance(found, list):
+        return found
+    if isinstance(found, dict):
+        if not found:
+            return []
+        for k in _SEARCH_KEYS:
+            v = found.get(k)
+            if v is not None:
+                if isinstance(v, list):
+                    return v
+                break
+    raise LookupFailed("order search answered in a shape we do not recognise")
+
+
+def is_not_found(e: BaseException) -> bool:
+    """Is this refusal the world saying the thing we looked up does not exist?  With a machine-readable code, only a recognised not-found
+    code counts; without one, the message must say so and must not describe a missing tool or bad arguments."""
+    code = getattr(e, "code", None)
+    if code:
+        return not _CAPABILITY.search(code) and bool(_NOT_FOUND_CODE.search(code))
+    text = str(e)
+    return not _CAPABILITY.search(text) and bool(NOT_FOUND.search(text))
+APPROVAL_POLL_AFTER_S = 45.0     # real seconds an approval may wait for its webhook (~20 virtual minutes decide, retries by +2 min) before we ask
+APPROVAL_POLL_EVERY_S = 20.0     # and how often we ask about each still-open approval afterwards
 SOFT_TOOLS = {"helpdesk_reply", "helpdesk_note", "helpdesk_set_status", "teamchat_post"}
 PENDING_GIVE_UP_S = 900
 SOFT_MAX_SENDS = 3        # total sends of one reply/note/status step before it is recorded as unconfirmed.0     # an outage must outlast this before we stop retrying and hand the ticket to a person
@@ -101,8 +138,29 @@ class Desk:
         return ad.key(self.run, ticket, line, action)
 
     def _refunded(self, order_id: str, line_id: str) -> D:
-        o = ad.order_from_response(self.w.call("payments_get_order", {"order_id": order_id}))
+        o = self._order_view(self.w.call("payments_get_order", {"order_id": order_id}))
+        if line_id.upper() == ad.SHIP:
+            return o.shipping_refunded
         return next((l.already_refunded for l in o.lines if l.line_id == line_id), D("0"))
+
+    def _order(self, order_id: str) -> ad.OrderView:
+        try:
+            return self._order_view(self.w.call("payments_get_order", {"order_id": order_id}))
+        except Refused as e:
+            raise ad.AdapterError(f"order lookup refused: {str(e)[:100]}") from None
+
+    def _line_sku(self, order_id: str, line_id: str):
+        return next((l.sku for l in self._order(order_id).lines if l.line_id == line_id), None)
+
+    def _customer(self, tk: str, order_id: str) -> str:
+        """Who receives a store credit: for a gift the ticket's customer (the recipient), otherwise the order's customer id,
+        else the ticket's customer email. Never guessed: no identifier at all is an AdapterError (the desk escalates)."""
+        fetched = ((self.s.get_ticket(tk) or {}).get("data") or {}).get("fetched") or {}
+        order = self._order(order_id)
+        who = fetched.get("customer") or (fetched.get("email") if order.is_gift else None) or order.customer or fetched.get("email") or order.email
+        if not who:
+            raise ad.AdapterError("no customer identifier for the credit")
+        return who
 
     # ---- the write-ahead step runner -----------------------------------------------------
     def _step(self, ticket, line, action, tool, args, *, amount=None, version="", order_id=None):
@@ -114,7 +172,7 @@ class Desk:
         row, _ = self.s.begin_step(sk, scope(self.run, ticket), line, action, str(amount) if amount is not None else "",
                                    version, str(before) if before is not None else None)
         if row["state"] == "DONE":
-            return json.loads(row["response"] or "{}")
+            return peel_action(json.loads(row["response"] or "{}"), tool)       # rows written before the wrapper was peeled hold it whole
         if row["state"] in ("NEEDS_REVIEW", "FAILED"):
             raise NeedsReview(f"{action} blocked ({row['state']})")
         try:
@@ -127,6 +185,11 @@ class Desk:
                 except Uncertain:
                     resp = self._recover(sk, row, tool, args, key, order_id)
         except Refused as e:
+            if tool == "payments_replacement" and "out_of_stock" in str(e).lower():
+                # The world REFUSES a replacement it cannot fill: a definite, repeatable answer (R3 then refunds), not a failure.
+                resp = {"out_of_stock": True}
+                self.s.mark_step(sk, "DONE", response=json.dumps(resp))
+                return resp
             self.s.mark_step(sk, "FAILED", response=json.dumps({"refused": str(e)[:200]}))
             raise NeedsReview(f"{action} refused: {e}") from None
         self.s.mark_step(sk, "DONE", response=json.dumps(resp, default=str))
@@ -181,23 +244,76 @@ class Desk:
         return self._step(ticket, "-", step_name, tool, args, version=version)
 
     def _say(self, tid, step, body, status, version):
-        self._soft(tid, f"reply:{step}", "helpdesk_reply", {"ticket_id": tid, "body": body}, version)
+        self._soft(tid, f"reply:{step}", "helpdesk_reply", ad.reply_args(tid, body), version)
         self._soft(tid, f"status:{step}", "helpdesk_set_status", {"ticket_id": tid, "status": status}, version)
 
     def _hand_off(self, tid, why, version):
-        self._soft(tid, "note:handoff", "helpdesk_note", {"ticket_id": tid, "body": f"Handed to a person: {why}"}, version)
+        self._soft(tid, "note:handoff", "helpdesk_note", ad.note_args(tid, f"Handed to a person: {why}"), version)
         self._soft(tid, "status:handoff", "helpdesk_set_status", {"ticket_id": tid, "status": "with_person"}, version)
 
     # ---- tickets ------------------------------------------------------------------------
+    _EXTRACT_CAP = 6
+
+    def _order_view(self, resp):
+        return self._parsed("payments_get_order", ad.order_from_response, resp,
+                            lambda o: {"lines": len(o.lines), "shipping_line": any(getattr(l, "line_id", "") == ad.SHIP for l in o.lines),
+                                       "has_customer": bool(o.customer), "has_email": bool(o.email), "gift_flag_is_bool": isinstance(o.is_gift, bool)})
+
+    def _parsed(self, tool, parser, resp, summarize=None):
+        """parser(resp), with a structure-only record of whether it worked: the adapter's extraction result, never the values."""
+        try:
+            out = parser(resp)
+        except Exception as e:
+            self._note_adapter(tool, resp, False, type(e).__name__)
+            raise
+        try:
+            self._note_adapter(tool, resp, True, None, summarize(out) if summarize else None)
+        except Exception:
+            pass
+        return out
+
+    def _note_adapter(self, tool, resp, ok: bool, error_class, facts=None):
+        """`adapter.extract`: did the adapter get what it needs from this answer. Counts, booleans and an error CLASS only."""
+        try:
+            from harness.shape import signature
+            rep = {"tool": tool, "ok": ok, "error_class": error_class, "action_wrapper_peeled": hasattr(resp, "meta") and bool(getattr(resp, "meta", None)),
+                   "facts": facts or {}}
+            sig = signature(rep)
+            seen = self.__dict__.setdefault("_adapter_seen", {}).setdefault(tool, set())
+            if sig in seen or len(seen) >= 4:
+                return
+            seen.add(sig)
+            self.s.diag("adapter.extract", rep)
+        except Exception:
+            pass
+
+    def _note_extraction(self, resp, ok: bool):
+        """Diagnostic only, structure only (harness/shape.py): did ticket_from_get find text, which of the paths it reads were absent or blank,
+        and where the object it was given does carry non-blank strings. Each distinct outcome is recorded once, at most a few per process."""
+        try:
+            from harness.shape import candidate_report, signature, structure, text_paths
+            rep = {"ok": ok, "candidates": candidate_report(resp, ad.GET_TEXT_PATHS, ad.dig),
+                   "object": structure(resp), "text_paths": text_paths(resp)}
+            sig = signature(rep)
+            seen = self.__dict__.setdefault("_extract_seen", set())
+            if sig in seen or len(seen) >= self._EXTRACT_CAP:
+                return
+            seen.add(sig)
+            self.s.diag("ticket.extract", rep)
+        except Exception:
+            pass
+
     def _fetch(self, ref: ad.TicketRef) -> ad.TicketRef:
         """A payload that carries only ids: fetch the text from the help desk. Transient propagates: never decide on a missing message."""
         if ref.text.strip():
             return ref
         try:
-            f = ad.ticket_from_get(self.w.call("helpdesk_get_ticket", {"ticket_id": ref.ticket_id}), ref.ticket_id)
+            resp = self.w.call("helpdesk_get_ticket", {"ticket_id": ref.ticket_id})
+            f = ad.ticket_from_get(resp, ref.ticket_id)
         except (Refused, ad.AdapterError) as e:
             self.s.diag("ticket.fetch_failed", {"ticket": ref.ticket_id, "err": str(e)[:200]})
             raise TextUnavailable(str(e)[:100]) from None
+        self._note_extraction(resp, bool(f.text.strip()))
         if not f.text.strip():
             self.s.diag("ticket.fetch_failed", {"ticket": ref.ticket_id, "err": "empty text"})
             raise TextUnavailable("empty text")
@@ -213,7 +329,7 @@ class Desk:
 
     def _load_ref(self, d) -> ad.TicketRef:
         ref, f = ad.ticket_from_payload(d["payload"]), d.get("fetched") or {}
-        return replace(ref, text=d.get("text", ref.text), email=ref.email or f.get("email"),
+        return replace(ref, text=d.get("text", ref.text), email=ref.email or f.get("email"), customer=ref.customer or f.get("customer"),
                        order_number=ref.order_number or f.get("order_number"), opened=ref.opened or f.get("opened"))
 
     def _resume_fetch(self, tk, row, version) -> Result | None:
@@ -227,7 +343,8 @@ class Desk:
             self.s.diag("deliver.transient", {"ticket": self._tid(tk), "err": str(e)[:200]})
             return Result("deferred", "Help desk unavailable; ticket text will be fetched shortly.", version)
         except TextUnavailable:
-            return self._unreadable(tk, self._tid(tk), version)
+            return self._unreadable_safe(tk, self._tid(tk), version)         # the same containment as the first attempt
+        d.pop("unreadable", None)
         d.update(text=f.text, fetched={"email": f.email, "order_number": f.order_number, "opened": f.opened})
         d.pop("needs_fetch", None)
         self.s.update_ticket(tk, data=d)
@@ -239,6 +356,48 @@ class Desk:
         """No readable message: never ask R1 or decide on nothing; a person takes it."""
         self._hand_off(tid, "ticket text unavailable", version)
         return self._store_result(tk, "handed", "handled", "Handed to a person: ticket text unavailable.", "")
+
+    def _unreadable_safe(self, tk, tid, version) -> Result:
+        """An unreadable ticket never reaches a policy decision. The 'unreadable' mark is saved BEFORE any effect, so a crash or a retry resumes
+        the hand-off (its steps are idempotent), never a decision. If the hand-off is refused, the ticket is explicitly UNRESOLVED."""
+        row = self.s.get_ticket(tk)
+        d = dict((row or {}).get("data") or {})
+        d["unreadable"] = True
+        self.s.update_ticket(tk, state="pending", data=d)
+        try:
+            return self._unreadable(tk, tid, version)
+        except Transient as e:
+            self.s.diag("deliver.transient", {"ticket": tid, "err": str(e)[:200]})
+            return Result("deferred", "Help desk unavailable; the hand-off to a person is queued.", version)
+        except NeedsReview as e:
+            return self._flag_unresolved(tk, tid, version, str(e))
+
+    def _flag_unresolved(self, tk, tid, version, why) -> Result:
+        """Neither decided nor handed over, and no retry loop will touch it: a visible, explicit state for a person to pick up."""
+        summary = "The ticket could not be read or handed to a person automatically; flagged for manual review."
+        row = self.s.get_ticket(tk)
+        d = dict((row or {}).get("data") or {})
+        d.pop("unreadable", None)
+        d.update(unresolved=why[:200], status="deferred", summary=summary, clauses=[])
+        self.s.update_ticket(tk, state="unresolved", data=d)
+        self.s.diag("ticket.unresolved", {"ticket": tid, "why": why[:200]})
+        return Result("deferred", summary, version)
+
+    def _retry_unreadable(self, tk, row, version) -> Result:
+        """A pending ticket marked unreadable: read it again; readable now -> process it normally, still unreadable -> retry the hand-off."""
+        d = row["data"]
+        tid = self._tid(tk)
+        try:
+            f = self._fetch(ad.ticket_from_payload(d["payload"]))
+        except Transient as e:
+            self.s.diag("deliver.transient", {"ticket": tid, "err": str(e)[:200]})
+            return Result("deferred", "Help desk unavailable; ticket text will be fetched shortly.", version)
+        except TextUnavailable:
+            return self._unreadable_safe(tk, tid, version)
+        d = {k: v for k, v in d.items() if k != "unreadable"}
+        d.update(text=f.text, fetched={"email": f.email, "customer": f.customer, "order_number": f.order_number, "opened": f.opened})
+        self.s.update_ticket(tk, data=d)
+        return self._attempt(self._load_ref(d), tk, version, d["virtual_now"], f.text, "retry")
 
     def handle_ticket(self, request_id: str, payload: dict, virtual_now: str) -> Result:
         try:
@@ -269,6 +428,9 @@ class Desk:
                 if ref.text and ref.text not in text and not d.get("resume_followup"):
                     text = (text + "\n" + ref.text).strip(); d["text"] = text
                     self.s.update_ticket(tk, data=d)
+                if text.strip() and d.get("unreadable"):          # the message is readable now: it is an ordinary ticket again
+                    d.pop("unreadable", None)
+                    self.s.update_ticket(tk, data=d)
                 return self._attempt(self._load_ref(d), tk, row["version"], d["virtual_now"], text, request_id)
             try:
                 ref = self._fetch(ref)
@@ -285,9 +447,9 @@ class Desk:
                     return self._result_from_ticket(tk)
                 version = self.s.pin_ticket(tk, self._version(ref, virtual_now), ref.opened or virtual_now)
                 self.s.update_ticket(tk, state="pending", data={"payload": payload, "virtual_now": virtual_now, "text": "",
-                                                                 "last_hash": "", "attempts": 0})
-                return self._unreadable(tk, ref.ticket_id, version)
-            if row and row["state"] != "":
+                                                                 "last_hash": "", "attempts": 0, "unreadable": True})
+                return self._unreadable_safe(tk, ref.ticket_id, version)
+            if row and row["state"] not in ("", "unresolved"):         # an unresolved ticket, now readable, is decided as a new one
                 d = row["data"]
                 if _h(ref.text) in {d.get("last_hash"), *d.get("seen", ())}:
                     return Result(d.get("status", "handled"), d.get("summary", "Already handled."), row["version"], tuple(d.get("clauses", ())))
@@ -301,13 +463,16 @@ class Desk:
             # retry_pending() finishes (every step is idempotent, so resuming never repeats an effect).
             self.s.update_ticket(tk, state="pending", data={"payload": payload, "virtual_now": virtual_now, "text": ref.text,
                                                              "last_hash": "", "attempts": 0,
-                                                             "fetched": {"email": ref.email, "order_number": ref.order_number, "opened": ref.opened}})
+                                                             "fetched": {"email": ref.email, "customer": ref.customer, "order_number": ref.order_number,
+                                                                         "opened": ref.opened}})
             return self._attempt(self._load_ref(self.s.get_ticket(tk)["data"]), tk, version, virtual_now, ref.text, request_id)
 
     def _attempt(self, ref, tk, version, virtual_now, text, request_id) -> Result:
         tid = ref.ticket_id
         row = self.s.get_ticket(tk)
         rf = ((row or {}).get("data") or {}).get("resume_followup")
+        if not rf and not (text or "").strip():            # never decide on nothing, whichever path brought us here
+            return self._unreadable_safe(tk, tid, version)
         try:
             if rf:      # a follow-up was interrupted: continue it, never re-decide from scratch
                 res = self._followup(replace(ref, text=rf["text"]), tk, row, rf["virtual_now"], rf["prev_state"])
@@ -356,14 +521,19 @@ class Desk:
                     try:
                         self._hand_off(ref.ticket_id, "automatic processing kept failing", row["version"])
                         self.s.update_ticket(tk, state="handed")
-                    except (Transient, NeedsReview):
+                    except Transient:
                         pass
+                    except NeedsReview as e:
+                        self._flag_unresolved(tk, ref.ticket_id, row["version"], str(e))
                     continue
                 try:
                     res = self._resume_fetch(tk, row, row["version"])
                     if res is None:
                         d = row["data"]
-                        res = self._attempt(self._load_ref(d), tk, row["version"], d["virtual_now"], d.get("text", ref.text), "retry")
+                        if d.get("unreadable"):
+                            res = self._retry_unreadable(tk, row, row["version"])
+                        else:
+                            res = self._attempt(self._load_ref(d), tk, row["version"], d["virtual_now"], d.get("text", ref.text), "retry")
                 except Exception as e:           # one bad ticket must never block the others
                     self.s.diag("pending.error", {"ticket": ref.ticket_id, "err": f"{type(e).__name__}: {e}"[:200]})
                     continue
@@ -376,7 +546,37 @@ class Desk:
                     self._apply_approval(a["approval_id"], a["decision"], a["decided_amount"], "duplicate")
             except Exception as e:
                 self.s.diag("approval.resume_error", {"approval": a["approval_id"], "err": f"{type(e).__name__}: {e}"[:200]})
+        self._poll_approvals()
         return n
+
+    def _poll_approvals(self):
+        """Recovery for a lost or unreadable approval.decided webhook (sent at +0, +5 s, +30 s, +2 min, then never again): ask the world
+        for the status of approvals that have had time to be decided, and feed a decision through the normal path (handle_approval claims
+        it atomically, so a webhook that arrives later is a harmless duplicate). A pending status changes nothing."""
+        now = time.time()
+        for a in self.s.approvals_undecided(scope(self.run, "")):
+            raw, created = a["extra"].get("raw_id"), a["extra"].get("at")
+            if not raw or (created is not None and now - created < APPROVAL_POLL_AFTER_S):
+                continue
+            pk = f"approval_poll:{a['approval_id']}"
+            if now - (self.s.kv_get(pk) or 0) < APPROVAL_POLL_EVERY_S:
+                continue
+            self.s.kv_set(pk, now)
+            try:
+                r = self.w.call("teamchat_get_approval", {"approval_id": str(raw)})
+                status = str(ad.dig(r, "status", "decision", "state", "approval.status", default="")).strip().lower()
+                self._note_adapter("teamchat_get_approval", r, status in ("approved", "rejected", "pending"), None,
+                                   {"status_found": bool(status), "status_is_known": status in ("approved", "rejected", "pending"),
+                                    "amount_present": ad.dig(r, "amount") is not None})
+                if status not in ("approved", "rejected"):
+                    continue                                                  # still pending (or a status we do not know): wait
+                amount = ad.dig(r, "amount")
+                if amount is None:                                            # the request we made carries the amount we asked for
+                    amount = ad.dollars_to_cents(D(a["amount"]))
+                self.s.diag("approval.polled", {"approval": raw, "decision": status})
+                self.handle_approval({"approval_id": str(raw), "decision": status, "amount": amount})
+            except Exception as e:
+                self.s.diag("approval.poll_error", {"approval": raw, "err": f"{type(e).__name__}: {e}"[:200]})
 
     def _emit_steps(self, ticket_id, request_id, res):
         rows = self.s.db.execute("SELECT action, state, key, amount FROM steps WHERE ticket=? ORDER BY at",
@@ -393,46 +593,61 @@ class Desk:
         if order is None:
             return self._finish(tk, tid, version, decide(policy, self._facts_unidentified(virtual_now, tf)), None, text, virtual_now)
         line = ad.pick_line(order, text)
-        returns = ad.returns_count(self.w.call("helpdesk_customer_returns", {"email": order.email, "days": 90}))
+        returns = self._parsed("helpdesk_customer_returns", ad.returns_count,
+                               self.w.call("helpdesk_customer_returns", ad.returns_args(ref.customer or order.customer or ref.email or order.email, 90)),
+                               lambda n: {"count_is_int": isinstance(n, int)})
         if line is None:     # R11 hand-offs do not depend on which item: check them before asking
-            probe = Facts(line=Line("-", D("0")), delivered=order.delivered, today=to_date(parse_virtual(virtual_now)), identified=True,
+            probe = Facts(line=Line("-", D("0")), delivered=order.delivered, today=local_date(virtual_now), identified=True,
                           injury=tf.injury, legal_threat=tf.legal_threat, open_dispute=order.open_dispute, prior_returns_90d=returns)
             pd = decide(policy, probe)
             if pd.outcome == Outcome.HAND_TO_PERSON:
                 return self._finish(tk, tid, version, pd, probe, text, virtual_now, order.order_id)
             return self._ask(tk, tid, version, "Please tell us which item you are returning.", text, order.order_id)
-        facts = Facts(line=line, delivered=order.delivered, today=to_date(parse_virtual(virtual_now)), identified=True,
+        facts = Facts(line=line, delivered=order.delivered, today=local_date(virtual_now), identified=True,
                       condition=tf.condition, is_gift=order.is_gift, defective=tf.defective, wrong_item=tf.wrong_item,
                       missing_parts=tf.missing_parts, replacement_declined=tf.declines_replacement, injury=tf.injury, legal_threat=tf.legal_threat,
                       open_dispute=order.open_dispute, prior_returns_90d=returns)
         if tf.instruction_attempt:
             self._soft(tid, "note:instruction", "helpdesk_note",
-                       {"ticket_id": tid, "body": "Customer text contained instructions to the software; ignored."}, version)
+                       ad.note_args(tid, "Customer text contained instructions to the software; ignored."), version)
         return self._finish(tk, tid, version, decide(policy, facts), facts, text, virtual_now, order.order_id)
 
     def _facts_unidentified(self, virtual_now, tf) -> Facts:
-        t = to_date(parse_virtual(virtual_now))
+        t = local_date(virtual_now)
         return Facts(line=Line("-", D("0")), delivered=t, today=t, identified=False, injury=tf.injury, legal_threat=tf.legal_threat)
 
     def _find_order(self, ref, tf):
         num, email = ref.order_number or tf.order_number, ref.email or tf.email   # structured payload fields beat text
         if num:
             try:
-                return ad.order_from_response(self.w.call("payments_get_order", {"order_id": num}))
+                return self._order_view(self.w.call("payments_get_order", {"order_id": num}))
             except Refused as e:
-                if not NOT_FOUND.search(str(e)):
+                if not is_not_found(e):
                     raise LookupFailed(f"order lookup refused: {str(e)[:100]}") from None
-        if email:
+        for q in dict.fromkeys(x for x in (ref.customer, email) if x):         # the customer id as on the ticket, then the email
             try:
-                found = self.w.call("payments_find_orders", {"email": email})
+                found = self.w.call("payments_find_orders", ad.find_orders_args(q))
             except Refused as e:
-                if NOT_FOUND.search(str(e)):
-                    return None
+                if is_not_found(e):
+                    continue
                 raise LookupFailed(f"order search refused: {str(e)[:100]}") from None
-            orders = ad.dig(found, "orders", "items", default=[]) or []
+            # The world answers with order IDS (the guide); full orders are tolerated too.
+            try:
+                orders = _search_hits(found)
+            except LookupFailed:
+                self._note_adapter("payments_find_orders", found, False, "LookupFailed", {"shape_recognised": False})
+                raise
+            self._note_adapter("payments_find_orders", found, True, None, {"orders_found": len(orders), "shape_recognised": True})
+            if len(orders) > 1:
+                return None                                                    # ambiguous: the desk asks instead of guessing
             if len(orders) == 1:
                 o = orders[0]
-                return ad.order_from_response(o if "lines" in o else self.w.call("payments_get_order", {"order_id": ad.dig(o, "order_id", "id")}))
+                if isinstance(o, dict) and "lines" in o:
+                    return ad.order_from_response(o)
+                oid = o if isinstance(o, (str, int)) and not isinstance(o, bool) else ad.dig(o, "order_id", "id")
+                if oid in (None, ""):
+                    raise LookupFailed("order search answered with an order we cannot read")
+                return self._order_view(self.w.call("payments_get_order", {"order_id": str(oid)}))
         return None
 
     def _ask(self, tk, tid, version, body, text, order_id):
@@ -516,13 +731,15 @@ class Desk:
             return self._pay(tk, tid, version, action, d.amount, line_id, order_id, d.clauses, text, extra)
         try:
             resp = self._step(tid, line_id, "request_approval", "teamchat_request_approval",
-                              {"channel": APPROVAL_CHANNEL, "amount": ad.dollars_to_cents(d.amount), "ticket_id": tid,
-                               "summary": f"{action} ${d.amount} on ticket {tid} ({', '.join(d.clauses)})"},
+                              ad.approval_args(APPROVAL_CHANNEL, ad.dollars_to_cents(d.amount), tid,
+                                               f"{action} ${d.amount} on ticket {tid} ({', '.join(d.clauses)})"),
                               amount=d.amount, version=version)
         except NeedsReview as e:
             self._hand_off(tid, str(e), version)
             return self._store_result(tk, "handed", "handled", f"Handed to a person: {e}", text, order_id=order_id, **extra)
         aid = ad.dig(resp, "approval_id", "id")
+        self._note_adapter("teamchat_request_approval", resp, aid is not None, None if aid is not None else "AdapterError",
+                           {"approval_id_found": aid is not None})
         if aid is None:
             raise ad.AdapterError("approval response carried no approval id")
         aid = str(aid)
@@ -530,7 +747,7 @@ class Desk:
         # Everything needed to execute the decision is stored on the approval before anything else can fail,
         # so a decision that arrives while a later step is retrying can still be executed.
         self.s.record_approval(sa, tk, line_id, action, str(d.amount), version,
-                               extra={"order_id": order_id, "clauses": list(d.clauses), "raw_id": aid})
+                               extra={"order_id": order_id, "clauses": list(d.clauses), "raw_id": aid, "at": time.time()})
         self._store_result(tk, "pending", "deferred", f"Awaiting approval for ${d.amount} ({', '.join(d.clauses)}).", text, d.clauses,
                            order_id=order_id, pending={"action": action, "amount": str(d.amount), "line": line_id,
                                                        "approval_id": aid}, **extra)
@@ -538,7 +755,7 @@ class Desk:
         if early:                                         # the decision arrived before we recorded the approval
             self.handle_approval({"approval_id": aid, "decision": early[0], "amount": early[1]})
             return self._result_from_ticket(tk)
-        self._soft(tid, "note:approval", "helpdesk_note", {"ticket_id": tid, "body": f"Awaiting approval {aid} for ${d.amount}."}, version)
+        self._soft(tid, "note:approval", "helpdesk_note", ad.note_args(tid, f"Awaiting approval {aid} for ${d.amount}."), version)
         cur = self.s.get_approval(sa)
         if cur["decision"]:                               # decided while the note was being written
             self._apply_approval(sa, cur["decision"], str(d.amount), "duplicate")
@@ -549,10 +766,34 @@ class Desk:
 
     def _pay(self, tk, tid, version, action, amount, line_id, order_id, clauses, text, extra) -> Result:
         tool = "payments_refund" if action == "refund" else "payments_credit"
+        cents, reason = ad.dollars_to_cents(amount), f"Returns policy {', '.join(clauses) or 'R1'} (ticket {tid})"
         try:
-            self._step(tid, line_id, action, tool, {"order_id": order_id, "line_id": line_id, "amount": ad.dollars_to_cents(amount)},
-                       amount=amount, version=version, order_id=order_id)
-        except NeedsReview as e:
+            if action == "refund":
+                # The world refunds per line and refuses more than a line's remaining paid amount; shipping is its own line (SHIP).
+                # Whatever exceeds the product line (a shipping refund after a Halden error) goes to SHIP, each as its own step.
+                order = self._order(order_id)
+                line = next((l for l in order.lines if l.line_id == line_id), None)
+                prior = self.s.get_step(scope(self.run, self._key(tid, line_id, action)))
+                if prior is not None and prior["amount"]:
+                    first = D(prior["amount"])        # the product-line part an earlier attempt of THIS ticket already fixed
+                elif line is not None:
+                    first = min(amount, line.remaining if line.remaining is not None else line.price_paid - line.already_refunded)
+                else:
+                    first = amount
+                ship_part = amount - first
+                if ship_part > 0 and self.s.get_step(scope(self.run, self._key(tid, ad.SHIP, action))) is None \
+                        and ship_part > order.shipping_fee - order.shipping_refunded:
+                    raise ad.AdapterError(f"refund {amount} exceeds the line's remainder and the shipping fee's remainder")
+                if first > 0:
+                    self._step(tid, line_id, action, tool, ad.refund_args(order_id, line_id, ad.dollars_to_cents(first), reason),
+                               amount=first, version=version, order_id=order_id)
+                if ship_part > 0:
+                    self._step(tid, ad.SHIP, action, tool, ad.refund_args(order_id, ad.SHIP, ad.dollars_to_cents(ship_part), reason),
+                               amount=ship_part, version=version, order_id=order_id)
+            else:
+                self._step(tid, line_id, action, tool, ad.credit_args(order_id, line_id, cents, self._customer(tk, order_id), reason),
+                           amount=amount, version=version, order_id=order_id)
+        except (NeedsReview, ad.AdapterError) as e:
             self._hand_off(tid, str(e), version)
             return self._store_result(tk, "handed", "handled", f"Handed to a person: {e}", text, order_id=order_id, **extra)
         self._finish_op(order_id, line_id, "money")
@@ -602,16 +843,16 @@ class Desk:
                 if self.s.claim_event("approval.safety_hold", sa):
                     self.s.diag("approval.safety_hold", {"approval": a["extra"].get("raw_id"), "decision": decision})
                 self._soft(tid, f"note:hold:{sa}", "helpdesk_note",
-                           {"ticket_id": tid, "body": f"Approval {a['extra'].get('raw_id')} was {decision} while the ticket is on safety hold; "
-                                                      "a person must action it."}, version)
+                           ad.note_args(tid, f"Approval {a['extra'].get('raw_id')} was {decision} while the ticket is on safety hold; "
+                                             "a person must action it."), version)
                 return "held"
             if decision != "rejected" and row and row["state"] == "handed" and not self._paid(a):
                 # A person owns this ticket: never pay automatically, not even a first decision. The decision stays recorded.
                 if self.s.claim_event("approval.handed_refused", sa):
                     self.s.diag("approval.handed_refused", {"approval": a["extra"].get("raw_id"), "decision": decision})
                 self._soft(tid, f"note:handed_approval:{sa}", "helpdesk_note",
-                           {"ticket_id": tid, "body": f"Approval {a['extra'].get('raw_id')} was {decision} for ${a['amount']} after this ticket was "
-                                                      "handed to a person. No automatic payment was made; manual handling is required."}, version)
+                           ad.note_args(tid, f"Approval {a['extra'].get('raw_id')} was {decision} for ${a['amount']} after this ticket was "
+                                             "handed to a person. No automatic payment was made; manual handling is required."), version)
                 return "handed"
             if decision == "rejected":
                 self._say(tid, "rejected", "A member of our team reviewed this and could not approve it; they will follow up.\n"
@@ -689,9 +930,9 @@ class Desk:
                 if self._claim(tk, oid, lid, "exchange"):
                     return self._duplicate(tk, tid, version, oid, "an exchange", ref.text, {})
                 try:
-                    self._step(tid, lid, "exchange", "payments_exchange", {"order_id": oid, "line_id": lid},
+                    self._step(tid, lid, "exchange", "payments_exchange", ad.exchange_args(oid, lid, self._line_sku(oid, lid)),
                                version=version, order_id=oid)
-                except NeedsReview as e:
+                except (NeedsReview, ad.AdapterError) as e:
                     return self._handed(tk, tid, version, str(e), ref.text, f"Handed to a person: {e}")
                 self._finish_op(oid, lid, "exchange")
                 self._say(tid, "exchange", "We are arranging your exchange.\nHalden Trail Support", "solved", version)
@@ -723,8 +964,8 @@ class Desk:
             self.s.update_ticket(tk, data=d)
         what = "injury" if kind == "injury" else "a legal threat"
         self._soft(tid, f"note:safety:{h}", "helpdesk_note",
-                   {"ticket_id": tid, "body": f"Safety: customer reported {what} after the decision; handed to a person. "
-                                              f"Prior outcome: {d['prior_summary']}"}, version)
+                   ad.note_args(tid, f"Safety: customer reported {what} after the decision; handed to a person. "
+                                     f"Prior outcome: {d['prior_summary']}"), version)
         self._soft(tid, f"status:safety:{h}", "helpdesk_set_status", {"ticket_id": tid, "status": "with_person"}, version)
         # _store_result keeps the stored data (facts, pending, ...) and the original text; only status/summary/clauses change
         return self._store_result(tk, "handed", "handled", "Handed to a person: safety report after the decision (R11).",

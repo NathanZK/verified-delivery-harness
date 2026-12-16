@@ -28,7 +28,9 @@ class Config:
     port: int = 8000
     retry_base_s: float = 1.0           # backoff base for mark_build_complete / report_change_live
     change_deadline_s: float = 600.0
-    allow_schema_mismatch: bool = False
+    build_deadline_s: float = 1800.0    # transient failures of mark_build_complete are retried this long (the world allows hours)
+    build_refusal_retries: int = 3      # a refused mark_build_complete is retried this many times (its meaning is undocumented), then fails
+    allow_dirty: bool = False           # ALLOW_DIRTY=1: report a commit even when the served code differs from it (never for a real run)
     transport: str = "relay"            # "relay" (outbound MCP to Sim Hours) or "https" (inbound front door)
     relay_url: str = ""
     relay_key: str = ""                  # swrelay.v1... secret: environment only, never logged
@@ -42,7 +44,7 @@ class Config:
             signing_secret=e.get("HARNESS_SIGNING_SECRET", ""), public_base_url=e.get("PUBLIC_BASE_URL", "").rstrip("/"),
             db_path=e.get("HARNESS_DB", "data/harness.db"), evidence_dir=e.get("EVIDENCE_DIR", "."),
             repo_dir=e.get("REPO_DIR", "."), repo_url=e.get("REPO_URL", ""), port=int(e.get("PORT", "8000")),
-            allow_schema_mismatch=e.get("ALLOW_SCHEMA_MISMATCH") == "1",
+            allow_dirty=e.get("ALLOW_DIRTY") == "1", build_refusal_retries=_clamp(e.get("BUILD_REFUSAL_RETRIES"), 3, 0, 10), build_deadline_s=float(e.get("BUILD_DEADLINE_S") or 1800),
             transport=e.get("TRANSPORT", "relay").strip().lower() or "relay", relay_url=e.get("SIMHOURS_RELAY_URL", "").strip(),
             relay_key=e.get("SIMHOURS_RELAY_KEY", "").strip(), relay_pollers=_clamp(e.get("RELAY_POLLERS"), 2, 1, 4),
             relay_wait_s=_clamp(e.get("RELAY_WAIT_S"), 20, 0, 25))

@@ -8,8 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import threading
 import time
 from typing import Callable
+
+from harness.shape import describe_mcp_result, structure, text_paths
 
 FACTORY_ONLY = {"view", "ask_person", "mark_build_complete", "report_change_live", "practice_reset"}
 # Service mutations. Names follow the brief; anything not listed is treated as a read.
@@ -18,11 +22,15 @@ MUTATING = {
     "payments_refund", "payments_credit", "payments_exchange", "payments_replacement", "payments_label",
     "teamchat_request_approval", "teamchat_post",
 }
+# Tools whose response SHAPE is recorded (structure only, see harness/shape.py) when the pair has an observer: the real shapes are not
+# documented, so a wrong guess shows up as a silent empty result. Reads, plus the approval request whose id we must find in the answer.
+OBSERVED = {"helpdesk_get_ticket", "helpdesk_customer_returns", "payments_get_order", "payments_find_orders", "teamchat_get_approval",
+            "teamchat_request_approval"}
 MONEY = {"payments_refund", "payments_credit", "payments_exchange", "payments_replacement", "payments_label"}
 
 
 class WorldError(Exception):
-    pass
+    code = None             # the world's machine-readable error code when the refusal carried one (unwrap sets it)
 
 
 class Transient(WorldError):
@@ -61,7 +69,97 @@ def describe_error(e: BaseException) -> str:
     return f"{type(e).__name__}: {e}" + (f" (HTTP {code})" if code else "")
 
 
-def mcp_transport(url: str, timeout: float = 30.0) -> Callable[[str, str, dict], dict]:
+def unwrap(resp):
+    """The world answers every tool with {ok, data, error, grade} (seen live on `view` and `ask_person`). Return `data`;
+    an ok:false answer is a definite refusal (Refused) or, for a 5xx/unavailable code, an Unavailable (the call did not run)."""
+    if not isinstance(resp, dict) or "ok" not in resp or not ("data" in resp or "error" in resp):
+        return resp
+    err = resp.get("error")
+    if resp.get("ok") is False or (resp.get("ok") is not True and err):
+        if isinstance(err, dict):
+            text = f"{err.get('code') or 'error'}: {err.get('message') or ''}".strip()
+        else:
+            text = str(err or "error")
+        text = text[:300]
+        e = (Unavailable if _is_503(text) else Refused)(text)
+        e.code = err.get("code") if isinstance(err, dict) and isinstance(err.get("code"), str) else None
+        raise e
+    data = resp.get("data")
+    return data if isinstance(data, dict) else ({} if data is None else {"result": data})
+
+
+class ActionResult(dict):
+    """The payload of a service-tool answer, with the action wrapper's own fields kept in `.meta` (status, replayed, tool, ...)."""
+    meta: dict = {}
+
+
+_ACTION_KEYS = {"status", "replayed", "tool", "response"}
+
+
+def peel_action(data, tool: str):
+    """Service tools answer with an action wrapper `{status, replayed, tool, response}` (seen live on helpdesk_get_ticket, helpdesk_note,
+    helpdesk_reply, helpdesk_set_status); the payload the adapters read is `response`. Peeled only when the wrapper is unmistakable: all four
+    keys, `tool` equal to the tool just called, `status` "ok", `replayed` a bool and `response` an object or a list. Anything else (any other
+    dict, even one that has a `response` key) is returned untouched."""
+    if not (isinstance(data, dict) and _ACTION_KEYS <= set(data) and data.get("tool") == tool and data.get("status") == "ok"
+            and isinstance(data.get("replayed"), bool) and isinstance(data.get("response"), (dict, list))):
+        return data
+    inner = data["response"]
+    out = ActionResult(inner if isinstance(inner, dict) else {"result": inner})
+    out.meta = {k: v for k, v in data.items() if k != "response"}
+    return out
+
+
+def non_ok_action(data, tool: str):
+    """(code, message) when `data` is an UNMISTAKABLE action wrapper (all four keys, `tool` equal to the tool called, `replayed` a bool) whose
+    status is not "ok": the world is saying the action did not succeed. None for everything else. The message carries the status and, if the
+    payload names one, a short error code and a bounded error text; never the rest of the payload."""
+    if not (isinstance(data, dict) and _ACTION_KEYS <= set(data) and data.get("tool") == tool and isinstance(data.get("replayed"), bool)):
+        return None
+    status = data.get("status")
+    if status == "ok":
+        return None
+    label = re.sub(r"[^a-z0-9]+", "_", str(status).lower()).strip("_")[:30] or "none"
+    body = data.get("response")
+    err = body.get("error") if isinstance(body, dict) else None
+    sub = err.get("code") if isinstance(err, dict) else err if isinstance(err, str) else (body.get("code") if isinstance(body, dict) else None)
+    text = err.get("message") if isinstance(err, dict) else (body.get("message") if isinstance(body, dict) else None)
+    detail = (f" [{sub}]" if isinstance(sub, str) and re.match(r"^[A-Za-z0-9_.-]{1,60}$", sub) else "") + \
+             (f": {text[:120]}" if isinstance(text, str) and text.strip() else "")
+    return f"action_{label}", f"{tool}: action status {str(status)[:30]!r}{detail}"
+
+
+def _from_mcp(res, tool: str, token: str, tap: Callable | None = None) -> dict:
+    """An MCP result -> the dict our client works with. `tap`, if given, first sees the untouched result (structure only)."""
+    if tap is not None:
+        try:
+            tap(tool, describe_mcp_result(res))
+        except Exception:
+            pass
+    if isinstance(res, dict):
+        return res
+    text = "".join(getattr(c, "text", "") for c in (res.content or []))
+    data = getattr(res, "structuredContent", None)
+    if data is None:
+        try:
+            data = json.loads(text) if text else {}
+        except ValueError:
+            data = {"text": text}
+    if getattr(res, "isError", False):
+        msg = _scrub(text or json.dumps(data)[:300], token)
+        if _is_503(msg):
+            raise Unavailable(msg)
+        raise Refused(msg)
+    return data if isinstance(data, dict) else {"result": data}
+
+
+def _code(res) -> str:
+    """The error code of an ok:false envelope when it is a short identifier (never the message)."""
+    code = ((res or {}).get("error") or {}).get("code") if isinstance(res, dict) and isinstance(res.get("error"), dict) else None
+    return code if isinstance(code, str) and re.match(r"^[a-z][a-z0-9_.]{0,63}$", code) else "<none>"
+
+
+def mcp_transport(url: str, timeout: float = 30.0, tap: Callable[[str, dict], None] | None = None) -> Callable[[str, str, dict], dict]:
     """Production transport: one short MCP session per call (volume is tiny; simpler than pooling)."""
     async def _acall(token, tool, args):
         from mcp import ClientSession
@@ -71,7 +169,11 @@ def mcp_transport(url: str, timeout: float = 30.0) -> Callable[[str, str, dict],
                 await session.initialize()
                 if tool == "__list_tools__":
                     listed = await session.list_tools()
-                    return {"tools": {t.name: t.inputSchema for t in listed.tools}}
+                    out = {"tools": {t.name: t.inputSchema for t in listed.tools}}
+                    schemas = {t.name: getattr(t, "outputSchema", None) for t in listed.tools if getattr(t, "outputSchema", None)}
+                    if schemas:                                    # only when the server provides them; `tools` keeps its shape
+                        out["output_schemas"] = schemas
+                    return out
                 return await session.call_tool(tool, args)
 
     def call(token, tool, args):
@@ -80,31 +182,33 @@ def mcp_transport(url: str, timeout: float = 30.0) -> Callable[[str, str, dict],
         except Exception as e:  # network, timeout, protocol: unknown outcome
             msg = _scrub(describe_error(e), token)
             raise (Unavailable if _is_503(msg) else Transient)(msg) from None
-        if isinstance(res, dict):
-            return res
-        text = "".join(getattr(c, "text", "") for c in (res.content or []))
-        data = getattr(res, "structuredContent", None)
-        if data is None:
-            try:
-                data = json.loads(text) if text else {}
-            except ValueError:
-                data = {"text": text}
-        if getattr(res, "isError", False):
-            msg = _scrub(text or json.dumps(data)[:300], token)
-            if _is_503(msg):
-                raise Unavailable(msg)
-            raise Refused(msg)
-        return data if isinstance(data, dict) else {"result": data}
+        return _from_mcp(res, tool, token, tap if tool in OBSERVED else None)
     return call
 
 
 class WorldPair:
     def __init__(self, mcp_url: str, factory_token: str, app_token: str,
                  transport: Callable[[str, str, dict], dict] | None = None,
-                 max_retries: int = 4, sleep: Callable[[float], None] = time.sleep, base_delay: float = 0.5):
+                 max_retries: int = 4, sleep: Callable[[float], None] = time.sleep, base_delay: float = 0.5,
+                 observer: Callable[[str, dict], None] | None = None):
         self.factory_token, self.app_token = factory_token, app_token
-        self.transport = transport or mcp_transport(mcp_url)
+        self.observer, self._tl = observer, threading.local()
+        self.transport = transport or mcp_transport(mcp_url, tap=self._tap if observer else None)
         self.max_retries, self.sleep, self.base_delay = max_retries, sleep, base_delay
+
+    # -- structure-only observation of selected reads (never changes what the caller receives) --------------------
+    def _tap(self, tool, desc):
+        self._tl.raw = desc
+
+    def _observe(self, tool, copy, **stages):
+        if not (self.observer and tool in OBSERVED):
+            return
+        try:
+            rep = {"tool": tool, "copy": copy or "live", "transport": getattr(self._tl, "raw", None), **stages}
+            self._tl.raw = None
+            self.observer(tool, rep)
+        except Exception:
+            pass
 
     def _token(self, tool: str, copy: str | None) -> str:
         if tool in FACTORY_ONLY:
@@ -123,7 +227,31 @@ class WorldPair:
         attempts = 0
         while True:
             try:
-                return self.transport(token, tool, args)
+                try:
+                    res = self.transport(token, tool, args)
+                except Refused as e:                        # an MCP isError result: the transport raised before any envelope existed
+                    self._observe(tool, copy, error={"class": type(e).__name__, "code": "<mcp_is_error>"})
+                    raise
+                if tool == "__list_tools__":
+                    return res
+                try:
+                    out = unwrap(res)
+                except WorldError as e:
+                    self._observe(tool, copy, envelope=structure(res), error={"class": type(e).__name__, "code": _code(res)})
+                    raise
+                peeled = out if tool in FACTORY_ONLY else peel_action(out, tool)
+                # checked before AND after the one layer is peeled: an ok wrapper must not carry a non-ok one as its payload
+                if tool not in FACTORY_ONLY and (bad := non_ok_action(out, tool) or non_ok_action(peeled, tool)):
+                    code, msg = bad
+                    e = Refused(_scrub(msg, self.factory_token, self.app_token))     # never a success: the step fails and goes to review
+                    e.code = code
+                    self._observe(tool, copy, envelope=structure(res), unwrapped=structure(out), error={"class": "Refused", "code": code})
+                    raise e
+                self._observe(tool, copy, envelope=structure(res), envelope_text_paths=text_paths(res),
+                              unwrapped=structure(out), unwrapped_text_paths=text_paths(out),
+                              action_wrapper=peeled is not out, adapter_input=structure(peeled) if peeled is not out else "same as unwrapped",
+                              adapter_input_text_paths=text_paths(peeled) if peeled is not out else "same as unwrapped")
+                return peeled
             except Transient as e:
                 msg = _scrub(str(e), self.factory_token, self.app_token)
                 if tool in MUTATING and not isinstance(e, Unavailable):

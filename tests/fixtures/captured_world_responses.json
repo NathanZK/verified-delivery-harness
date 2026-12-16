@@ -1,0 +1,171 @@
+{
+ "ask_person": {
+  "data": {
+   "persona_id": "tomas",
+   "reply": "R10 Approval. Any single refund or credit above $250 waits for approval in #refund-approvals. $250 exactly does not."
+  },
+  "error": null,
+  "grade": null,
+  "ok": true
+ },
+ "ask_person_persona": "tomas",
+ "view": {
+  "data": {
+   "actions": [],
+   "components": [
+    {
+     "config": [],
+     "faults": [],
+     "id": "helpdesk",
+     "kind": "component",
+     "label": null,
+     "layout": {
+      "col": 0,
+      "row": 0
+     },
+     "stat": null,
+     "team": null,
+     "title": "Help desk",
+     "use": "software/helpdesk@2.0.0"
+    },
+    {
+     "config": [],
+     "faults": [],
+     "id": "payments",
+     "kind": "component",
+     "label": null,
+     "layout": {
+      "col": 1,
+      "row": 0
+     },
+     "stat": null,
+     "team": null,
+     "title": "Payments",
+     "use": "software/payments@2.0.0"
+    },
+    {
+     "config": [],
+     "faults": [],
+     "id": "policy",
+     "kind": "component",
+     "label": null,
+     "layout": {
+      "col": 0,
+      "row": 1
+     },
+     "stat": null,
+     "team": null,
+     "title": "Policy pages",
+     "use": "software/policy-docs@1.0.0"
+    },
+    {
+     "config": [],
+     "faults": [
+      "duplicate_decisions"
+     ],
+     "id": "teamchat",
+     "kind": "component",
+     "label": null,
+     "layout": {
+      "col": 2,
+      "row": 0
+     },
+     "stat": null,
+     "team": null,
+     "title": "Team chat",
+     "use": "software/teamchat@1.0.0"
+    }
+   ],
+   "connectors": [],
+   "evidence": [],
+   "findings": [],
+   "inbox": [],
+   "personas": [
+    {
+     "display_name": "Rosa Mendes \u00b7 Head of customer operations",
+     "id": "rosa",
+     "role": "head-of-customer-operations",
+     "suggested_questions": [
+      "How do you measure success?",
+      "Which tickets should come to your team?"
+     ]
+    },
+    {
+     "display_name": "Tom\u00e1s Reyes \u00b7 Finance lead",
+     "id": "tomas",
+     "role": "finance-lead",
+     "suggested_questions": [
+      "Which refunds need your approval?"
+     ]
+    },
+    {
+     "display_name": "Ivy Chen \u00b7 Support team lead",
+     "id": "ivy",
+     "role": "support-team-lead",
+     "suggested_questions": [
+      "How do we handle late returns?",
+      "How should replies read?"
+     ]
+    },
+    {
+     "display_name": "Sam Okoro \u00b7 IT",
+     "id": "sam",
+     "role": "it-engineer",
+     "suggested_questions": [
+      "What errors should we expect?"
+     ]
+    }
+   ],
+   "report": {
+    "conclusion": null,
+    "hypotheses": [],
+    "notes": {}
+   },
+   "run": {
+    "ai_mode": "mcp_agent",
+    "clock": "23:00",
+    "clock_origin": "2026-12-13T23:00:00Z",
+    "deadline": "03:00",
+    "duration_ms": 187200000,
+    "end_reason": null,
+    "ended": false,
+    "events": 7,
+    "now_ms": 0,
+    "phase": {
+     "clock": "frozen",
+     "deadline_passed": false,
+     "entered_ms": 0,
+     "history": [
+      {
+       "entered_ms": 0,
+       "entered_seq": 2,
+       "exited_ms": null,
+       "iteration": 1,
+       "phase": "order",
+       "title": "Order and build",
+       "to": null
+      }
+     ],
+     "id": "order",
+     "instances": [
+      "practice"
+     ],
+     "iteration": 1,
+     "principals": [
+      "factory"
+     ],
+     "real_limit_s": 21600,
+     "terminal": false,
+     "title": "Order and build"
+    }
+   },
+   "scenario": {
+    "id": "halden-trail",
+    "title": "Halden Trail returns desk"
+   }
+  },
+  "error": null,
+  "grade": null,
+  "ok": true
+ }
+}
