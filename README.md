@@ -34,6 +34,10 @@ The previous inbound transport is still available: `TRANSPORT=https` with `HARNE
 
 Evidence is written under `EVIDENCE_DIR` (default `.`): `deliveries/<run>.jsonl`, `RELEASES.md`, `conversations/`, `mold/`. State lives in `data/harness.db` (git-ignored). `python scripts/trace.py <ticket_id>` prints one delivery's full trace; `python scripts/diag.py` prints relay shapes, schemas, discovery, practice and error diagnostics. The controlled live sequence is in `docs/LIVE_RUNBOOK.md`.
 
+## Adaptive discovery (opt-in, issue #7)
+
+`DISCOVERY=1` adds a `discovering` stage before `building`: a Gemini Flash model (`harness/model.py`, provider-neutral `Model.generate`) reads the brief and the personas from `view`, keeps a ledger (confirmed with a verbatim quote, assumption, unresolved, conflict), and asks one question at a time through `ask_person` (`harness/discovery.py`). The harness enforces registered persona ids, the 500-character limit, the question budget (`DISCOVERY_MAX_QUESTIONS`, at most 60), the deadline, and records every question and answer; the model has no tools and cannot touch code. Any model or world failure ends discovery as `degraded` and the order still builds from the brief. Output: `conversations/<order>.md` and a section of the mold. Findings do not change any Halden rule.
+
 ## Credit
 
 Uses the open-source MCP Python SDK (`mcp`), Starlette, uvicorn and httpx. Everything under `harness/` and `tests/` was written for this assignment; Standard Webhooks signing follows the public specification.
