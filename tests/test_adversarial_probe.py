@@ -128,7 +128,7 @@ def test_day_boundaries(E, delivered, today, ver, want):
         v2(st)
     d.handle_ticket("r", ticket("TB", "Order B-1. Unused.", order="B-1", opened=today + "T09:00:00Z"), today + "T09:00:00Z")
     body = fw.effects_of("helpdesk_reply")[-1][2]["text"]
-    assert {"refund": "We have refunded", "offer": "store credit or an exchange", "decline": "unable"}[want] in body
+    assert {"refund": "We have issued a refund of", "offer": "store credit or an exchange", "decline": "unable"}[want] in body
 
 
 # ======================= 2 / 11: duplicates and replays (should pass) ===============================
@@ -238,8 +238,7 @@ def test_followup_decline_replacement_with_injury_is_escalated(E):
     assert fw.effects_of("payments_refund") == []
 
 
-@pytest.mark.parametrize("tool,reply", [("payments_exchange", "I'd like the exchange please."),
-                                        ("payments_credit", "I'll take the store credit.")])
+@pytest.mark.parametrize("tool,reply", [("payments_credit", "I'll take the store credit.")])      # an accepted exchange is now handed to a person (see test_contract_remediation)
 def test_transient_during_offer_acceptance_is_finished_by_retry(E, tool, reply):
     """Items 1/3: an outage while executing an accepted offer leaves no durable pending work; retry_pending never finishes it."""
     fw, st, d = E

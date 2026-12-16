@@ -69,6 +69,7 @@ class TicketRef:
     order_number: str | None
     opened: str | None
     customer: str | None = None          # the customer id as on the ticket
+    merged_into: str | None = None       # the ticket this one was merged into (helpdesk_get_ticket); None when not merged
 
 
 def ticket_from_payload(payload: dict) -> TicketRef:
@@ -96,11 +97,18 @@ def _customer_id(payload: dict) -> str | None:
     return next((c.strip() for c in cands if isinstance(c, str) and c.strip()), None)
 
 
+def _merged_into(payload: dict) -> str | None:
+    """helpdesk_get_ticket reports "the ticket it was merged into (if any)"; the recorded response carries `merged_into` as a blank string
+    when there is none. Anything else that is present (a value of any type) counts as merged: a merged ticket is never decided."""
+    raw = dig(payload, "merged_into", "ticket.merged_into")
+    return None if raw is None or (isinstance(raw, str) and not raw.strip()) else str(raw).strip()[:100] or "?"
+
+
 def _ref(payload: dict, tid: str, body: str) -> TicketRef:
     subject = first_text(dig(payload, "ticket.subject", "subject"))
     text = f"{subject}\n{body}" if subject and body else (body or subject)
     return TicketRef(
-        ticket_id=tid, text=text, customer=_customer_id(payload),
+        ticket_id=tid, text=text, customer=_customer_id(payload), merged_into=_merged_into(payload),
         email=dig(payload, "ticket.customer_email", "ticket.email", "customer_email", "email", "customer.email"),
         order_number=dig(payload, "ticket.order_number", "ticket.order_id", "order_number", "order_id"),
         opened=dig(payload, "ticket.created_at", "ticket.opened_at", "created_at", "opened_at"),
@@ -117,6 +125,7 @@ class RawLine:
     kit_parts: tuple[tuple[str, D], ...] = ()
     sku: str | None = None
     remaining: D | None = None           # the world's own refundable remainder for the line (paid less refunded and credited)
+    qty: int | None = None               # recorded on every line; whether `paid` is a line total or a unit price when qty > 1 is NOT established
 
 
 @dataclass(frozen=True)
@@ -148,6 +157,11 @@ def _lines(o: dict) -> list:
     if len(set(ids)) != len(ids):
         raise AdapterError("two order lines share one line id")
     return items
+
+
+def _qty(ln: dict) -> int | None:
+    q = dig(ln, "qty", "quantity")
+    return q if isinstance(q, int) and not isinstance(q, bool) else (None if q is None else -1)      # present but not a whole number: -1, never trusted
 
 
 def _kit_parts(ln: dict) -> list:
@@ -202,7 +216,7 @@ def order_from_response(resp: dict) -> OrderView:
             price_paid=cents_to_dollars(dig(ln, "price_paid", "paid", "amount_paid")),
             final_sale=bool(dig(ln, "final_sale", "is_final_sale", default=False)),
             already_refunded=cents_to_dollars(dig(ln, "amount_refunded", "already_refunded", "refunded", default=0)),
-            kit_parts=parts, sku=first_text(dig(ln, "sku")) or None,
+            kit_parts=parts, sku=first_text(dig(ln, "sku")) or None, qty=_qty(ln),
             remaining=cents_to_dollars(dig(ln, "remaining")) if dig(ln, "remaining") is not None else None))
     if not lines:
         raise AdapterError("order has no lines")
@@ -227,6 +241,8 @@ def pick_line(order: OrderView, text: str) -> Line | None:
     if len(cands) != 1:
         return None
     ln = cands[0]
+    if ln.qty is not None and ln.qty != 1:       # >1 (or unreadable): a refund or credit computed from `paid` could be a unit price times the wrong count
+        raise AdapterError(f"line {ln.line_id} has quantity {ln.qty if ln.qty > 0 else 'unreadable'}: whether `paid` is a line total or a unit price is not established")
     ship = order.shipping_fee if len(order.lines) == 1 else D("0")  # DEFAULT: shipping only attributable on a one-line order
     already = (ln.price_paid - ln.remaining) if ln.remaining is not None else ln.already_refunded     # refunds AND credits already given
     if ln.kit_parts:
@@ -244,7 +260,11 @@ def _words(name: str) -> list[str]:
 def returns_count(resp: dict) -> int:
     n = dig(resp, "count", "total")
     if n is not None:
-        return int(n)
+        if isinstance(n, str) and re.fullmatch(r"\d{1,6}", n.strip()):
+            n = int(n)
+        if isinstance(n, bool) or not isinstance(n, int) or n < 0:       # a count is a whole number: never int()-ed out of a float, text or a negative
+            raise AdapterError("return count is not a non-negative integer")
+        return n
     items = dig(resp, "returns", "items", "result", default=None)          # "result": a bare list the client normalised to {"result": [...]}
     if not isinstance(items, (list, tuple)):
         raise AdapterError("cannot read return count")

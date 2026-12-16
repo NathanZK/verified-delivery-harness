@@ -245,12 +245,11 @@ def test_still_uncertain_resend_leaves_the_step_sent_then_a_person_after_three(e
     assert len({c[2]["idempotency_key"] for c in fw.calls if c[1] == "payments_credit"}) == 1
 
 
-def test_uncertain_exchange_is_resent_with_its_key(env):
+def test_an_accepted_exchange_is_not_sent_to_the_world_without_a_target_item(env):
     fw, st, desk = env
     desk.handle_ticket("rq", ticket("T3", "Order A-1003. Unworn boots, wants a refund."), T1)
-    fw.fail["payments_exchange"] = ["lost"]
     desk.handle_ticket("rq2", ticket("T3", "I'd like the exchange"), T2)
-    assert len(fw.effects_of("payments_exchange")) == 1
+    assert fw.effects_of("payments_exchange") == []                  # payments_exchange takes ANOTHER item's sku; none is established (C4)
 
 
 # ---- world client: an explicit 503 on a mutation is retried with the same key ---------------------------

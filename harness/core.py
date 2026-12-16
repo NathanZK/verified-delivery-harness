@@ -295,7 +295,8 @@ class Core:
             self._own(order_id, run_id)
             if self.s.kv_get(ACTIVE) == run_id:
                 self.s.kv_set(f"serving:{run_id}", True)     # serve before the shift can start
-            release = {"version": version, "product_id": product_id, "repo_url": self.cfg.repo_url, "commit_sha": commit,
+            release = {"version": version, "product_id": product_id, "commit_sha": commit,
+                       "repo_url": self.cfg.repo_url if re.match(r"^https://\S{1,492}$", self.cfg.repo_url or "") else None,   # the schema takes https or null, never ""
                        "notes": "Purpose-built rule-based Halden handler; policy v1."}
             if not relay:                                # over relay the release carries no webhook_url and no endpoints
                 release["webhook_url"] = f"{self.cfg.public_base_url}/webhooks/world"
@@ -521,6 +522,10 @@ class Core:
             return
         wrapper = json.loads(row["body"])
         event = json.loads(wrapper["raw"])
+        if not isinstance(event, dict) or not isinstance(event.get("data", {}), dict) or not isinstance(event.get("type", ""), str):
+            self.s.diag("webhook.malformed", {"id": msg_id, "type": type(event).__name__})       # not an event we can read: recorded, never retried
+            self.s.mark_event_processed(msg_id)
+            return
         data, etype = event.get("data", {}), event.get("type", "")
         desk = self.desk(wrapper["run"])
         if etype == "approval.decided":

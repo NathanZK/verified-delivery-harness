@@ -38,7 +38,8 @@ class Transient(WorldError):
 
 
 class Unavailable(Transient):
-    """An explicit 503 / unavailable answer: the call was not executed, so a bounded retry is safe."""
+    """An explicit 503 / unavailable answer (an envelope error, or an action wrapper with status "unavailable"): treated as not executed. A bounded
+    retry with the SAME idempotency key is safe either way, because a repeat with the same key answers the first result and changes nothing."""
 
 
 class Refused(WorldError):
@@ -127,6 +128,49 @@ def non_ok_action(data, tool: str):
     detail = (f" [{sub}]" if isinstance(sub, str) and re.match(r"^[A-Za-z0-9_.-]{1,60}$", sub) else "") + \
              (f": {text[:120]}" if isinstance(text, str) and text.strip() else "")
     return f"action_{label}", f"{tool}: action status {str(status)[:30]!r}{detail}"
+
+
+MONEY = {"payments_refund", "payments_credit", "payments_exchange", "payments_replacement", "payments_label"}    # a customer may be told these happened
+_NOT_SUCCESS = {"failed", "rejected", "refused", "error", "declined", "denied", "unavailable"}      # a status that can never mean a money action succeeded
+
+
+def _wrapper_of(data, tool: str):
+    """`data` when it is an UNMISTAKABLE action wrapper for `tool` (the same test as non_ok_action), else None."""
+    ok = isinstance(data, dict) and _ACTION_KEYS <= set(data) and data.get("tool") == tool and isinstance(data.get("replayed"), bool)
+    return data if ok else None
+
+
+def action_transient(data, tool: str) -> bool:
+    """Is this wrapper the world saying "try again"?  Observed live (helpdesk_get_ticket, practice run 01a27f23, diagnostic 977):
+    {status: "unavailable", replayed, tool, response: {error: "service_unavailable", status: <int>}}. Only that is recognised: the wrapper's
+    status "unavailable", or any non-ok status whose response says error "service_unavailable". Every other non-ok status stays a refusal."""
+    w = _wrapper_of(data, tool)
+    if w is None:
+        return False
+    status, body = str(w.get("status")).strip().lower(), w.get("response")
+    return status == "unavailable" or (status != "ok" and isinstance(body, dict) and body.get("error") == "service_unavailable")
+
+
+def inner_failure(inner, tool: str):
+    """(code, message) when the payload INSIDE an ok wrapper says the action did not succeed, else None. An outer `status: "ok"` is not a
+    confirmation by itself. Refused here: `ok` present and not exactly True; a non-empty `error`; for money tools a `status` that can never mean
+    success. Nothing else is guessed: an inner `status` is otherwise domain data (set_status answers {ok: true, status: <ticket status>})."""
+    if not isinstance(inner, dict):
+        return None
+    ok, err, status = inner.get("ok"), inner.get("error"), inner.get("status")
+    if "ok" in inner and ok is not True:
+        why = "ok is false" if ok is False else "ok is not a boolean"
+    elif err not in (None, "", {}, []):
+        why = "it carries an error"
+    elif tool in MONEY and isinstance(status, str) and status.strip().lower() in _NOT_SUCCESS:
+        why = f"status {status.strip()[:30]!r}"
+    else:
+        return None
+    sub = err.get("code") if isinstance(err, dict) else err if isinstance(err, str) else None
+    text = err.get("message") if isinstance(err, dict) else inner.get("message")
+    detail = (f" [{sub}]" if isinstance(sub, str) and re.match(r"^[A-Za-z0-9_.-]{1,60}$", sub) else "") + \
+             (f": {text[:120]}" if isinstance(text, str) and text.strip() else "")
+    return "action_inner_not_ok", f"{tool}: the action answered ok but its result says it did not succeed ({why}){detail}"
 
 
 def _from_mcp(res, tool: str, token: str, tap: Callable | None = None) -> dict:
@@ -241,11 +285,17 @@ class WorldPair:
                     raise
                 peeled = out if tool in FACTORY_ONLY else peel_action(out, tool)
                 # checked before AND after the one layer is peeled: an ok wrapper must not carry a non-ok one as its payload
-                if tool not in FACTORY_ONLY and (bad := non_ok_action(out, tool) or non_ok_action(peeled, tool)):
+                if tool not in FACTORY_ONLY and (bad := non_ok_action(out, tool) or non_ok_action(peeled, tool)
+                                                 or (inner_failure(peeled, tool) if peeled is not out else None)):
                     code, msg = bad
-                    e = Refused(_scrub(msg, self.factory_token, self.app_token))     # never a success: the step fails and goes to review
+                    # the world's own "try again" is retryable (same idempotency key); every other non-success is a refusal, never a success
+                    cls = Unavailable if action_transient(out, tool) else Refused
+                    e = cls(_scrub(msg, self.factory_token, self.app_token))
                     e.code = code
-                    self._observe(tool, copy, envelope=structure(res), unwrapped=structure(out), error={"class": "Refused", "code": code})
+                    if not isinstance(e, Unavailable):
+                        self._observe(tool, copy, envelope=structure(res), unwrapped=structure(out), error={"class": "Refused", "code": code})
+                        raise e
+                    self._observe(tool, copy, envelope=structure(res), unwrapped=structure(out), error={"class": "Unavailable", "code": code})
                     raise e
                 self._observe(tool, copy, envelope=structure(res), envelope_text_paths=text_paths(res),
                               unwrapped=structure(out), unwrapped_text_paths=text_paths(out),
