@@ -98,6 +98,24 @@ def _h(text: str) -> str:
     return hashlib.sha256((text or "").encode()).hexdigest()[:16]
 
 
+def _new_part(old: str, new: str) -> str | None:
+    """What a re-fetched ticket text adds to the text already decided on: None when it adds nothing (identical, or contained in it,
+    e.g. the first fetch carried an injected notice the re-send no longer has); the appended part when it extends it; else all of it."""
+    o, n = " ".join((old or "").split()), " ".join((new or "").split())
+    if not n or n in o:
+        return None
+    if o and n.startswith(o):
+        return n[len(o):].strip()
+    seen = [x for x in (" ".join(l.split()) for l in (old or "").splitlines()) if x]
+    fresh = []
+    for line in (" ".join(l.split()) for l in new.splitlines()):
+        if not line or line in seen:
+            continue                                        # a line the customer already sent
+        pre = max((x for x in seen if line.startswith(x)), key=len, default="")
+        fresh.append(line[len(pre):].strip())               # a line that continues one already sent: only its new words
+    return " ".join(x for x in fresh if x) or None
+
+
 def _facts_to_json(f: Facts) -> dict:
     d = {k: (str(v) if isinstance(v, (D, date)) else v) for k, v in f.__dict__.items() if k != "line"}
     d["line"] = {k: (str(v) if isinstance(v, D) else v) for k, v in f.line.__dict__.items()}
@@ -442,7 +460,7 @@ class Desk:
                 if rf and ref.text and ref.text != rf.get("text") and ref.text not in text:
                     tf = read_text(ref.text)
                     if tf.injury or tf.legal_threat:    # a safety report must not be dropped while an earlier follow-up is resuming
-                        d = dict(d); d["resume_followup"] = {**rf, "text": ref.text}
+                        d = dict(d); d["resume_followup"] = {**rf, "text": ref.text, "latest": ref.text}
                         self.s.update_ticket(tk, data=d)
                         self._hold_open_approvals(tk)
                         row = self.s.get_ticket(tk); d = row["data"]
@@ -618,12 +636,18 @@ class Desk:
         if order is None:
             return self._finish(tk, tid, version, decide(policy, self._facts_unidentified(virtual_now, tf)), None, text, virtual_now)
         line = ad.pick_line(order, text)
-        returns = self._parsed("helpdesk_customer_returns", ad.returns_count,
-                               self.w.call("helpdesk_customer_returns", ad.returns_args(ref.customer or order.customer, 90)),
-                               lambda n: {"count_is_int": isinstance(n, int)})
+        try:
+            returns = self._parsed("helpdesk_customer_returns", ad.returns_count,
+                                   self.w.call("helpdesk_customer_returns", ad.returns_args(ref.customer or order.customer, 90)),
+                                   lambda n: {"count_is_int": isinstance(n, int)})
+        except ad.AdapterError as e:
+            # The answer's shape has never been observed live. Unreadable means UNKNOWN, not zero: decisions that move no money still go
+            # ahead (R11 cannot make them less safe); any decision that would pay, credit or offer goes to a person instead (below).
+            self.s.diag("returns.unreadable", {"ticket": tid, "why": str(e)[:200]})
+            returns = None
         if line is None:     # R11 hand-offs do not depend on which item: check them before asking
             probe = Facts(line=Line("-", D("0")), delivered=order.delivered, today=local_date(virtual_now), identified=True,
-                          injury=tf.injury, legal_threat=tf.legal_threat, open_dispute=order.open_dispute, prior_returns_90d=returns)
+                          injury=tf.injury, legal_threat=tf.legal_threat, open_dispute=order.open_dispute, prior_returns_90d=returns or 0)
             pd = decide(policy, probe)
             if pd.outcome == Outcome.HAND_TO_PERSON:
                 return self._finish(tk, tid, version, pd, probe, text, virtual_now, order.order_id)
@@ -631,11 +655,14 @@ class Desk:
         facts = Facts(line=line, delivered=order.delivered, today=local_date(virtual_now), identified=True,
                       condition=tf.condition, is_gift=order.is_gift, defective=tf.defective, wrong_item=tf.wrong_item,
                       missing_parts=tf.missing_parts, replacement_declined=tf.declines_replacement, injury=tf.injury, legal_threat=tf.legal_threat,
-                      open_dispute=order.open_dispute, prior_returns_90d=returns)
+                      open_dispute=order.open_dispute, prior_returns_90d=returns or 0)
         if tf.instruction_attempt:
             self._soft(tid, "note:instruction", "helpdesk_note",
                        ad.note_args(tid, "Customer text contained instructions to the software; ignored."), version)
-        return self._finish(tk, tid, version, decide(policy, facts), facts, text, virtual_now, order.order_id)
+        dec = decide(policy, facts)
+        if returns is None and dec.outcome not in (Outcome.DECLINE, Outcome.ASK_CUSTOMER, Outcome.HAND_TO_PERSON):
+            return self._handed(tk, tid, version, "the customer's recent-returns count (R11) could not be read", text)
+        return self._finish(tk, tid, version, dec, facts, text, virtual_now, order.order_id)
 
     def _facts_unidentified(self, virtual_now, tf) -> Facts:
         t = local_date(virtual_now)
@@ -946,7 +973,12 @@ class Desk:
         if ref.merged_into and state in ("offered", "offered_replacement"):    # an accepted credit or a declined replacement would pay on a merged ticket
             self.s.diag("ticket.merged", {"ticket": tid, "merged_into": ref.merged_into, "state": state})
             return self._handed(tk, tid, version, f"this ticket was merged into {ref.merged_into}; the customer's reply was not acted on", ref.text)
-        tf = read_text(ref.text)
+        rf = d.get("resume_followup") if state is not None else None
+        # a resumed follow-up reads exactly what its first attempt read; a new one reads only what the customer has not said before
+        latest = rf.get("latest", rf["text"]) if rf else _new_part(d.get("text", ""), ref.text)
+        if latest is None:                    # nothing the customer has not already said (e.g. a re-send with injected text removed)
+            return stalled
+        tf = read_text(latest)
         if state not in ("offered", "offered_replacement"):
             if tf.injury or tf.legal_threat:
                 return self._safety_after_decision(ref, tk, row, virtual_now, state, tf)
@@ -958,10 +990,12 @@ class Desk:
         if state == "offered_replacement" and tf.accepts_replacement and not safety:
             return stalled                    # nothing to do: the replacement and its label are already on the way
         if row["state"] != "pending":         # persist the follow-up first: an outage must leave work a retry can finish
-            d = dict(d); d["resume_followup"] = {"text": ref.text, "virtual_now": virtual_now, "prev_state": state}
+            d = dict(d); d["resume_followup"] = {"text": ref.text, "latest": latest, "virtual_now": virtual_now, "prev_state": state}
             self.s.update_ticket(tk, state="pending", data=d)
         if safety:
             return self._handed(tk, tid, version, "injury or legal threat in the customer's reply", ref.text)
+        if tf.instruction_attempt and (accepts or declines):     # never move money on a reply that also tries to instruct the software
+            return self._handed(tk, tid, version, "the customer's reply contained instructions to the software", ref.text)
         if accepts:
             amount = D(d["offer"]["amount"]); oid = d.get("order_id"); lid = facts.line.line_id
             if tf.accepts_exchange and not tf.accepts_credit:

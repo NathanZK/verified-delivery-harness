@@ -233,7 +233,7 @@ def order_from_response(resp: dict) -> OrderView:
 
 def pick_line(order: OrderView, text: str) -> Line | None:
     """The returned line, or None when it cannot be decided (the desk then asks the customer)."""
-    low = text.lower()
+    low = _KEPT.sub(" ", text.lower())      # "Keeping the pot": a part the customer says they keep is not the part being returned
     cands = list(order.lines)
     if len(cands) > 1:
         named = [l for l in cands if any(w in low for w in _words(l.name)) or any(w in low for p, _ in l.kit_parts for w in _words(p))]
@@ -247,10 +247,15 @@ def pick_line(order: OrderView, text: str) -> Line | None:
     already = (ln.price_paid - ln.remaining) if ln.remaining is not None else ln.already_refunded     # refunds AND credits already given
     if ln.kit_parts:
         hit = [(n, p) for n, p in ln.kit_parts if any(w in low for w in _words(n))]
-        if len(hit) != 1:
+        kept = " ".join(m.group(0) for m in _KEPT.finditer(text.lower()))
+        if len(hit) != 1 or any(w in kept for w in _words(hit[0][0])):       # none, several, or "returning X but keeping X": ask
             return None
         return Line(ln.line_id, ln.price_paid, ln.final_sale, ship, already, hit[0][1], sum(p for _, p in ln.kit_parts))
     return Line(ln.line_id, ln.price_paid, ln.final_sale, ship, already)
+
+
+# A "keep" clause, up to the end of its clause. Only parts named here are dropped; a part named both kept and returned stays ambiguous.
+_KEPT = re.compile(r"\b(?:keep|keeping|kept|i'?ll keep|will keep|hold(?:ing)? on to)\b[^.;!?,]*?(?=[.;!?,]|\bbut\b|$)", re.I)
 
 
 def _words(name: str) -> list[str]:
