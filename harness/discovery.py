@@ -36,6 +36,18 @@ Method:
 Reply with one JSON object only: {"updates":[{"id":"...","kind":"...","text":"...","sources":[...]}],"next":{"action":"ask","persona_id":"...","question":"...","unknown_id":"..."}} or {"updates":[...],"next":{"action":"stop","reason":"...","coverage":[...]}}"""
 
 
+_META = re.compile(r"\b(?:interview\w*|persona|non-?answers?|canned|harness|repeat(?:ed|ing|s)? (?:the |a |its )?(?:same |canned )?(?:answers?|repl(?:y|ies)|responses?|questions?)|did(?: not|n't) (?:provide|answer|give|respond)|(?:not|never) (?:provided|answered))\b", re.I)
+_NEG = re.compile(r"\b(?:no|not|none|never|without|cannot|neither|nor|undefined|unspecified|unknown)\b|n't\b", re.I)
+_STOP = {"that", "this", "with", "from", "have", "will", "what", "when", "then", "than", "they", "their", "there", "which", "should", "would", "about", "each", "into", "also"}
+
+
+_NUMWORD = re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|ninety|hundred|thousand|million|half|dozen)\b", re.I)
+
+
+def _toks(t: str) -> set:
+    return {w for w in re.findall(r"[a-z0-9$%.]+", str(t).casefold()) if len(w) > 3 or any(c.isdigit() for c in w)} - _STOP
+
+
 class _End(Exception):
     def __init__(self, status: str, reason: str, detail: str = ""):
         self.status, self.reason, self.detail = status, reason, detail
@@ -97,8 +109,12 @@ class Discovery:
             raise
         except Exception as e:                                  # a bug or odd model output must not erase what was recorded
             status, reason = "degraded", f"internal_error:{type(e).__name__}"
+        self._revalidate()
         self._persist()
-        return {"status": status, "stop_reason": reason, "questions_used": len(self.turns), "items": self._items_out(),
+        learned = self._informative()
+        if status == "complete" and self.turns and learned == 0:
+            status, reason = "partial", f"no_informative_answers (model said: {reason or 'stopped'})"[:300]
+        return {"status": status, "stop_reason": reason, "questions_used": len(self.turns), "informative_answers": learned, "items": self._items_out(),
                 "coverage": self.coverage, "coverage_note": self.coverage_note, "detail": self.detail,
                 "transcript": [dict(t, n=i + 1) for i, t in enumerate(self.turns)]}
 
@@ -154,6 +170,14 @@ class Discovery:
 
     def _items_out(self) -> list:
         out = [dict(i) for i in self.items.values()]
+        by: dict = {}
+        for n, t in enumerate(self.turns, 1):
+            by.setdefault(t.get("unknown_id"), []).append(n)
+        asked = {u for u, ns in by.items() if all(self._uninformative(n) for n in ns)}      # every question about it got no usable answer
+        flagged = {c.get("item_id") for c in (self.coverage or []) if c.get("status") == "unresolved"}
+        for i in out:        # a guess about something we asked and never got a usable answer for is still unknown; coverage and ledger must agree
+            if i["kind"] == "assumption" and (i["id"] in asked or i["id"] in flagged):
+                i.update(kind="unresolved", note=i.get("note") or "default guess: asked, no usable answer")
         for uid, cid, n in self._pending():
             for i in out:
                 if i["id"] == uid and not i.get("note"):
@@ -252,11 +276,18 @@ class Discovery:
                 continue
             srcs = [{"ref": r, "quote": s["quote"].strip()[:300]} for s in (u.get("sources") if isinstance(u.get("sources"), list) else []) if (r := self._ref(s))]
             note = ""
+            if kind == "confirmed" and srcs:
+                if self._meta(text):
+                    continue                                    # a remark about the interview is not a requirement: never recorded as one
+                kind, note = self._judge(text, srcs) or (kind, note)
             if kind == "confirmed" and not srcs:
                 kind, note = "assumption", "claimed confirmed, but no quote was found in the brief or a recorded answer"
             elif kind == "conflict" and len({s["ref"] for s in srcs}) < 2:
                 kind, note = "unresolved", "claimed conflict, but two different sources were not verified"
             old = self.items.get(iid)
+            if old and note and kind in ("unresolved", "assumption") and old["kind"] in ("unresolved", "assumption"):
+                old.setdefault("note", note)                    # a rejected claim never rewrites the open item it was about
+                continue
             newest = lambda ss: max([int(s["ref"][1:]) for s in ss if s["ref"] != "brief"] or [0])
             if old and ((old["kind"] == "confirmed" and kind != "conflict") or (old["kind"] == "conflict" and kind not in ("conflict", "confirmed"))
                         or (old["kind"] == "conflict" and kind == "confirmed" and newest(srcs) <= newest(old["sources"]))):
@@ -273,6 +304,45 @@ class Discovery:
                         del self.items[rid]
                 if sup:
                     self.items[iid]["supersedes"] = sup
+
+    @staticmethod
+    def _meta(text: str) -> bool:
+        return bool(_META.search(text))
+
+    def _judge(self, text: str, srcs: list):
+        """(kind, note) when a cited quote does not itself support the claim, else None. A quote that merely exists proves nothing:
+        a negative claim needs a negative quote, every number in the claim must be in the quote, most of its content words must be, and
+        an answer that is empty or was given verbatim to a different question says nothing."""
+        quote = " ".join(s["quote"] for s in srcs)
+        if _NEG.search(text) and not _NEG.search(quote):
+            return "unresolved", "claimed a negative, but the quote does not say so; missing information is not a confirmation"
+        mine, theirs = _toks(text), {w[:5] for w in _toks(quote)}
+        nums = {w for w in mine if any(c.isdigit() for c in w)} - _toks(quote)
+        if (nums and not _NUMWORD.search(quote)) or (mine - nums and sum(w[:5] in theirs for w in mine - nums) / len(mine - nums) < 0.5):
+            return "assumption", "claimed confirmed, but the quote does not support the claim"
+        answers = [int(s["ref"][1:]) for s in srcs if s["ref"] != "brief"]
+        if answers and len(answers) == len(srcs) and all(self._uninformative(n) for n in answers):
+            return "assumption", "claimed confirmed, but the cited answer is empty or was given verbatim to another question"
+        return None
+
+    def _uninformative(self, n: int) -> bool:
+        """Answer n is empty, or its text is identical to the answer to a different question (a canned reply)."""
+        t = self.turns[n - 1]
+        a = _norm(t.get("answer") or "")
+        return not a or any(o is not t and _norm(o.get("answer") or "") == a and _norm(o["question"]) != _norm(t["question"]) for o in self.turns)
+
+    def _informative(self) -> int:
+        return sum(1 for n in range(1, len(self.turns) + 1) if not self._uninformative(n))
+
+    def _revalidate(self):
+        """After the last answer: a confirmed item whose only evidence is a now-known canned answer goes back to an assumption, and the open
+        items it had closed are reopened."""
+        for i in list(self.items.values()):
+            refs = [int(x["ref"][1:]) for x in i.get("sources", []) if x["ref"] != "brief"]
+            if i["kind"] == "confirmed" and refs and len(refs) == len(i["sources"]) and all(self._uninformative(n) for n in refs):
+                i.update(kind="assumption", sources=[], note="its only evidence is an empty or repeated answer")
+                for sup in i.pop("supersedes", []):
+                    self.items.setdefault(sup["id"], {"id": sup["id"], "kind": "unresolved", "text": sup["text"], "sources": []})
 
     # ---- the one world effect ------------------------------------------------------------------------
     def _ask(self, d: dict):
