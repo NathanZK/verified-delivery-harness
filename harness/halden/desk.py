@@ -196,12 +196,26 @@ class Desk:
         # refund or credit) confirms nothing at all is never recorded as done, and so never reaches a customer as "refunded".
         bad = inner_failure(resp, tool) if tool in MONEY and isinstance(resp, dict) else None
         if bad is None and tool in ("payments_refund", "payments_credit") and not resp:
-            bad = ("action_empty", f"{tool}: the answer confirmed nothing")
+            resp = self._confirm_empty(sk, row, tool, action, order_id)       # ambiguous, not a refusal: the money may have moved
         if bad is not None:
             self.s.mark_step(sk, "FAILED", response=json.dumps({"refused": bad[1][:200]}))
             raise NeedsReview(f"{action} refused: {bad[1]}")
         self.s.mark_step(sk, "DONE", response=json.dumps(resp, default=str))
         return resp
+
+    def _confirm_empty(self, sk, row, tool, action, order_id):
+        """A refund or credit answered ok with nothing in it. That is not a refusal: it may well have executed. A refund is read back (the order's
+        refunded amount against what was intended); anything the read-back cannot confirm stays NEEDS_REVIEW (never retried, never told to the
+        customer) with wording that says it may have happened, so nobody repeats it by hand."""
+        detail = "a credit cannot be read back"
+        if tool == "payments_refund":
+            delta = self._refunded(order_id, row["line"]) - D(row["refunded_before"] or "0")
+            if delta == D(row["amount"]):
+                return {"recovered": "read-back confirms the refund", "amount": str(delta)}
+            detail = f"the order shows {delta} refunded against {row['amount']} intended"
+        self.s.mark_step(sk, "NEEDS_REVIEW")
+        raise NeedsReview(f"{action} unconfirmed: the answer confirmed nothing and {detail}; it may have executed, so check the order's "
+                          "refunded and credited amounts before acting")
 
     def _recover(self, sk, row, tool, args, key, order_id):
         """The world may or may not have executed the call. Establish the facts before any resend."""
@@ -929,6 +943,9 @@ class Desk:
             return self._process_new(ref, tk, version, d.get("virtual_now") or ref.opened or virtual_now,
                                      (d.get("text", "") + "\n" + ref.text).strip())
         stalled = Result(d.get("status", "handled"), d.get("summary", "Awaiting the customer or an approval."), version)
+        if ref.merged_into and state in ("offered", "offered_replacement"):    # an accepted credit or a declined replacement would pay on a merged ticket
+            self.s.diag("ticket.merged", {"ticket": tid, "merged_into": ref.merged_into, "state": state})
+            return self._handed(tk, tid, version, f"this ticket was merged into {ref.merged_into}; the customer's reply was not acted on", ref.text)
         tf = read_text(ref.text)
         if state not in ("offered", "offered_replacement"):
             if tf.injury or tf.legal_threat:

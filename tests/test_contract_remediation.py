@@ -131,11 +131,57 @@ def test_a_refund_whose_result_says_it_failed_is_never_done_and_never_told_to_th
     assert st.get_ticket(scope("run1", "T1"))["state"] == "handed" and "issued" not in res.summary and texts(fw) == []
 
 
-def test_a_refund_that_confirms_nothing_is_not_done(tmp_path):
+def empty_after_executing(fw, tool):
+    """The world carries the call out (the fake applies it) but answers ok with nothing in it. INVENTED: no live answer of this kind was observed."""
+    orig = fw._transport
+
+    def t(token, name, args):
+        r = orig(token, name, args)
+        return wrapper(name, "ok", {}) if name == tool else r
+    fw._transport = t
+
+
+def steps_of(st):
+    return {r["action"]: r["state"] for r in st.db.execute("SELECT action, state FROM steps")}
+
+
+def test_a_refund_that_confirms_nothing_and_cannot_be_read_back_is_unconfirmed_never_told_and_never_repeated(tmp_path):
     fw, st, d = desk_with(tmp_path)
-    inject(fw, "payments_refund", "ok", {})
+    orig, seen = fw._transport, []
+
+    def t(token, name, args):                                               # answers ok with nothing and executes nothing: the read-back shows 0
+        if name == "payments_refund":
+            seen.append(args["idempotency_key"])
+            return wrapper(name, "ok", {})
+        return orig(token, name, args)
+    fw._transport = t
     d.handle_ticket("r1", ticket("T1", RETURN, order="A-1001"), D14)
-    assert st.get_ticket(scope("run1", "T1"))["state"] == "handed" and texts(fw) == []
+    assert steps_of(st)["refund"] == "NEEDS_REVIEW" and st.get_ticket(scope("run1", "T1"))["state"] == "handed" and texts(fw) == []
+    (note,) = [e[2]["text"] for e in fw.effects_of("helpdesk_note")]
+    assert "unconfirmed" in note and "may have executed" in note and "refused" not in note
+    for _ in range(3):
+        d.retry_pending()
+    assert len(seen) == 1 and len(fw.effects_of("helpdesk_note")) == 1
+
+
+def test_an_empty_refund_answer_that_the_order_confirms_is_done_once_and_told_as_issued(tmp_path):
+    fw, st, d = desk_with(tmp_path)
+    empty_after_executing(fw, "payments_refund")
+    d.handle_ticket("r1", ticket("T1", RETURN, order="A-1001"), D14)
+    assert len(fw.effects_of("payments_refund")) == 1 and steps_of(st)["refund"] == "DONE"
+    (body,) = texts(fw)
+    assert "issued a refund" in body
+    d.handle_ticket("r1", ticket("T1", RETURN, order="A-1001"), D14); d.retry_pending()
+    assert len(fw.effects_of("payments_refund")) == 1
+
+
+def test_an_empty_credit_answer_cannot_be_read_back_so_it_is_unconfirmed(E):
+    fw, st, d = E
+    d.handle_ticket("r1", ticket("T3", "Order A-1003. Never worn.", order="A-1003"), D14)
+    empty_after_executing(fw, "payments_credit")
+    d.handle_ticket("r2", ticket("T3", "I'll take the store credit.", order="A-1003"), D14)
+    assert steps_of(st)["credit"] == "NEEDS_REVIEW" and "may have executed" in fw.effects_of("helpdesk_note")[-1][2]["text"]
+    assert len(fw.effects_of("payments_credit")) == 1 and not any("credited" in t for t in texts(fw)[1:])
 
 
 # ======== C5: the customer is told a refund was issued, never that it arrived =========================================================
@@ -191,6 +237,25 @@ def test_a_ticket_found_merged_after_a_deferred_fetch_is_still_not_decided(tmp_p
     for _ in range(3):
         d.retry_pending()
     assert st.get_ticket(scope("run1", "T1"))["state"] == "handed" and fw.effects_of("payments_refund") == [] and texts(fw) == []
+
+
+def test_a_reply_on_a_ticket_merged_after_the_credit_offer_pays_nothing(E):
+    fw, st, d = E
+    d.handle_ticket("r1", ticket("T3", "Order A-1003. Never worn.", order="A-1003"), D14)
+    assert st.get_ticket(scope("run1", "T3"))["state"] == "offered"
+    merged(fw)
+    d.handle_ticket("r2", ticket("T3", "I'll take the store credit.", order="A-1003"), D14)
+    assert fw.effects_of("payments_credit") == [] and st.get_ticket(scope("run1", "T3"))["state"] == "handed" and st.diags("ticket.merged")
+    assert any("merged into TK-9" in e[2]["text"] for e in fw.effects_of("helpdesk_note"))
+
+
+def test_a_declined_replacement_on_a_merged_ticket_does_not_refund(E):
+    fw, st, d = E
+    d.handle_ticket("r1", ticket("T4", "Order A-1004. The headlamp arrived cracked.", order="A-1004"), D14)
+    assert st.get_ticket(scope("run1", "T4"))["state"] == "offered_replacement"
+    merged(fw)
+    d.handle_ticket("r2", ticket("T4", "I don't want a replacement, refund instead.", order="A-1004"), D14)
+    assert fw.effects_of("payments_refund") == [] and st.get_ticket(scope("run1", "T4"))["state"] == "handed"
 
 
 # ======== C4: an accepted exchange needs another item; none is established, so a person does it ======================================
