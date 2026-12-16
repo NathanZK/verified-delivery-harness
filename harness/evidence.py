@@ -34,6 +34,11 @@ class Evidence:
         with self._lock, open(self._path("conversations", f"{order_id}.md"), "w") as f:
             f.write("\n".join(lines) + "\n")
 
+    def requirements(self, order_id, result: dict):
+        """The discovery result as data for the coding stage: items carry kind (confirmed|assumption|unresolved|conflict), sources and quotes."""
+        with self._lock, open(self._path("requirements", f"{order_id}.json"), "w") as f:
+            json.dump(result, f, indent=1, ensure_ascii=False, default=str)
+
     def mold(self, name, text):
         with self._lock, open(self._path("mold", f"{name}.md"), "w") as f:
             f.write(text)

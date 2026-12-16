@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import json
 import queue
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 
 from harness.config import Config
+from harness.discovery import Discovery, render as render_discovery
+from harness.model import model_from_env
 from harness.evidence import Evidence
 from harness.release import served_commit
 from harness.store import Store, scope
@@ -18,8 +21,11 @@ from harness.shape import signature
 from harness.world import FACTORY_ONLY, OBSERVED, Transient, Uncertain, WorldPair, _scrub
 
 ACTIVE = "active_run"
+INTERVIEW_NOTE = ("\n\n---\n## Interview result\nThe hand-written sections above predate the interview and are NOT updated by it (including any 'nothing confirmed' line). "
+                  "Where they disagree, the interview's Confirmed items (quoted sources) win; its Assumptions and Unresolved items are defaults, not requirements. "
+                  "Nothing below changes a policy rule on its own.\n\n")
 SYNTHETIC_NOTE = "synthetic world (Check contract): no background work"
-IN_PROGRESS = ("queued", "building", "deploying")
+IN_PROGRESS = ("queued", "discovering", "building", "deploying")
 
 
 class Superseded(Exception):
@@ -47,8 +53,10 @@ class RunWorld:
 
 
 class Core:
-    def __init__(self, cfg: Config, store: Store, product, world_factory=None, commit_fn=None, evidence: Evidence | None = None):
+    def __init__(self, cfg: Config, store: Store, product, world_factory=None, commit_fn=None, evidence: Evidence | None = None, model=None):
         self.cfg, self.s, self.product = cfg, store, product
+        self.discovery_sleep = time.sleep                 # waits between model retries; tests replace it
+        self.model = model                              # discovery's text model; None -> built from the environment when DISCOVERY=1
         self._shapes_seen: dict[str, set] = {}
         self._schemas_requested = False
         self.world_factory = world_factory or (lambda w: WorldPair(w["mcp_url"], w["factory_token"], w["app_token"], observer=self._observe_world))
@@ -272,8 +280,12 @@ class Core:
             if not self._set(order_id, state, stage, note, release, run_id=run_id):
                 raise Superseded(f"order {order_id} is no longer this run's")
         try:
-            step("building", "build", "answering from the brief; no interview this week")
-            self.ev.mold(self.product.name.split()[0].lower(), self.product.mold({}))
+            found = None
+            if self.cfg.discovery:
+                step("discovering", "discover", "asking the client's people")
+                found = self._discover(order_id, run_id)
+            step("building", "build", "answering from the brief; no interview this week" if found is None else f"discovery {found['status']}: {found['questions_used']} questions")
+            self.ev.mold(self.product.name.split()[0].lower(), self.product.mold({}) + (INTERVIEW_NOTE + render_discovery(found) if found else ""))
             step("deploying", "release")
             relay = self.cfg.transport == "relay"
             if not relay and not self.cfg.public_base_url.startswith("https://"):   # a relative webhook_url would silently never be called
@@ -302,6 +314,55 @@ class Core:
             err = self._scrubbed(f"{type(e).__name__}: {e}", run_id)
             self.s.diag("pipeline.failed", {"order": order_id, "run": run_id, "err": err[:300]})
             self._set(order_id, "failed", "error", err[:200], run_id=run_id)
+
+    def _discover(self, order_id, run_id) -> dict:
+        """Adaptive discovery (harness/discovery.py). Never raises into the pipeline except Superseded: any failure leaves a degraded result and the
+        order continues from the brief. The model gets no tools; the only world effects are `view` (read) and `ask_person` through this method."""
+        key = f"discovery:{run_id}:{order_id}"             # per run: a reused order id never inherits another run's findings
+        def done(res):
+            self._own(order_id, run_id)                   # a superseded run's thread writes no evidence over the new run's
+            self.s.kv_set(key, {"items": res["items"], "turns": [{k: v for k, v in t.items() if k != "n"} for t in res["transcript"]], "done": res})
+            try:
+                fname = re.sub(r"[^A-Za-z0-9._-]", "_", order_id)[:100].lstrip(".") or "order"
+                self.ev.conversation(fname, render_discovery(res).split("\n"))
+                self.ev.requirements(fname, res)
+                self.s.diag("discovery.result", {"order": order_id, "status": res["status"], "reason": res["stop_reason"], "questions": res["questions_used"]})
+            except OSError:
+                pass                                      # a file that cannot be written never fails the order
+            return res
+        empty = {"items": [], "transcript": [], "questions_used": 0}
+        saved = None
+        try:
+            saved = self.s.kv_get(key) or {}
+            if saved.get("done"):
+                return saved["done"]                      # a resumed order never asks again
+            model = self.model or model_from_env()
+            if model is None:
+                return done({**empty, "status": "skipped", "stop_reason": "no model configured (GEMINI_API_KEY)"})
+            w = RunWorld(self, run_id)
+            view = w.call("view", {}, copy="practice")
+            personas = [p for p in (view.get("personas") or view.get("people") or []) if isinstance(p, dict) and isinstance(p.get("id"), str) and re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,99}", p["id"])]
+            personas = [{**p, "name": p.get("name") or p.get("display_name")} for p in personas]
+            if not personas:
+                return done({**empty, "status": "skipped", "stop_reason": "the world listed no people to ask"})
+            brief = "\n\n".join(x for x in (((self.s.get_order(order_id) or {}).get("payload") or {}).get("request_text"), view.get("brief")) if isinstance(x, str) and x)
+
+            def ask(persona_id, question):
+                pair = self.world(run_id)
+                pair.max_retries = 0                      # never resend a question: a timeout is recorded as unknown, not repeated
+                out = pair.call("ask_person", {"persona_id": persona_id, "question": question}, copy="practice")
+                if not isinstance(out.get("reply"), str) or not out["reply"].strip():
+                    raise ValueError("ask_person answered without a reply")
+                return out["reply"]
+            res = Discovery(model, ask, brief, personas, self.cfg.discovery_max_questions, self.cfg.discovery_deadline_s,
+                            state=saved, save=lambda st: self.s.kv_set(key, st),
+                            check=lambda: self._own(order_id, run_id), passthrough=(Superseded,), sleep=self.discovery_sleep).run()
+            return done(res)
+        except Superseded:
+            raise
+        except Exception as e:                            # e.g. `view` unreadable: the build still goes ahead from the brief
+            kept = {"items": (saved or {}).get("items", []), "transcript": [dict(t, n=i + 1) for i, t in enumerate((saved or {}).get("turns", []))]}
+            return done({**kept, "questions_used": len(kept["transcript"]), "status": "degraded", "stop_reason": f"discovery_error:{type(e).__name__}"})
 
     # ---- change order -------------------------------------------------------------------------
     def _start_change(self, order_id, run_id, product_id, a):
