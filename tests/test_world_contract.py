@@ -196,9 +196,9 @@ def test_a_refund_beyond_line_and_shipping_goes_to_a_person_not_to_the_world(E):
 # ======================== credit customer, exchange sku ===================================================
 def test_credit_goes_to_the_ticket_customer_for_a_gift_and_carries_a_reason(E):
     fw, st, d = E
-    d.handle_ticket("r1", ticket("T7", "A gift, not used, does not fit.", order="A-1007", email="friend@x.com"), D14)
+    d.handle_ticket("r1", ticket("T7", "A gift, not used, does not fit.", order="A-1007", customer="cust-friend"), D14)
     (cr,) = sent(fw, "payments_credit")
-    assert cr["customer"] == "friend@x.com" and cr["amount"] == 8200 and cr["reason"] and cr["line_id"] == "L1"
+    assert cr["customer"] == "cust-friend" and cr["amount"] == 8200 and cr["reason"] and cr["line_id"] == "L1"
 
 
 def test_credit_goes_to_the_orders_customer_id_when_it_has_one(E):
@@ -214,12 +214,10 @@ def _reply(fw, tid, text, order):
     return {"ticket_id": tid, "order_id": order}
 
 
-def test_exchange_sends_the_order_lines_sku(E):
-    fw, st, d = E
-    d.handle_ticket("r1", ticket("T3", "Order A-1003. Unused.", order="A-1003"), D14)
-    d.handle_ticket("r2", _reply(fw, "T3", "I would like an exchange please.", "A-1003"), D14)
-    (ex,) = sent(fw, "payments_exchange")
-    assert set(ex) == {"order_id", "line_id", "sku", "idempotency_key"} and ex["sku"] == fw.orders["A-1003"]["lines"][0]["sku"]
+def test_exchange_arguments_follow_the_schema_when_a_target_sku_is_given():
+    assert ad.exchange_args("A-1", "L1", "SKU-NEW") == {"order_id": "A-1", "line_id": "L1", "sku": "SKU-NEW"}
+    with pytest.raises(ad.AdapterError):
+        ad.exchange_args("A-1", "L1", None)
 
 
 def test_exchange_with_no_sku_on_the_line_goes_to_a_person(E):
