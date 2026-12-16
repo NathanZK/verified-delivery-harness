@@ -132,11 +132,31 @@ class OrderView:
     shipping_refunded: D = D("0")        # already refunded on the shipping line (line_id SHIP)
 
 
+def _lines(o: dict) -> list:
+    """The order's lines as a list of objects. The world answers with an OBJECT keyed by line (recorded, practice run 01a27f23); a list is still
+    accepted. A line's own `line_id` (or `id`) wins; the key is used only when the line carries neither. Anything else is refused, never skipped or defaulted."""
+    raw = dig(o, "lines", "items", default=[])
+    if isinstance(raw, dict):
+        items = [ln if not isinstance(ln, dict) or ln.get("line_id") is not None or ln.get("id") is not None else {**ln, "line_id": k} for k, ln in raw.items()]
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        raise AdapterError("order lines are neither a list nor an object")
+    if not all(isinstance(ln, dict) for ln in items):
+        raise AdapterError("an order line is not an object")
+    ids = [str(dig(ln, "line_id", "id", "sku", default="")) for ln in items]
+    if len(set(ids)) != len(ids):
+        raise AdapterError("two order lines share one line id")
+    return items
+
+
 def _kit_parts(ln: dict) -> list:
     """The kit's parts with their list prices. The key is not documented, so any list of objects carrying a list price counts;
     a priced part we cannot read raises AdapterError (the caller escalates) rather than leaving a kit looking like a plain line."""
     named = dig(ln, "kit_parts", "parts", "kit", "components", default=None)
     if isinstance(named, list):
+        if not all(isinstance(p, dict) for p in named):
+            raise AdapterError("a kit part is not an object")
         return named
     found = [v for v in ln.values() if isinstance(v, list) and v and all(isinstance(x, dict) and ("list_price" in x or "price" in x) for x in v)]
     if len(found) > 1:
@@ -171,7 +191,7 @@ def order_from_response(resp: dict) -> OrderView:
     if delivered is None:
         raise AdapterError("order has no delivery date")
     lines, ship_line = [], None
-    for ln in dig(o, "lines", "items", default=[]) or []:
+    for ln in _lines(o):
         if _is_ship(ln):                      # the shipping line is a refundable line of its own, not a product
             ship_line = ln
             continue
