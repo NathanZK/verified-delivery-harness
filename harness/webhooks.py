@@ -1,4 +1,4 @@
-"""Standard Webhooks signing and verification. Reusable: knows nothing about Halden."""
+"""Standard Webhooks signing and verification. Reusable: knows nothing about any client."""
 from __future__ import annotations
 
 import base64

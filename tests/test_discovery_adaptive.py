@@ -14,12 +14,12 @@ import pytest
 from harness.config import Config
 from harness.core import Core
 from harness.discovery import ANSWER_CAP, MAX_QUESTION, SYSTEM, WORLD_CAP, Discovery, render
-from harness.halden.product import HaldenProduct
+from tests.support import ChargeProduct
 from harness.model import GeminiModel, ModelError, model_from_env
 from harness.store import Store
 from harness.world import Refused, Transient
-from tests.fakes import FakeWorld, line
-from tests.test_pipeline_interim import Env, REAL
+from tests.fakes import FakeWorld
+from tests.test_core_lifecycle import Env, REAL
 
 PEOPLE = [{"id": "p-fin", "name": "Fin", "role": "finance-lead"}, {"id": "p-ops", "name": "Ops", "role": "head-of-operations"},
           {"id": "p-it", "name": "It", "role": "it-engineer"}]
@@ -401,7 +401,6 @@ def test_model_from_env_uses_the_environment_and_has_no_key_by_default():
 class DEnv(Env):
     def __init__(self, tmp_path, model, discovery=True, **cfgkw):
         self.fw = FakeWorld()
-        self.fw.add_order("A-1001", "e1@x.com", "2025-12-01", [line("L1", "Rain jacket", 18000)])
         self.cfg = Config(db_path=str(tmp_path / "h.db"), evidence_dir=str(tmp_path / "ev"), repo_url="https://github.com/x/y",
                           public_base_url="https://harness.example", transport="relay", deliver_budget_s=5, retry_base_s=0.01, change_deadline_s=4,
                           discovery=discovery, **cfgkw)
@@ -409,7 +408,7 @@ class DEnv(Env):
         self.factory_calls = []
         self.states = []
         self.fw.on_factory = lambda tool, a: self.states.append((tool, self.core.order_status("o1")["state"]))
-        self.core = Core(self.cfg, self.store, HaldenProduct(), world_factory=self._factory, commit_fn=lambda: "abc1234", model=model)
+        self.core = Core(self.cfg, self.store, ChargeProduct(), world_factory=self._factory, commit_fn=lambda: "abc1234", model=model)
 
 
 def two_question_model():
@@ -435,7 +434,7 @@ def test_discovery_runs_inside_the_order_lifecycle_and_lands_in_the_mold_and_con
     assert [(a[2]["persona_id"], a[2]["question"]) for a in asks] == [("tomas", "What is the limit?")]
     assert env.fw.calls[0][1] == "view" and [c[1] for c in env.fw.calls].count("mark_build_complete") == 1
     conv = (tmp_path / "ev" / "conversations" / "o1.md").read_text()
-    mold = (tmp_path / "ev" / "mold" / "halden.md").read_text()
+    mold = (tmp_path / "ev" / "mold" / "charge.md").read_text()
     assert "What is the limit?" in conv and "answer from tomas" in conv and "## Confirmed" in mold and "Discovery (complete: done; 1 questions)" in mold
     assert env.core.model.prompts[0]["brief"] == "Build a desk. Refunds need sign-off."
     assert env.store.diags("discovery.result")[0]["status"] == "complete"
@@ -584,7 +583,7 @@ def test_an_order_caught_mid_discovery_by_a_restart_is_resumed_and_does_not_rese
     store.kv_set(key, {"items": [unk("u")], "turns": [{"persona_id": "tomas", "question": "lost?", "unknown_id": "u", "answer": None, "error": None}]})
     env2 = DEnv.__new__(DEnv)
     env2.__dict__.update(env.__dict__)
-    env2.core = Core(env.cfg, store, HaldenProduct(), world_factory=env._factory, commit_fn=lambda: "abc1234", model=Model(lambda p: {"updates": [], "next": stop("fine")}))
+    env2.core = Core(env.cfg, store, ChargeProduct(), world_factory=env._factory, commit_fn=lambda: "abc1234", model=Model(lambda p: {"updates": [], "next": stop("fine")}))
     env2.wait("o1", "live")
     assert not [e for e in env.fw.effects_of("ask_person") if e[2]["question"] == "lost?"]       # the fixed fallback may ask; the lost question never
     assert "interrupted" in store.kv_get(key)["done"]["transcript"][0]["error"]
@@ -689,7 +688,6 @@ def test_a_hostile_order_id_cannot_write_outside_the_evidence_folder_and_a_bad_f
     env.fw.people = [{"id": "tomas", "name": "T"}]
     env.order("../../ESCAPED", "run1"); env.wait("../../ESCAPED", "failed")      # the world rejects the id later; discovery ran first
     assert not (tmp_path.parent / "ESCAPED.md").exists() and any((tmp_path / "ev" / "conversations").iterdir())
-    env.fw.add_order("A-1", "e@x.com", "2025-12-01", [line("L1", "x", 100)])
     (tmp_path / "ev" / "conversations" / "o9.md").mkdir()                              # writing this file will fail
     env.order("o9", "run9"); assert env.wait("o9", "live")["state"] == "live"
 
@@ -745,7 +743,7 @@ def test_the_coding_stage_gets_a_machine_readable_result_and_an_unambiguous_mold
     data = json.loads((tmp_path / "ev" / "requirements" / "o1.json").read_text())
     assert data["status"] == "complete" and {i["kind"] for i in data["items"]} == {"confirmed"} and data["items"][0]["sources"][0]["ref"] == "a1"
     assert data["transcript"][0]["persona_id"] == "tomas" and data["transcript"][0]["answer"] == "answer from tomas"
-    mold = (tmp_path / "ev" / "mold" / "halden.md").read_text()
+    mold = (tmp_path / "ev" / "mold" / "charge.md").read_text()
     assert "## Interview result" in mold and "predate the interview" in mold and "defaults, not requirements" in mold
     assert mold.index("nothing confirmed beyond the brief") < mold.index("## Interview result") < mold.index("## Confirmed\n")
 

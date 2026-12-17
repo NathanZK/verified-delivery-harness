@@ -1,4 +1,4 @@
-"""Task D: synthetic world guard, relay release, discovery, boundary, practice verification, change handling."""
+"""Core lifecycle: synthetic world guard, relay release shape, change orders. Product-neutral (tests/support.py)."""
 import json
 import time
 
@@ -6,14 +6,10 @@ import pytest
 
 from harness.config import Config
 from harness.core import Core
-from harness.halden.policy import decide, policy_v2, V1
-from harness.halden.product import HaldenProduct, classify_boundary
 from harness.store import Store
-from tests.fakes import FakeWorld, line
-from tests.test_policy import facts
+from tests.fakes import FakeWorld
+from tests.support import CHANGE, ChargeProduct
 
-CHANGE = ("Holiday policy: 45 days for orders delivered Nov 15 - Dec 31, a 10% bonus on late store credit, "
-          "and the approval limit drops to $150.")
 REAL = {"mcp_url": "https://world/mcp", "factory_token": "F", "app_token": "A", "webhook_secret": "s"}
 SYN = {"mcp_url": "synthetic://check", "factory_token": "F", "app_token": "A", "webhook_secret": "s2"}
 
@@ -21,13 +17,12 @@ SYN = {"mcp_url": "synthetic://check", "factory_token": "F", "app_token": "A", "
 class Env:
     def __init__(self, tmp_path, transport="relay", fw=None):
         self.fw = fw or FakeWorld()
-        self.fw.add_order("A-1001", "e1@x.com", "2025-12-01", [line("L1", "Rain jacket", 18000)])
         self.cfg = Config(db_path=str(tmp_path / "h.db"), evidence_dir=str(tmp_path / "ev"), repo_url="https://github.com/x/y",
                           public_base_url="https://harness.example", transport=transport, deliver_budget_s=5,
                           retry_base_s=0.01, change_deadline_s=4)
         self.store = Store(self.cfg.db_path)
         self.factory_calls = []
-        self.core = Core(self.cfg, self.store, HaldenProduct(), world_factory=self._factory, commit_fn=lambda: "abc1234")
+        self.core = Core(self.cfg, self.store, ChargeProduct(), world_factory=self._factory, commit_fn=lambda: "abc1234")
 
     def _factory(self, w):
         self.factory_calls.append(w["mcp_url"])
@@ -35,8 +30,8 @@ class Env:
         return self.fw.pair()
 
     def order(self, oid, run, kind="new_product", world=REAL, **kw):
-        a = dict(order_id=oid, run_id=run, kind=kind, product_id=kw.pop("product_id", "P-" + run), client_name="Halden Trail",
-                 request_text="refund desk", world=world, virtual_now="2025-12-14T08:00:00Z")
+        a = dict(order_id=oid, run_id=run, kind=kind, product_id=kw.pop("product_id", "P-" + run), client_name="Client",
+                 request_text="charge desk", world=world, virtual_now="2025-12-14T08:00:00Z")
         a.update(kw)
         return self.core.submit_order(a)
 
@@ -79,16 +74,15 @@ def test_synthetic_new_product_does_no_work_and_leaves_the_real_run_alone(env):
         env.core.world("runS")
     # idempotent resubmit, and the real run still serves
     assert env.order("s1", "runS", world=SYN, product_id="P-S")["product_id"] == "P-S"
-    env.fw.tickets["T1"] = {"text": "Order A-1001. Unused.", "order": "A-1001"}
-    out = env.core.deliver({"request_id": "d1", "product_id": "P-run1", "kind": "ticket.created", "virtual_now": "2025-12-14T09:00:00Z",
-                            "payload": {"ticket_id": "T1", "order_id": "A-1001"}})
+    out = env.core.deliver({"request_id": "d1", "product_id": "P-run1", "kind": "work.created", "virtual_now": "2025-12-14T09:00:00Z",
+                            "payload": {"account": "acct1"}})
     assert out["status"] in ("handled", "deferred")
-    rej = env.core.deliver({"request_id": "d2", "product_id": "P-S", "kind": "ticket.created", "virtual_now": "2025-12-14T09:00:00Z",
-                            "payload": {"ticket_id": "T1"}})
+    rej = env.core.deliver({"request_id": "d2", "product_id": "P-S", "kind": "work.created", "virtual_now": "2025-12-14T09:00:00Z",
+                            "payload": {"account": "acct1"}})
     assert rej["status"] == "rejected" and "No product is registered" in rej["summary"]
 
 
-def test_synthetic_change_order_is_queued_and_makes_no_policy_or_world_change(env):
+def test_synthetic_change_order_is_queued_and_makes_no_schedule_or_world_change(env):
     env.live("o1", "run1")
     n = len(env.fw.calls)
     env.order("s1", "runS", world=SYN, product_id="P-S")
@@ -139,51 +133,13 @@ def test_https_release_keeps_webhook_url_and_gate(tmp_path):
     assert g.wait("o1", "failed")["note"].startswith("RuntimeError")
 
 
-# ---- 3. discovery -------------------------------------------------------------------------------
-@pytest.mark.parametrize("text,want", [
-    ("Exactly equal to the limit does not need approval; only amounts strictly above.", "strict"),
-    ("Only above $150 needs approval.", "strict"),
-    ("Yes, a refund of exactly $150.00 needs approval. At or above the limit.", "inclusive"),
-    ("$150 or more goes to approval, inclusive of the limit.", "inclusive"),
-    ("It depends on the day.", "unresolved"),
-    ("Exactly equal does not need approval, but $150 or more goes to approval.", "unresolved"),
-])
-def test_boundary_classifier(text, want):
-    assert classify_boundary(text) == want
-
-
-# ---- 4. the $150 boundary -----------------------------------------------------------------------
-def test_policy_boundaries():
-    assert not decide(V1, facts("258")).needs_approval and decide(V1, facts("258.01")).needs_approval
-    assert not decide(policy_v2(2025), facts("158")).needs_approval and decide(policy_v2(2025), facts("158.01")).needs_approval
-    assert decide(policy_v2(2025, inclusive=True), facts("158")).needs_approval
-
-
-def v2(env, run="run1"):
-    return env.core.desk(run).policy("2")
-
-
-def change(env, oid="c1"):
-    env.order(oid, "run1", kind="change", product_id="P-run1", request_text=CHANGE, virtual_now="2025-12-14T10:00:00Z")
-    return env.wait(oid, "live")
-
-
-def test_v2_is_strict_by_default(env):
-    env.live(); change(env)
-    assert env.store.policy_params("2", "run1") == {"year": 2025}
-    assert not v2(env).approval_at_or_above
-
-
-# ---- 5. practice verification -------------------------------------------------------------------
-
-
 # ---- 6. change-order handling -------------------------------------------------------------------
 def test_unrecognised_change_is_not_failed_and_not_reported(env):
     env.live()
-    env.order("c1", "run1", kind="change", product_id="P-run1", request_text="Please add a gift wrap option", virtual_now="2025-12-14T10:00:00Z")
+    env.order("c1", "run1", kind="change", product_id="P-run1", request_text="Please add something else", virtual_now="2025-12-14T10:00:00Z")
     st = env.core.order_status("c1")
     assert st["state"] == "building" and st["stage"] == "change" and "not recognised" in st["note"] and "previous version still serving" in st["note"]
-    assert env.store.diags("change.unrecognised")[-1]["text"] == "Please add a gift wrap option"
+    assert env.store.diags("change.unrecognised")[-1]["text"] == "Please add something else"
     assert env.calls("report_change_live") == [] and env.store.version_for("2025-12-15T00:00:00Z", "run1") == "1"
 
 

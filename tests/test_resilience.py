@@ -1,10 +1,9 @@
-"""Restart, retry and ordering behaviour of the order pipeline and the change order (B5, I6, I9, I12)."""
+"""Restart, retry and ordering behaviour of the order pipeline and the change order (B5, I6, I9)."""
 import json
 import time
 
-from tests.conftest import WORLD_SECRET
-from tests.fakes import ticket
-from tests.test_frontdoor import CHANGE, deliver, wait_for
+from tests.support import CHANGE
+from tests.test_frontdoor import deliver, work
 
 T1 = "2025-12-14T09:00:00Z"
 
@@ -47,7 +46,7 @@ def test_b5_change_order_interrupted_before_reporting_is_finished_after_restart(
     rig.go_live()
     rig.store.create_order("c1", "run1", "change", dict(order_id="c1", run_id="run1", kind="change", product_id="o1",
                            request_text=CHANGE, virtual_now="2025-12-14T10:00:00Z"))
-    rig.store.add_policy_change("2025-12-14T10:00:00Z", "2", {"year": 2025}, order_id="c1", run_id="run1")
+    rig.store.add_policy_change("2025-12-14T10:00:00Z", "2", {}, order_id="c1", run_id="run1")
     rig.store.set_order_state("c1", "deploying", stage="change")
     rig.stop(); rig.start()
     rig.wait_state("c1", "live")
@@ -84,19 +83,9 @@ def test_aut5_key_mode_is_recorded_after_first_success_and_then_fixed(rig):
     assert rig.rpc("tools/list").status_code == 200
 
 
-def test_i12_failed_refund_settlement_flags_the_ticket_for_a_person(rig):
-    rig.go_live()
-    deliver(rig, "rq", ticket("T1", "Order A-1001. Tags on, too big, wants money back."))
-    rid = json.loads(rig.store.db.execute("SELECT response FROM steps WHERE action='refund'").fetchone()["response"])["id"]
-    ev = json.dumps({"type": "refund.settled", "timestamp": "t", "data": {"refund_id": rid, "order_id": "A-1001", "amount": 17200, "status": "failed"}}).encode()
-    assert rig.post("/webhooks/world", ev, secret=WORLD_SECRET).status_code == 200
-    assert wait_for(lambda: rig.store.db.execute("SELECT state FROM steps WHERE action='refund'").fetchone()["state"] == "NEEDS_REVIEW")
-    assert wait_for(lambda: rig.fw.effects_of("helpdesk_set_status")[-1][2]["status"] == "with_person")
-
-
 def test_delivery_evidence_records_clause_ids_and_version_on_every_answer(rig, tmp_path):
     rig.go_live()
-    deliver(rig, "rq", ticket("T1", "Order A-1001. Tags on, too big, wants money back."))
+    deliver(rig, "rq", work())
     lines = [json.loads(l) for l in (tmp_path / "ev" / "deliveries" / "run1.jsonl").read_text().splitlines()]
     rec = next(r for r in lines if r.get("request_id") == "rq")
-    assert "R1" in rec["clauses"] and rec["served_by_version"] == "1.0.0"
+    assert "C1" in rec["clauses"] and rec["served_by_version"] == "1.0.0"

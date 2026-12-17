@@ -1,4 +1,4 @@
-"""SQLite persistence. Reusable: stores ids and JSON, knows nothing about Halden rules.
+"""SQLite persistence. Reusable: stores ids and JSON, knows nothing about any client's rules.
 
 Callers scope keys by run with `scope(run_id, key)` so runs 2 and 3 never see run 1's
 dedupe state. Every method takes the lock and commits, so a crash never leaves a half
@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS orders(order_id TEXT PRIMARY KEY, run_id TEXT, kind T
   state TEXT DEFAULT 'queued', stage TEXT DEFAULT '', note TEXT DEFAULT '', release TEXT DEFAULT '',
   questions INT DEFAULT 0, at REAL);
 CREATE TABLE IF NOT EXISTS steps(key TEXT PRIMARY KEY, ticket TEXT, line TEXT, action TEXT, amount TEXT,
-  version TEXT, state TEXT, response TEXT, refunded_before TEXT, at REAL, updated REAL);
+  version TEXT, state TEXT, response TEXT, baseline TEXT, at REAL, updated REAL);
 CREATE TABLE IF NOT EXISTS policy_schedule(id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT UNIQUE,
   run_id TEXT DEFAULT '', effective_from TEXT, version TEXT, params TEXT);
 CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY, version TEXT, opened TEXT, state TEXT DEFAULT '', data TEXT DEFAULT '{}');
@@ -55,6 +55,8 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=5000")
         self.db.executescript(SCHEMA)
+        if "refunded_before" in {r["name"] for r in self.db.execute("PRAGMA table_info(steps)")}:     # a database made before the column was renamed
+            self.db.execute("ALTER TABLE steps RENAME COLUMN refunded_before TO baseline")
 
     # -- helpers --------------------------------------------------------------------------
     def _one(self, sql, args=()):
@@ -161,13 +163,13 @@ class Store:
                                    (order_id, limit)).rowcount == 1
 
     # -- money steps ----------------------------------------------------------------------
-    def begin_step(self, key, ticket, line, action, amount, version, refunded_before=None):
+    def begin_step(self, key, ticket, line, action, amount, version, baseline=None):
         with self._lock:
             now = time.time()
             created = self._insert_ignore(
-                "INSERT OR IGNORE INTO steps(key,ticket,line,action,amount,version,state,refunded_before,at,updated)"
+                "INSERT OR IGNORE INTO steps(key,ticket,line,action,amount,version,state,baseline,at,updated)"
                 " VALUES(?,?,?,?,?,?, 'INTENT', ?,?,?)",
-                (key, ticket, line, action, amount, version, refunded_before, now, now))
+                (key, ticket, line, action, amount, version, baseline, now, now))
             return dict(self._one("SELECT * FROM steps WHERE key=?", (key,))), created
 
     def get_step(self, key):
@@ -181,7 +183,7 @@ class Store:
                             "WHERE key=? AND state NOT IN ('DONE','FAILED')", (state, response, time.time(), key))
 
     def flag_step(self, key, state="NEEDS_REVIEW"):
-        """Force a state even on a finished step: used when the world later reports that a settled refund failed."""
+        """Force a state even on a finished step: used when the world later reports that a settled step failed."""
         with self._lock:
             self.db.execute("UPDATE steps SET state=?, updated=? WHERE key=?", (state, time.time(), key))
 

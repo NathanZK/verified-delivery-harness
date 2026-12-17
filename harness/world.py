@@ -1,4 +1,4 @@
-"""Sim Hours world client. Reusable: tool names and tokens, no Halden rules.
+"""Sim Hours world client. Reusable: tokens, transport and retry rules; which tools mutate or move money comes from the product (Tools).
 
 Token choice is by tool and copy, never by phase: factory-only tools and the practice copy use
 the factory token; the live copy uses the app token. An explicit 503 on a mutation (not executed) is retried
@@ -11,22 +11,33 @@ import json
 import re
 import threading
 import time
+from dataclasses import dataclass
 from typing import Callable
 
 from harness.shape import describe_mcp_result, structure, text_paths
 
 FACTORY_ONLY = {"view", "ask_person", "mark_build_complete", "report_change_live", "practice_reset"}
-# Service mutations. Names follow the brief; anything not listed is treated as a read.
-MUTATING = {
-    "helpdesk_reply", "helpdesk_note", "helpdesk_set_status",
-    "payments_refund", "payments_credit", "payments_exchange", "payments_replacement", "payments_label",
-    "teamchat_request_approval", "teamchat_post",
-}
-# Tools whose response SHAPE is recorded (structure only, see harness/shape.py) when the pair has an observer: the real shapes are not
-# documented, so a wrong guess shows up as a silent empty result. Reads, plus the approval request whose id we must find in the answer.
-OBSERVED = {"helpdesk_get_ticket", "helpdesk_customer_returns", "payments_get_order", "payments_find_orders", "teamchat_get_approval",
-            "teamchat_request_approval"}
-MONEY = {"payments_refund", "payments_credit", "payments_exchange", "payments_replacement", "payments_label"}
+
+
+@dataclass(frozen=True)
+class Tools:
+    """What a product declares about the world's service tools. Anything not listed is treated as a read.
+
+    mutating: calls that change state. They need an idempotency key, are retried only on an explicit 503 with the same key, and an
+              ambiguous failure (timeout, dropped connection) becomes Uncertain and is never resent here.
+    money:    the mutating calls a customer may be told happened. An ok wrapper whose payload says failed/refused/... is a refusal.
+    observed: reads whose response SHAPE is recorded (structure only, see harness/shape.py), because real shapes are rarely documented.
+    """
+    mutating: frozenset = frozenset()
+    money: frozenset = frozenset()
+    observed: frozenset = frozenset()
+
+    def __post_init__(self):
+        if any(isinstance(v, (str, bytes)) for v in (self.mutating, self.money, self.observed)):
+            raise TypeError("Tools fields take a set of tool names, not a single string")
+        object.__setattr__(self, "mutating", frozenset(self.mutating) | frozenset(self.money))   # money implies mutating
+        object.__setattr__(self, "money", frozenset(self.money))
+        object.__setattr__(self, "observed", frozenset(self.observed))
 
 
 class WorldError(Exception):
@@ -43,7 +54,7 @@ class Unavailable(Transient):
 
 
 class Refused(WorldError):
-    """A definite refusal from the world (for example a refund over the line's remaining amount)."""
+    """A definite refusal from the world (for example an amount over what remains)."""
 
 
 class Uncertain(WorldError):
@@ -98,8 +109,7 @@ _ACTION_KEYS = {"status", "replayed", "tool", "response"}
 
 
 def peel_action(data, tool: str):
-    """Service tools answer with an action wrapper `{status, replayed, tool, response}` (seen live on helpdesk_get_ticket, helpdesk_note,
-    helpdesk_reply, helpdesk_set_status); the payload the adapters read is `response`. Peeled only when the wrapper is unmistakable: all four
+    """Service tools answer with an action wrapper `{status, replayed, tool, response}` (seen live on a read and several writes); the payload the adapters read is `response`. Peeled only when the wrapper is unmistakable: all four
     keys, `tool` equal to the tool just called, `status` "ok", `replayed` a bool and `response` an object or a list. Anything else (any other
     dict, even one that has a `response` key) is returned untouched."""
     if not (isinstance(data, dict) and _ACTION_KEYS <= set(data) and data.get("tool") == tool and data.get("status") == "ok"
@@ -130,7 +140,6 @@ def non_ok_action(data, tool: str):
     return f"action_{label}", f"{tool}: action status {str(status)[:30]!r}{detail}"
 
 
-MONEY = {"payments_refund", "payments_credit", "payments_exchange", "payments_replacement", "payments_label"}    # a customer may be told these happened
 _NOT_SUCCESS = {"failed", "rejected", "refused", "error", "declined", "denied", "unavailable"}      # a status that can never mean a money action succeeded
 
 
@@ -141,7 +150,7 @@ def _wrapper_of(data, tool: str):
 
 
 def action_transient(data, tool: str) -> bool:
-    """Is this wrapper the world saying "try again"?  Observed live (helpdesk_get_ticket, practice run 01a27f23, diagnostic 977):
+    """Is this wrapper the world saying "try again"?  Observed live (seen live on a read):
     {status: "unavailable", replayed, tool, response: {error: "service_unavailable", status: <int>}}. Only that is recognised: the wrapper's
     status "unavailable", or any non-ok status whose response says error "service_unavailable". Every other non-ok status stays a refusal."""
     w = _wrapper_of(data, tool)
@@ -151,7 +160,7 @@ def action_transient(data, tool: str) -> bool:
     return status == "unavailable" or (status != "ok" and isinstance(body, dict) and body.get("error") == "service_unavailable")
 
 
-def inner_failure(inner, tool: str):
+def inner_failure(inner, tool: str, money: frozenset = frozenset()):
     """(code, message) when the payload INSIDE an ok wrapper says the action did not succeed, else None. An outer `status: "ok"` is not a
     confirmation by itself. Refused here: `ok` present and not exactly True; a non-empty `error`; for money tools a `status` that can never mean
     success. Nothing else is guessed: an inner `status` is otherwise domain data (set_status answers {ok: true, status: <ticket status>})."""
@@ -162,7 +171,7 @@ def inner_failure(inner, tool: str):
         why = "ok is false" if ok is False else "ok is not a boolean"
     elif err not in (None, "", {}, []):
         why = "it carries an error"
-    elif tool in MONEY and isinstance(status, str) and status.strip().lower() in _NOT_SUCCESS:
+    elif tool in money and isinstance(status, str) and status.strip().lower() in _NOT_SUCCESS:
         why = f"status {status.strip()[:30]!r}"
     else:
         return None
@@ -203,7 +212,7 @@ def _code(res) -> str:
     return code if isinstance(code, str) and re.match(r"^[a-z][a-z0-9_.]{0,63}$", code) else "<none>"
 
 
-def mcp_transport(url: str, timeout: float = 30.0, tap: Callable[[str, dict], None] | None = None) -> Callable[[str, str, dict], dict]:
+def mcp_transport(url: str, timeout: float = 30.0, tap: Callable[[str, dict], None] | None = None, observed: frozenset = frozenset()) -> Callable[[str, str, dict], dict]:
     """Production transport: one short MCP session per call (volume is tiny; simpler than pooling)."""
     async def _acall(token, tool, args):
         from mcp import ClientSession
@@ -226,7 +235,7 @@ def mcp_transport(url: str, timeout: float = 30.0, tap: Callable[[str, dict], No
         except Exception as e:  # network, timeout, protocol: unknown outcome
             msg = _scrub(describe_error(e), token)
             raise (Unavailable if _is_503(msg) else Transient)(msg) from None
-        return _from_mcp(res, tool, token, tap if tool in OBSERVED else None)
+        return _from_mcp(res, tool, token, tap if tool in observed else None)
     return call
 
 
@@ -234,10 +243,10 @@ class WorldPair:
     def __init__(self, mcp_url: str, factory_token: str, app_token: str,
                  transport: Callable[[str, str, dict], dict] | None = None,
                  max_retries: int = 4, sleep: Callable[[float], None] = time.sleep, base_delay: float = 0.5,
-                 observer: Callable[[str, dict], None] | None = None):
-        self.factory_token, self.app_token = factory_token, app_token
+                 observer: Callable[[str, dict], None] | None = None, tools: Tools = Tools()):
+        self.factory_token, self.app_token, self.tools = factory_token, app_token, tools
         self.observer, self._tl = observer, threading.local()
-        self.transport = transport or mcp_transport(mcp_url, tap=self._tap if observer else None)
+        self.transport = transport or mcp_transport(mcp_url, tap=self._tap if observer else None, observed=tools.observed)
         self.max_retries, self.sleep, self.base_delay = max_retries, sleep, base_delay
 
     # -- structure-only observation of selected reads (never changes what the caller receives) --------------------
@@ -245,7 +254,7 @@ class WorldPair:
         self._tl.raw = desc
 
     def _observe(self, tool, copy, **stages):
-        if not (self.observer and tool in OBSERVED):
+        if not (self.observer and tool in self.tools.observed):
             return
         try:
             rep = {"tool": tool, "copy": copy or "live", "transport": getattr(self._tl, "raw", None), **stages}
@@ -264,7 +273,8 @@ class WorldPair:
     def call(self, tool: str, args: dict | None = None, key: str | None = None, copy: str | None = None) -> dict:
         args = dict(args or {})
         token = self._token(tool, copy)
-        if tool in MUTATING:
+        mutating = tool in self.tools.mutating or key is not None      # a caller that supplies a key means a mutation, declared or not
+        if mutating:
             if not key:
                 raise ValueError(f"{tool} changes state and needs an idempotency key")
             args["idempotency_key"] = key
@@ -286,7 +296,7 @@ class WorldPair:
                 peeled = out if tool in FACTORY_ONLY else peel_action(out, tool)
                 # checked before AND after the one layer is peeled: an ok wrapper must not carry a non-ok one as its payload
                 if tool not in FACTORY_ONLY and (bad := non_ok_action(out, tool) or non_ok_action(peeled, tool)
-                                                 or (inner_failure(peeled, tool) if peeled is not out else None)):
+                                                 or (inner_failure(peeled, tool, self.tools.money) if peeled is not out else None)):
                     code, msg = bad
                     # the world's own "try again" is retryable (same idempotency key); every other non-success is a refusal, never a success
                     cls = Unavailable if action_transient(out, tool) else Refused
@@ -304,7 +314,7 @@ class WorldPair:
                 return peeled
             except Transient as e:
                 msg = _scrub(str(e), self.factory_token, self.app_token)
-                if tool in MUTATING and not isinstance(e, Unavailable):
+                if mutating and not isinstance(e, Unavailable):
                     raise Uncertain(msg) from None       # timeout / dropped connection: may have executed
                 # an explicit 503 means the call was not executed: retry with the SAME idempotency key (args are reused)
                 if attempts >= self.max_retries:

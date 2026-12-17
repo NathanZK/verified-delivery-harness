@@ -1,6 +1,7 @@
 import pytest
 
 from harness.world import FACTORY_ONLY, Refused, Transient, Uncertain, Unavailable, WorldPair
+from tests.support import TOOLS
 
 
 class Rec:
@@ -21,7 +22,7 @@ class Rec:
 
 def pair(rec, **kw):
     return WorldPair("https://w/mcp", factory_token="F-tok", app_token="A-tok", transport=rec,
-                     sleep=lambda s: None, **kw)
+                     sleep=lambda s: None, tools=TOOLS, **kw)
 
 
 def test_tokens_chosen_by_tool_and_copy_not_phase():
@@ -29,15 +30,15 @@ def test_tokens_chosen_by_tool_and_copy_not_phase():
     for t in ("view", "ask_person", "mark_build_complete", "report_change_live", "practice_reset"):
         assert t in FACTORY_ONLY
         w.call(t, {})
-    w.call("payments_get_order", {"order_id": "O1"}, copy="live")
-    w.call("payments_get_order", {"order_id": "O1"}, copy="practice")
+    w.call("ledger_get", {"account": "a1"}, copy="live")
+    w.call("ledger_get", {"account": "a1"}, copy="practice")
     tokens = [c[0] for c in rec.calls]
     assert tokens == ["F-tok"] * 5 + ["A-tok", "F-tok"]
 
 
 def test_live_copy_never_uses_factory_token_and_vice_versa():
     rec = Rec(); w = pair(rec)
-    w.call("helpdesk_reply", {"ticket_id": "T"}, key="k", copy="live")
+    w.call("notes_post", {"text": "t"}, key="k", copy="live")
     assert rec.calls[0][0] == "A-tok"
     with pytest.raises(ValueError):
         w.call("view", {}, copy="live")      # factory-only tool on the live copy
@@ -45,8 +46,8 @@ def test_live_copy_never_uses_factory_token_and_vice_versa():
 
 def test_mutating_service_call_carries_idempotency_key_and_reads_do_not():
     rec = Rec(); w = pair(rec)
-    w.call("payments_refund", {"order_id": "O"}, key="K1")
-    w.call("payments_get_order", {"order_id": "O"})
+    w.call("ledger_charge", {"account": "a1"}, key="K1")
+    w.call("ledger_get", {"account": "a1"})
     assert rec.calls[0][2]["idempotency_key"] == "K1"
     assert "idempotency_key" not in rec.calls[1][2]
 
@@ -54,47 +55,61 @@ def test_mutating_service_call_carries_idempotency_key_and_reads_do_not():
 def test_mutation_without_key_is_refused_before_any_call():
     rec = Rec(); w = pair(rec)
     with pytest.raises(ValueError):
-        w.call("payments_refund", {"order_id": "O"})
+        w.call("ledger_charge", {"account": "a1"})
     assert rec.calls == []
 
 
-def test_helpdesk_503_is_retried_with_the_same_key():
-    rec = Rec({"helpdesk_reply": [Unavailable("503"), Unavailable("503"), {"ok": 1}]}); w = pair(rec)
-    assert w.call("helpdesk_reply", {"ticket_id": "T"}, key="k") == {"ok": 1}
+def test_service_503_is_retried_with_the_same_key():
+    rec = Rec({"notes_post": [Unavailable("503"), Unavailable("503"), {"ok": 1}]}); w = pair(rec)
+    assert w.call("notes_post", {"text": "t"}, key="k") == {"ok": 1}
     keys = [c[2]["idempotency_key"] for c in rec.calls]
     assert keys == ["k", "k", "k"]
 
 
 def test_timeout_on_a_non_money_mutation_is_uncertain_and_not_retried_here():
-    rec = Rec({"helpdesk_reply": Transient("timeout")}); w = pair(rec)
+    rec = Rec({"notes_post": Transient("timeout")}); w = pair(rec)
     with pytest.raises(Uncertain):
-        w.call("helpdesk_reply", {"ticket_id": "T"}, key="k")
+        w.call("notes_post", {"text": "t"}, key="k")
     assert len(rec.calls) == 1
 
 
 def test_retries_are_bounded_then_transient_is_raised():
-    rec = Rec({"helpdesk_get_ticket": Transient("503")}); w = pair(rec, max_retries=3)
+    rec = Rec({"ledger_get": Transient("503")}); w = pair(rec, max_retries=3)
     with pytest.raises(Transient):
-        w.call("helpdesk_get_ticket", {"ticket_id": "T"})
+        w.call("ledger_get", {"text": "t"})
     assert len(rec.calls) == 4
 
 
 def test_money_call_transient_is_uncertain_and_not_blindly_retried():
-    rec = Rec({"payments_refund": Transient("timeout")}); w = pair(rec)
+    rec = Rec({"ledger_charge": Transient("timeout")}); w = pair(rec)
     with pytest.raises(Uncertain):
-        w.call("payments_refund", {"order_id": "O"}, key="K")
+        w.call("ledger_charge", {"account": "a1"}, key="K")
     assert len(rec.calls) == 1
 
 
 def test_definite_refusal_is_not_retried():
-    rec = Rec({"payments_refund": Refused("over remaining")}); w = pair(rec)
+    rec = Rec({"ledger_charge": Refused("over remaining")}); w = pair(rec)
     with pytest.raises(Refused):
-        w.call("payments_refund", {"order_id": "O"}, key="K")
+        w.call("ledger_charge", {"account": "a1"}, key="K")
     assert len(rec.calls) == 1
 
 
 def test_secrets_not_in_error_text():
-    rec = Rec({"helpdesk_get_ticket": Transient("503 for F-tok")}); w = pair(rec, max_retries=0)
+    rec = Rec({"ledger_get": Transient("503 for F-tok")}); w = pair(rec, max_retries=0)
     with pytest.raises(Transient) as e:
-        w.call("helpdesk_get_ticket", {"ticket_id": "T"})
+        w.call("ledger_get", {"text": "t"})
     assert "F-tok" not in str(e.value)
+
+
+def test_a_supplied_key_makes_an_undeclared_tool_a_mutation():
+    rec = Rec({"pay": Transient("timeout")}); w = pair(rec)
+    with pytest.raises(Uncertain):                                   # not resent as if it were a read
+        w.call("pay", {"to": "x"}, key="K9")
+    assert len(rec.calls) == 1 and rec.calls[0][2]["idempotency_key"] == "K9"
+
+
+def test_tools_reject_a_bare_string_instead_of_silently_splitting_it_into_letters():
+    from harness.world import Tools
+    with pytest.raises(TypeError):
+        Tools(money="pay")
+    assert Tools(money={"pay"}).money == {"pay"}

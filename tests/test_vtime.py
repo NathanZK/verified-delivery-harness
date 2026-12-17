@@ -18,3 +18,13 @@ def test_unparseable_raises_value_error():
     import pytest
     with pytest.raises(ValueError):
         parse_virtual("someday")
+
+
+def test_local_date_follows_the_scenario_zone(monkeypatch):
+    from datetime import date
+    from harness.vtime import local_date
+    night = "2025-12-15T03:00:00Z"                                    # 22:00 the evening before in New York
+    assert local_date(night) == date(2025, 12, 15)                    # default zone: UTC
+    monkeypatch.setenv("SCENARIO_TZ", "America/New_York")
+    assert local_date(night) == date(2025, 12, 14)
+    assert local_date("2025-12-14") == date(2025, 12, 14)             # a bare date is already local

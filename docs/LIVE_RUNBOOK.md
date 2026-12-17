@@ -1,4 +1,4 @@
-# Live runbook: Relay-only Wednesday interim
+# Live runbook: Relay transport
 
 Every step below touches live Sim Hours state. Run them in order, and stop after each one to check the diagnostics.
 Each step needs the owner's explicit go-ahead before it starts. Nothing in this repository runs any of them automatically, and the tests never contact Sim Hours.
@@ -13,6 +13,7 @@ Each step needs the owner's explicit go-ahead before it starts. Nothing in this 
    REPO_URL=https://github.com/NathanZK/verified-delivery-harness
    HARNESS_DB=data/harness.db
    EVIDENCE_DIR=evidence
+   HARNESS_PRODUCT=package.module:Class   # omit for the neutral NullProduct
    ```
 3. Push the release commit first. `commit_sha` is this checkout's `HEAD`, so `HEAD` must exist on GitHub.
 
@@ -50,14 +51,14 @@ Start the scenario run. Afterwards:
 Inspect these:
 - `world.view.people`, `discovery.*`, `practice.smoke` and `practice.units_unconfirmed`
 - `world.tools`: the real service schemas, in particular the `amount` types
-- `change.unrecognised`: the real contract-check change order text. Decide its handling **before** Halden.
+- `change.unrecognised`: the real contract-check change order text. Decide its handling before the client run.
 - `deliver.*`, `payload.unreadable` and `ticket.fetch_failed`: the real delivery payloads
 - the order states in `orders`
 
 Fix every mismatch, add a test that uses the real shape, and commit.
 
-## 5. Halden Trail run (up to 3 runs; mark the one you submit)
-Only start this once step 4 is clean. After the run:
+## 5. The client run (mark the run you submit)
+Only start this once step 4 is clean, and record the run id, commit and score in `evidence/<submission>/SUBMISSION.md` afterwards. After the run:
 ```bash
 .venv/bin/python scripts/diag.py data/harness.db
 ```

@@ -1,16 +1,19 @@
-"""ARCH-1 and AUTH-6: reuse boundary and no secrets in git."""
+"""Reuse boundary (no client code in the generic package) and no secrets in git."""
 import pathlib
 import re
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-GENERIC = ["webhooks", "store", "world", "frontdoor", "core", "evidence", "vtime", "config"]
+GENERIC = sorted(f.stem for f in (ROOT / "harness").glob("*.py") if f.stem not in ("__init__", "__main__"))
 
 
-def test_generic_modules_never_import_halden():
+def test_generic_modules_never_import_client_code():
+    """Client code lives outside harness/ (or in a subpackage chosen with HARNESS_PRODUCT); no generic module may import a subpackage."""
+    assert not [p for p in (ROOT / "harness").iterdir() if p.is_dir() and p.name != "__pycache__"], "client code must not live in harness/"
     for name in GENERIC:
         src = (ROOT / "harness" / f"{name}.py").read_text()
-        assert not re.search(r"^\s*(from|import)\s+harness\.halden|^\s*from harness import halden", src, re.M), name
+        assert not re.search(r"^\s*(from|import)\s+harness\.\w+\.", src, re.M), name
+        assert not re.search(r"halden", src, re.I), name
 
 
 def test_secret_bearing_paths_are_gitignored():

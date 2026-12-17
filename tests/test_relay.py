@@ -5,10 +5,10 @@ import pytest
 
 from harness.config import Config
 from harness.core import Core
-from harness.halden.product import HaldenProduct
+from tests.support import ChargeProduct
 from harness.relay import RelayError, RelayRunner, parse_item, redact, sanitize_output
 from harness.store import Store
-from tests.fakes import FakeWorld, line
+from tests.fakes import FakeWorld
 
 KEY = "swrelay.v1.SECRETKEY123"
 
@@ -40,11 +40,10 @@ class FakeRelay:
 class Rig:
     def __init__(self, tmp_path):
         self.fw = FakeWorld()
-        self.fw.add_order("A-1001", "e1@x.com", "2025-12-01", [line("L1", "Rain jacket", 180)])
         self.cfg = Config(db_path=str(tmp_path / "r.db"), evidence_dir=str(tmp_path / "ev"), deliver_budget_s=5,
                           retry_base_s=0.01, relay_key=KEY, relay_url="https://x/relay")
         self.store = Store(self.cfg.db_path)
-        self.core = Core(self.cfg, self.store, HaldenProduct(), world_factory=lambda w: self.fw.pair(), commit_fn=lambda: "abc1234")
+        self.core = Core(self.cfg, self.store, ChargeProduct(), world_factory=lambda w: self.fw.pair(), commit_fn=lambda: "abc1234")
         self.relay = FakeRelay(self.store)
         self.runner = RelayRunner(self.core, self.store, self.cfg, client_factory=lambda: self.relay)
 
@@ -88,7 +87,7 @@ def test_schema_mismatch_is_diagnosed(rig):
 
 
 def test_submit_order_reoffer_resends_stored_output_and_creates_once(rig):
-    item = rig.call("m1", "submit_order", order_id="o1", run_id="r1", kind="new_product", client_name="Halden",
+    item = rig.call("m1", "submit_order", order_id="o1", run_id="r1", kind="new_product", client_name="Client",
                     request_text="desk", world=rig.world(), virtual_now="2025-12-14T08:00:00Z")
     rig.runner.process_item(item)
     first = rig.relay.replies[0]["output"]

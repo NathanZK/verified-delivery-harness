@@ -11,10 +11,10 @@ import uvicorn
 from harness.config import Config
 from harness.core import Core
 from harness.frontdoor import create_app
-from harness.halden.product import HaldenProduct
 from harness.store import Store
 from harness.webhooks import sign
-from tests.fakes import FakeWorld, line
+from tests.fakes import FakeWorld
+from tests.support import ChargeProduct
 
 REG_SECRET = "whsec_" + base64.b64encode(b"registration-secret-24b!").decode()
 WORLD_SECRET = "whsec_" + base64.b64encode(b"world-webhook-secret-24b").decode()
@@ -24,15 +24,13 @@ ACCEPT = "application/json, text/event-stream"
 class Rig:
     def __init__(self, tmp_path):
         self.fw = FakeWorld()
-        self.fw.add_order("A-1001", "e1@x.com", "2025-12-01", [line("L1", "Rain jacket", 18000)])
-        self.fw.add_order("A-1002", "e2@x.com", "2025-11-28", [line("L1", "Two-person tent", 42000)])
         self.cfg = Config(signing_secret=REG_SECRET, public_base_url="https://harness.example", transport="https", db_path=str(tmp_path / "h.db"),
                           evidence_dir=str(tmp_path / "ev"), repo_url="https://github.com/x/y", deliver_budget_s=5, webhook_wait_s=2, retry_base_s=0.01, change_deadline_s=6)
         self.start()
 
     def start(self):
         self.store = Store(self.cfg.db_path)
-        self.core = Core(self.cfg, self.store, HaldenProduct(), world_factory=lambda w: self.fw.pair(),
+        self.core = Core(self.cfg, self.store, ChargeProduct(), world_factory=lambda w: self.fw.pair(),
                          commit_fn=lambda: "abc123def456")
         s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
         self.server = uvicorn.Server(uvicorn.Config(create_app(self.core), host="127.0.0.1", port=self.port, log_level="warning"))
@@ -81,7 +79,7 @@ class Rig:
                 "inbound_url": "https://world/inbound", "inbound_secret": "x", "expires_at": "2099-01-01T00:00:00Z"}
 
     def order(self, order_id="o1", run_id="run1", kind="new_product", **kw):
-        a = dict(order_id=order_id, run_id=run_id, kind=kind, client_name="Halden Trail", request_text="refund desk",
+        a = dict(order_id=order_id, run_id=run_id, kind=kind, client_name="Client", request_text="charge desk",
                  world=self.world_block(), virtual_now="2025-12-14T08:00:00Z")
         a.update(kw)
         return self.tool("submit_order", a)
