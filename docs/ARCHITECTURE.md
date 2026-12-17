@@ -53,6 +53,12 @@ run(prompt, workdir, title) -> {"harness", "requested_model", "models_used", "co
    - It commits under the harness identity, then pushes to `HARNESS_GIT_REMOTE` on a per-run branch and reads the SHA back.
    - A ledger `release` line records the commit.
 
+## Claude Desktop bridge
+
+Agent `claude-desktop` (`harness/bridge.py`): the authenticated Claude Desktop app starts the coding-agent sessions, so no login or key is added. The harness writes an order into a spool (`bridge_spool.py`); an orchestrator session the owner started relays it with `start_session`/`stop_session`; the harness decides every result from the app's own records and transcripts (`bridge_evidence.py`), never from the orchestrator's acknowledgement. The pipeline's router, identity gate, ledger, budget, kill switch, verdict and release are unchanged; the bridge is one more adapter, plus a boundary object (`bridge_boundary.py`) the pipeline calls at `freeze`, at the handover to a second (examiner-phase) orchestrator, and at `scrub`.
+
+What it establishes is a time ordering with evidence (`evidence/isolation/<run>.json`), not isolation: all actors run as one macOS user, every app session can read other sessions' transcripts through its pre-allowed session tools, the app's own delete needs a human approval card, and the app's records keep model-written summaries. The README section "The Claude Desktop bridge" lists exactly what is and is not claimed, and the verdict in the evidence is `bounded` unless the owner attests that the personal GitHub account cannot read the checks repository.
+
 ## Hidden-check store
 
 A private GitHub repository owned by `verified-delivery-bot-dev`, written and read through the contents API (`gitops.checks_put` / `checks_get`):

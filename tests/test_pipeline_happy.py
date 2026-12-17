@@ -76,8 +76,8 @@ def test_tree_edited_after_evaluate_refuses_release(tmp_path, monkeypatch):
 def test_checks_blob_changed_refuses(tmp_path, monkeypatch):
     rig = Rig(tmp_path, monkeypatch)
     orig = rig.pipeline._checks
-    def swap(run):
-        orig(run)
+    def swap(run, ws=None):
+        orig(run, ws)
         key = (f"{BOT}/vdh-checks", run.get("step:checks")["path"])
         rig.gh.files[key] = {**rig.gh.files[key], "sha": "tampered"}
     rig.pipeline._checks = swap
