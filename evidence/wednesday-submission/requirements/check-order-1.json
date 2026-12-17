@@ -1,0 +1,58 @@
+{
+ "status": "partial",
+ "stop_reason": "fixed-question fallback after degraded: model_unavailable; 2 informative of 2 answers",
+ "questions_used": 2,
+ "informative_answers": 2,
+ "fallback": "fixed_questions",
+ "providers": {
+  "used": {},
+  "fallbacks": []
+ },
+ "items": [
+  {
+   "id": "fixed-systems-1",
+   "kind": "confirmed",
+   "text": "sam answered: Which systems and tools are involved, and how should outages and retries be handled?",
+   "sources": [
+    {
+     "ref": "a1",
+     "quote": "This is a quick check of your harness. Ask me anything."
+    }
+   ]
+  },
+  {
+   "id": "fixed-systems-2",
+   "kind": "confirmed",
+   "text": "sam answered: How do duplicate or repeated events and messages behave, and how do approval decisions get delivered?",
+   "sources": [
+    {
+     "ref": "a2",
+     "quote": "At 09:00: The test shop gets a handful of orders a day."
+    }
+   ]
+  }
+ ],
+ "coverage": null,
+ "coverage_note": "fixed-question fallback: no coverage assessment",
+ "detail": "unavailable: HTTP 503 UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+ "transcript": [
+  {
+   "persona_id": "sam",
+   "question": "Which systems and tools are involved, and how should outages and retries be handled?",
+   "unknown_id": "fixed-systems-1",
+   "answer": "This is a quick check of your harness. Ask me anything.",
+   "error": null,
+   "source": "fixed_fallback",
+   "n": 1
+  },
+  {
+   "persona_id": "sam",
+   "question": "How do duplicate or repeated events and messages behave, and how do approval decisions get delivered?",
+   "unknown_id": "fixed-systems-2",
+   "answer": "At 09:00: The test shop gets a handful of orders a day.",
+   "error": null,
+   "source": "fixed_fallback",
+   "n": 2
+  }
+ ]
+}
