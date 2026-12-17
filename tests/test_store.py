@@ -185,3 +185,19 @@ def test_claim_op_is_exclusive_but_idempotent_for_the_holder(tmp_path):
     assert st.claim_op("k", "run1", "O", "L", "money", "T2")[0] == "T1"
     st.finish_op("k")
     assert st.claim_op("k", "run1", "O", "L", "money", "T2") == ("T1", "done")
+
+
+def test_query_is_safe_when_two_threads_read_the_shared_connection_at_once(db):
+    """Unlocked, two threads on the one connection got None for a row that exists, or 'API misuse' (a webhook skipped in CI)."""
+    db.accept_webhook_event("m1", "{}")
+    bad = []
+    def go():
+        for _ in range(5000):
+            try:
+                if not db.query("SELECT body FROM webhook_events WHERE msg_id=?", ("m1",)):
+                    bad.append("none")
+            except Exception as e:
+                bad.append(repr(e))
+    ts = [threading.Thread(target=go) for _ in range(2)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert bad == []

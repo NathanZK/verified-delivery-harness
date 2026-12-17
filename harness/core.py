@@ -134,7 +134,7 @@ class Core:
     def webhook_secrets(self):
         out = []
         active = self.s.kv_get(ACTIVE)
-        runs = sorted((r["run_id"] for r in self.s.db.execute("SELECT DISTINCT run_id FROM orders")), key=lambda x: x != active)
+        runs = sorted((r["run_id"] for r in self.s.query("SELECT DISTINCT run_id FROM orders")), key=lambda x: x != active)
         for run in runs:
             for w in self._world_blocks(run):
                 if w.get("webhook_secret"):
@@ -168,7 +168,7 @@ class Core:
         if created and synthetic:
             real_run = bool(self.s.kv_get(f"worlds:{run_id}")) or any(
                 not self.s.kv_get(f"synthetic_order:{r['order_id']}")
-                for r in self.s.db.execute("SELECT order_id FROM orders WHERE run_id=? AND order_id!=?", (run_id, order_id)))
+                for r in self.s.query("SELECT order_id FROM orders WHERE run_id=? AND order_id!=?", (run_id, order_id)))
             if kind == "new_product" and not real_run:     # a synthetic order reusing a real run_id must not disable that run
                 self.s.kv_set(f"synthetic:{run_id}", True)
                 for k, v in ((f"product:{product_id}", run_id), (f"order_product:{order_id}", product_id)):
@@ -222,7 +222,7 @@ class Core:
     def resume_orders(self):
         """After a restart, finish orders that were still in progress (every stage is idempotent)."""
         active = self.s.kv_get(ACTIVE)
-        for r in self.s.db.execute("SELECT order_id, run_id, kind, state, payload FROM orders").fetchall():
+        for r in self.s.query("SELECT order_id, run_id, kind, state, payload FROM orders"):
             if r["state"] not in IN_PROGRESS or r["run_id"] != active or self._synthetic(r["order_id"], r["run_id"]):
                 continue                                  # an old run's tokens have expired, or a synthetic order: leave it
             payload = json.loads(r["payload"])
@@ -396,7 +396,7 @@ class Core:
         self.pool.submit(self._finish_change, order_id, run_id, product_id, change["version"], a["virtual_now"])
 
     def _original_live(self, run_id) -> bool:
-        r = self.s.db.execute("SELECT state FROM orders WHERE run_id=? AND kind='new_product'", (run_id,)).fetchone()
+        r = (self.s.query("SELECT state FROM orders WHERE run_id=? AND kind='new_product'", (run_id,)) or [None])[0]
         return bool(r and r["state"] == "live")
 
     def _finish_change(self, order_id, run_id, product_id, version, effective):
@@ -434,7 +434,7 @@ class Core:
         rk = scope(run_id or "-", request_id)
         state, res = self.s.begin_request(rk)
         if state == "in_flight":
-            row = self.s.db.execute("SELECT at FROM requests WHERE request_id=?", (rk,)).fetchone()
+            row = (self.s.query("SELECT at FROM requests WHERE request_id=?", (rk,)) or [None])[0]
             if row and row["at"] < self.started:
                 state, res = self.s.begin_request(rk, reclaim_stale=True)
         if state == "done":
@@ -516,7 +516,7 @@ class Core:
     def _retry_loop(self):
         while True:
             time.sleep(3)
-            for run_id in {r["run_id"] for r in self.s.db.execute("SELECT DISTINCT run_id FROM orders")}:
+            for run_id in {r["run_id"] for r in self.s.query("SELECT DISTINCT run_id FROM orders")}:
                 if self.s.kv_get(f"serving:{run_id}") and not self.s.kv_get(f"synthetic:{run_id}"):
                     try:
                         self.desk(run_id).retry_pending()
@@ -524,7 +524,7 @@ class Core:
                         self.s.diag("retry_loop.error", {"run": run_id, "err": f"{type(e).__name__}: {e}"[:200]})
 
     def process_event(self, msg_id: str):
-        row = self.s.db.execute("SELECT body, processed FROM webhook_events WHERE msg_id=?", (msg_id,)).fetchone()
+        row = (self.s.query("SELECT body, processed FROM webhook_events WHERE msg_id=?", (msg_id,)) or [None])[0]
         if not row or row["processed"]:
             return
         wrapper = json.loads(row["body"])
