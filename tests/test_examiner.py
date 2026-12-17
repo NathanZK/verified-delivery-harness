@@ -16,8 +16,8 @@ from harness import examiner, isolation as iso
 
 container = pytest.mark.skipif(not iso.enforced(), reason="needs root and the image's users (run inside the image)")
 C2F = "temperature:celsius_to_fahrenheit"
-CASES = [{"call": C2F, "args": [-40], "expect": -40}, {"call": C2F, "args": [37], "expect": 98.6, "tol": 1e-6},
-         {"call": C2F, "args": [-17.5], "expect": 0.5, "tol": 1e-6}]
+CASES = [{"call": C2F, "args": [-40], "expect": -40, "covers": "r1"}, {"call": C2F, "args": [37], "expect": 98.6, "tol": 1e-6, "covers": "r2"},
+         {"call": C2F, "args": [-17.5], "expect": 0.5, "tol": 1e-6, "covers": "r1"}]
 GOOD = "def celsius_to_fahrenheit(c):\n    return c * 9 / 5 + 32\n"
 BUGGY = "def celsius_to_fahrenheit(c):\n    return c * 9 / 5 + 30\n"
 
@@ -281,3 +281,69 @@ def test_harness_token_unreadable_by_builder_and_subject(env, monkeypatch):
             assert "proc" in found and "file:" + secret in found, found
     finally:
         standin.kill(); standin.wait()
+
+
+# ---- revision 2: covers, detail, safe errors, planted bugs -----------------------------------------------------------
+
+SECRET = "UNIQUE-EXPECTED-9137"
+
+
+def test_validate_cases_requires_covers_and_never_echoes_content():
+    bad = [{"call": C2F, "args": [1], "expect": SECRET}]
+    with pytest.raises(examiner.ChecksRefused) as e:
+        examiner.validate_cases(bad)
+    assert e.value.code == "bad_checks" and SECRET not in str(e.value) and "case 0" in str(e.value)
+    with pytest.raises(examiner.ChecksRefused):
+        examiner.validate_cases([{"call": C2F, "expect": 1, "covers": " "}])
+    assert examiner.validate_cases(CASES) is CASES
+
+
+def test_coverage_refuses_uncovered_and_unknown_rules():
+    assert examiner.coverage(CASES, ["r1", "r2"]) is CASES
+    for ids in (["r1", "r2", "r3"], ["r1"]):
+        with pytest.raises(examiner.ChecksRefused) as e:
+            examiner.coverage(CASES, ids)
+        assert e.value.code == "incomplete_checks"
+
+
+def test_examine_counts_only_unless_detail(env):
+    _, ws = env
+    open(os.path.join(ws, "temperature.py"), "w").write(BUGGY)
+    v = examiner.examine(CASES, ws)
+    assert set(v) == {"passed", "cases", "failed", "isolated"} and not v["passed"]
+    assert examiner.examine(CASES, ws, detail=True)["failed_rules"] == ["r1", "r2"]
+
+
+def test_write_checks_gate_runs_before_the_cases_are_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("HARNESS_WORKDIR", str(tmp_path / "work"))
+    class A:
+        name = "a"; model = "m"
+        def run(self, prompt, workdir, title="", stop=None):
+            assert "covers" in prompt and "[r1] " in prompt
+            open(os.path.join(workdir, "checks.json"), "w").write(json.dumps({"cases": CASES}))
+            return {"finished": True, "models_used": ["m"]}
+    seen = []
+    cases, rec = examiner.write_checks({"r1": "rule one", "r2": "rule two"}, A(), on_record=lambda r: seen.append(r))
+    assert cases == CASES and seen
+    def veto(r):
+        raise RuntimeError("no")
+    with pytest.raises(RuntimeError):
+        examiner.write_checks({"r1": "x", "r2": "y"}, A(), on_record=veto)
+    with pytest.raises(examiner.ChecksRefused) as e:
+        examiner.write_checks({"r1": "x", "r2": "y", "r3": "z"}, A())
+    assert e.value.code == "incomplete_checks"
+
+
+def test_planted_report(env):
+    _, ws = env
+    open(os.path.join(ws, "temperature.py"), "w").write(GOOD)
+    muts = [{"id": "m1", "rule": "r1", "file": "temperature.py", "old": "+ 32", "new": "+ 30"},
+            {"id": "m2", "rule": "r1", "file": "temperature.py", "old": "* 9 / 5", "new": "* 9 / 5.0"},       # harmless: missed
+            {"id": "m3", "rule": "r1", "file": "temperature.py", "old": "nowhere", "new": "x"},
+            {"id": "m4", "rule": "r1", "file": "../etc/passwd", "old": "a", "new": "b"},
+            {"id": "m5", "rule": "r9", "file": "temperature.py", "old": "+ 32", "new": "+ 1"}]
+    rep = {r["id"]: r for r in examiner.planted_report(CASES, ws, muts, ["r1", "r2"])}
+    assert rep["m1"]["status"] == "caught" and rep["m1"]["failed_rules"] == ["r1", "r2"]
+    assert rep["m2"]["status"] == "missed"
+    assert {rep[k]["status"] for k in ("m3", "m4", "m5")} == {"invalid"}
+    assert open(os.path.join(ws, "temperature.py")).read() == GOOD           # the workspace itself is never touched

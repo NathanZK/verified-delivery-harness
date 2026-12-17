@@ -36,15 +36,19 @@ HOME = os.path.expanduser("~/.gemini/antigravity")
 DONE = "AGENT_DONE"          # the agent creates this file in its directory when finished
 
 
-class AgentError(Exception):
-    pass
+from harness.agentbase import ALLOW_COSTLY_ENV, COSTLY_ENV, AgentError, refuse_costly, run_cmd, spawn  # noqa: F401  (re-exported)
+from harness.claude_code import ClaudeCode
 
 
 class CodingAgent(Protocol):
     name: str
     model: str
 
-    def run(self, prompt: str, workdir: str, title: str = "harness") -> dict: ...
+    def run(self, prompt: str, workdir: str, title: str = "harness", stop=None) -> dict: ...
+
+# record (all adapters): harness, requested_agent, requested_model, models_used, identity_source ("execution_record" only when the
+# model ids were read from the agent's own records; "none" otherwise), conversation_id, finished, stopped (reason or absent), seconds,
+# model_calls, usage_raw, cost_usd
 
 
 def _varint(b, i):
@@ -124,44 +128,62 @@ class Antigravity:
     """agent.run(prompt, workdir) -> record. One new conversation per run."""
     name = "antigravity"
 
-    def __init__(self, model: str, timeout: float = 900, poll: float = 3, settle: float = 8, home: str = HOME, runner=subprocess.run):
-        self.model, self.timeout, self.poll, self.settle, self.home, self.runner = model, timeout, poll, settle, home, runner
+    def __init__(self, model: str, timeout: float = 900, poll: float = 3, settle: float = 8, home: str = HOME, runner=None):
+        self.model, self.timeout, self.poll, self.settle, self.home, self.runner = model, timeout, poll, settle, home, runner or run_cmd
 
-    def run(self, prompt: str, workdir: str, title: str = "harness") -> dict:
+    def run(self, prompt: str, workdir: str, title: str = "harness", stop=None) -> dict:
+        refuse_costly(self.model)
         marker = os.path.join(workdir, DONE)
         if os.path.exists(marker):
             os.unlink(marker)
         full = (f"{prompt}\n\nWork only inside the directory {workdir}. Do not ask questions. "
                 f"When you are completely finished, create an empty file named {DONE} in {workdir}.")
         t0 = time.time()
-        r = self.runner([AGENTAPI, "new-conversation", f"--model={self.model}", f"--title={title}", full],
-                        capture_output=True, text=True, env=env(self.home), timeout=60)
+        try:
+            r = self.runner([AGENTAPI, "new-conversation", f"--model={self.model}", f"--title={title}", full],
+                            capture_output=True, text=True, env=env(self.home), timeout=60)
+        except subprocess.TimeoutExpired:                 # the conversation may exist; its id is lost (see the spec: orphan risk)
+            raise AgentError("agentapi new-conversation timed out") from None
         try:
             cid = json.loads(r.stdout)["response"]["newConversation"]["conversationId"]
         except (ValueError, KeyError, TypeError):
             raise AgentError(f"agentapi did not start a conversation (exit {r.returncode}): {(r.stderr or r.stdout)[:300]}") from None
-        finished = False
+        finished, stopped = False, None
         while time.time() - t0 < self.timeout:
+            stopped = stop() if stop else None
+            if stopped:
+                break
             if os.path.exists(marker):
                 finished = True
-                time.sleep(self.settle)                 # let the agent record its final step
+                end = time.time() + self.settle         # let the agent record its final step; a stop still ends it at once
+                while time.time() < end and not (stop and stop()):
+                    time.sleep(min(self.poll, 0.2))
                 break
             time.sleep(self.poll)
         if os.path.exists(marker):
             os.unlink(marker)
-        store = read_store(cid, self.home)
+        if stopped:
+            return {"harness": self.name, "requested_agent": self.name, "requested_model": self.model, "models_used": [], "identity_source": "none",
+                    "conversation_id": cid, "finished": False, "stopped": stopped, "seconds": round(time.time() - t0, 2), "model_calls": 0,
+                    "usage_raw": [], "cost_usd": None}
+        try:
+            store = read_store(cid, self.home)
+        except (sqlite3.Error, OSError) as e:
+            raise AgentError(f"conversation store unreadable: {type(e).__name__}") from None
         models = sorted({c["model_id"] or c["model_display"] for c in store["model_calls"] if c["model_id"] or c["model_display"]})
-        return {"harness": self.name, "requested_model": self.model, "models_used": models, "conversation_id": cid,
+        return {"harness": self.name, "requested_agent": self.name, "requested_model": self.model, "models_used": models,
+                "identity_source": "execution_record" if models else "none", "conversation_id": cid,
                 "finished": finished, "seconds": round(time.time() - t0, 2), "model_calls": len(store["model_calls"]),
                 "usage_raw": [c["usage_raw_fields_1_4"] for c in store["model_calls"]], "cost_usd": None,
                 "all_steps_done": store["all_steps_done"], "command_outputs": store["command_outputs"][-5:]}
 
 
-ADAPTERS = {"antigravity": Antigravity}
+ADAPTERS = {"antigravity": Antigravity, "claude-code": ClaudeCode}      # another agent = one class with `run` + one entry here
 
 
-def make_agent(kind: str, model: str) -> CodingAgent:
+def make_agent(kind: str, model: str, **kw) -> CodingAgent:
     """The configured adapter (HARNESS_AGENT), or AgentError naming the ones that exist."""
     if kind not in ADAPTERS:
         raise AgentError(f"unknown coding agent {kind!r}; available: {sorted(ADAPTERS)}")
-    return ADAPTERS[kind](model)
+    return ADAPTERS[kind](model, **kw)
+

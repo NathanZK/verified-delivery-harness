@@ -29,7 +29,11 @@ def main():
         sys.exit("TRANSPORT=relay needs SIMHOURS_RELAY_URL and SIMHOURS_RELAY_KEY in the environment")
     os.makedirs(os.path.dirname(cfg.db_path) or ".", exist_ok=True)
     store = Store(cfg.db_path)
-    core = Core(cfg, store, load_product(os.environ.get("HARNESS_PRODUCT", "")))
+    pipe = None
+    if cfg.pipeline:
+        from harness.pipeline import Pipeline
+        pipe = Pipeline.from_env(store)
+    core = Core(cfg, store, load_product(os.environ.get("HARNESS_PRODUCT", "")), pipeline=pipe)
     if os.environ.get("HARNESS_SMOKE") == "1":          # sandbox self-check beside the front door (harness/smoke.py)
         from harness import smoke
         threading.Thread(target=smoke.run, name="smoke", daemon=True).start()

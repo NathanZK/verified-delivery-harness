@@ -1,0 +1,726 @@
+"""The build pipeline: one order becomes a released, traceable version in a product repository.
+
+  preflight -> analyse -> plan -> implement -> freeze -> checks -> evaluate -> (planted bugs) -> release
+
+The hidden checks are written only AFTER the builder's tree is frozen: copied to a harness-owned snapshot (what is examined AND what is released, one file set)
+with its digest recorded. No check, examiner prompt or examiner transcript exists while any builder-side session can run. This is a time ordering, not an
+operating-system boundary: coding agents run as the harness's own user (see README, Isolation).
+
+Responsibilities are split three ways. The ROUTER (harness/router.py) says which agent and model serve a role and whether the model that
+actually ran is acceptable. An ADAPTER (one class per coding agent, registered in harness/agent.py) runs one coding agent. This module is the HARNESS: it orders the
+stages, writes the ledger, enforces budget, kill switch and model separation, judges the result and releases. It names no agent or model.
+
+Decisions that matter (the spec is docs/staging/specs/2026-12-17-build-pipeline.md):
+- The hidden checks are written by the `checks` role from the client's rules only, stored at once in the bot's private checks repository, and
+  fetched back only to evaluate. They are never in a workspace, prompt, ledger, kv, issue or error text. The verdict is computed here; the
+  builder learns nothing from it.
+- Nothing is released without a passing verdict recorded for the same files (tree digest) and the same stored checks (blob sha).
+- Every external effect (repo, issue, checks file, commit) is probed before it is done and recorded after, so a lost response or a crash
+  never creates a second one; calling run() again resumes. Spend is counted before an agent starts, so a crash cannot undercount it.
+- Run states: running -> released | failed | refused | stopped. `released` and `refused` are final; `failed` and `stopped` can be resumed.
+- A stop (kill file, run budget, time budget) is checked before every stage and agent run and inside the agent's wait loop. The harness then
+  does nothing further. It cannot cancel an agent conversation that is already running (see README, Isolation).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import threading
+import time
+from dataclasses import dataclass, field
+
+from harness import examiner, gitops, isolation as iso
+from harness.agent import ADAPTERS, AgentError, make_agent
+from harness.build import build, read_files, read_files_report
+from harness.router import IdentityError, RouteError, Routes, Separation, identity_check, load_routes
+from harness.store import scope
+
+STAGE_OUTCOMES = ("ok", "tests_failed", "agent_error", "agent_unfinished", "model_substituted", "verdict_failed", "git_error", "refused", "stopped")
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+_ACTIVE: set[str] = set()                      # runs in progress in this process (one harness process per database is assumed; see README)
+_ACTIVE_LOCK = threading.Lock()
+_RUN_LOCK = threading.Lock()                   # one pipeline run at a time per process: the examiner kills the builder role's processes, and Sim Hours allows one open run
+RUN_KEY = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
+SHADOW_NAMES = set(iso.SHADOWED) | {"sitecustomize", "usercustomize"}
+
+
+@dataclass
+class PipelineConfig:
+    ledger_dir: str = "ledger"
+    control_dir: str = ""                      # holds KILL / KILL-<run_id>; default <iso.root_dir()>/harness/control
+    evidence_dir: str = "."
+    budget_seconds: float = 3600.0
+    budget_runs: int = 12
+    checks_repo: str = ""                      # owner/name of the bot's private checks repository
+    owner: str = ""                            # account that owns the product repositories (default: the bot login)
+    allow_writes: bool = False                 # the owner's go-ahead for writes to GitHub
+    git_name: str = "verified-delivery-harness"
+    git_email: str = "harness@invalid.local"
+    max_rounds: int = 3
+    extra: dict = field(default_factory=dict)
+
+    @classmethod
+    def from_env(cls, env=None) -> "PipelineConfig":
+        e = os.environ if env is None else env
+        def num(k, d, cast):
+            try:
+                return cast(e.get(k) or d)
+            except ValueError:
+                return d
+        return cls(ledger_dir=e.get("LEDGER_DIR", "ledger"), control_dir=e.get("CONTROL_DIR", ""), evidence_dir=e.get("EVIDENCE_DIR", "."),
+                   budget_seconds=num("BUDGET_SECONDS", 3600, float), budget_runs=num("BUDGET_AGENT_RUNS", 12, int),
+                   checks_repo=(e.get("HARNESS_CHECKS_REPO") or "").strip(), owner=(e.get("HARNESS_PRODUCT_OWNER") or e.get("HARNESS_GITHUB_LOGIN") or "").strip(),
+                   allow_writes=e.get("HARNESS_ALLOW_GITHUB_WRITES") == "1", git_name=e.get("HARNESS_GIT_NAME", "verified-delivery-harness"),
+                   git_email=e.get("HARNESS_GIT_EMAIL", "harness@invalid.local"))
+
+
+class GitHubGateway:
+    """The GitHub calls the pipeline makes, over gitops (which checks the bot identity before every write). `http` may inject get/post/put."""
+
+    def __init__(self, token: str | None = None, http: dict | None = None):
+        self.token, self.http = token, http or {}
+
+    def _tok(self):
+        return self.token or gitops.token_from_env()
+
+    def check_identity(self):
+        return gitops.check_identity(self._tok(), get=self.http.get("get"))
+
+    def get_repo(self, full):
+        return gitops.github_get_repo(self._tok(), full, get=self.http.get("get"))
+
+    def create_repo(self, name, org, description):
+        return gitops.github_create_repo(self._tok(), name, org=org, post=self.http.get("post"), get=self.http.get("get"), description=description)
+
+    def list_issues(self, full):
+        return gitops.github_list_issues(self._tok(), full, get=self.http.get("get"))
+
+    def create_issue(self, full, title, body):
+        return gitops.github_create_issue(self._tok(), full, title, body, post=self.http.get("post"), get=self.http.get("get"))
+
+    def checks_put(self, repo, path, data, message):
+        return gitops.checks_put(repo, path, data, message, token=self._tok(), get=self.http.get("get"), put=self.http.get("put"), skip_equal=True)
+
+    def checks_stat(self, repo, path):
+        return gitops.checks_stat(repo, path, token=self._tok(), get=self.http.get("get"))
+
+    def push(self, repo_dir, remote_url, branch="main"):
+        self.check_identity()                                    # before every push, whatever the remote: the harness never pushes under an unverified identity
+        token = self._tok() if remote_url.startswith("https://") else None
+        return gitops.push_and_verify(repo_dir, remote_url, branch=branch, token=token, get=self.http.get("get"))
+
+
+class Halt(Exception):
+    """End the run in `state` for `reason` (a code; `detail` is free text, redacted before it is stored)."""
+
+    def __init__(self, state: str, reason: str, detail: str = ""):
+        super().__init__(f"{state}: {reason} {detail}")
+        self.state, self.reason, self.detail = state, reason, detail
+
+
+def tree_digest(files: dict) -> str:
+    h = hashlib.sha256()
+    for k in sorted(files):
+        h.update(k.encode() + b"\0" + files[k].encode() + b"\0")
+    return h.hexdigest()
+
+
+class Ledger:
+    """<dir>/<run_id>.jsonl, one JSON object per line. A (stage, attempt) already present is not written again; a partial last line is ignored."""
+
+    def __init__(self, directory: str, run_id: str):
+        os.makedirs(directory or ".", exist_ok=True)
+        self.path = os.path.join(directory, f"{run_id}.jsonl")
+
+    def lines(self) -> list:
+        out = []
+        if os.path.exists(self.path):
+            for ln in open(self.path):
+                try:
+                    out.append(json.loads(ln))
+                except ValueError:
+                    pass
+        return out
+
+    def stage(self, line: dict):
+        if any(not x.get("summary") and x.get("stage") == line["stage"] and x.get("attempt") == line["attempt"] for x in self.lines()):
+            return
+        self._append(line)
+
+    def summary(self, line: dict):
+        self._append({**line, "summary": True})
+
+    def _append(self, obj):
+        lead = ""
+        if os.path.exists(self.path) and os.path.getsize(self.path):
+            with open(self.path, "rb") as fh:
+                fh.seek(-1, os.SEEK_END)
+                lead = "" if fh.read(1) == b"\n" else "\n"                   # a crash left a partial line: end it so this record is not lost with it
+        with open(self.path, "a") as fh:
+            fh.write(lead + json.dumps(obj, default=str) + "\n")
+
+
+class _Run:
+    def __init__(self, p: "Pipeline", spec: dict, run_id: str):
+        self.p, self.spec, self.id = p, spec, run_id
+        self.product, self.order, self.rules = spec["product"], spec["order_id"], spec["rules"]
+        self.ledger = Ledger(p.cfg.ledger_dir, run_id)
+        self.seg_start = p.now()
+        self.sep = Separation.restore(self.get("sep"))
+        self.evidence: dict = {}
+
+    def get(self, key, default=None):
+        return self.p.store.kv_get(scope(self.id, key), default)
+
+    def set(self, key, value):
+        self.p.store.kv_set(scope(self.id, key), value)
+
+    def spent(self) -> float:
+        return float(self.get("spent_s", 0)) + (self.p.now() - self.seg_start)
+
+    def bump(self, key) -> int:
+        n = int(self.get(key, 0)) + 1
+        self.set(key, n)
+        return n
+
+
+class CountedAgent:
+    """Wraps a routed agent: stop check and run count BEFORE the agent starts; the agent's own wait loop polls the mid-stage stop."""
+
+    def __init__(self, run: _Run, route, agent):
+        self.run_, self.route, self.agent = run, route, agent
+        self.name, self.model = getattr(agent, "name", route.agent), route.model
+        self.ordinals: list[int] = []
+
+    def run(self, prompt, workdir, title="harness", stop=None):
+        reason = self.run_.p.should_stop(self.run_, agent=True)
+        if reason:
+            return {"harness": self.name, "requested_agent": self.route.agent, "requested_model": self.route.model, "models_used": [],
+                    "identity_source": "none", "finished": False, "stopped": reason, "seconds": 0, "model_calls": 0, "usage_raw": [], "cost_usd": None}
+        n = self.run_.bump("agent_runs")                       # counted before it starts: a crash cannot undercount
+        self.ordinals.append(n)
+        try:
+            rec = self.agent.run(prompt, workdir, title=title, stop=lambda: self.run_.p.should_stop(self.run_, agent=False))
+        finally:
+            self.run_.p._end(self.run_)                           # elapsed time is stored after every invocation, so a crash cannot lose it
+        rec.setdefault("requested_agent", self.route.agent)
+        rec.setdefault("requested_model", self.route.model)
+        return rec
+
+
+class Pipeline:
+    def __init__(self, cfg: PipelineConfig, store, routes: Routes | RouteError, github=None, agents: dict | None = None, now=time.time):
+        self.cfg, self.store, self.routes, self.gh, self.agents, self.now = cfg, store, routes, github or GitHubGateway(), agents or {}, now
+        self.control = cfg.control_dir or os.path.join(iso.root_dir(), "harness", "control")
+
+    @classmethod
+    def from_env(cls, store, env=None, github=None, agents=None) -> "Pipeline":
+        e = os.environ if env is None else env
+        try:
+            routes = load_routes(e.get("HARNESS_ROUTES", ""), ADAPTERS)
+        except RouteError as err:
+            routes = err
+        return cls(PipelineConfig.from_env(e), store, routes, github=github, agents=agents)
+
+    # ---- guiderails ------------------------------------------------------------------------------------------------
+
+    def should_stop(self, run: _Run, agent: bool = False):
+        try:                                                     # an unreadable control directory is not "no kill switch": fail closed
+            names = set(os.listdir(self.control)) if os.path.isdir(self.control) else set()
+        except OSError:
+            return "kill_switch"
+        if "KILL" in names or f"KILL-{run.id}" in names:
+            return "kill_switch"
+        if agent and int(run.get("agent_runs", 0)) >= self.cfg.budget_runs:
+            return "budget_runs"
+        if run.spent() >= self.cfg.budget_seconds:
+            return "budget_time"
+        return None
+
+    def _begin(self, run: _Run, stage: str) -> int:
+        reason = self.should_stop(run)
+        if reason:
+            raise Halt("stopped", reason)
+        run.evidence.setdefault("stages", []).append(stage)
+        return run.bump(f"starts:{stage}")
+
+    def _end(self, run: _Run):
+        run.set("spent_s", run.spent())
+        run.seg_start = self.now()
+
+    # ---- run -------------------------------------------------------------------------------------------------------
+
+    def run(self, spec: dict, run_id: str | None = None, resume: bool = False) -> dict:
+        order = (spec or {}).get("order_id")
+        rk = (spec or {}).get("run_key")
+        if not isinstance(order, str) or not order or not SLUG.match(str(spec.get("product", ""))) or (rk is not None and not (isinstance(rk, str) and RUN_KEY.match(rk))):
+            return {"state": "refused", "reason": "bad_spec", "run_id": None, "release": None, "evidence_path": None}
+        order = f"{order}|{rk}" if rk else order                  # a new Sim Hours run that reuses an order id is a NEW pipeline run (the run key is Core's run id)
+        if isinstance(self.routes, RouteError):
+            return {"state": "refused", "reason": self.routes.code, "detail": self.routes.detail[:200], "run_id": None, "release": None, "evidence_path": None}
+        with _ACTIVE_LOCK:
+            if order in _ACTIVE:
+                return {"state": "busy", "reason": "busy", "run_id": None, "release": None, "evidence_path": None}
+            _ACTIVE.add(order)
+        try:
+            with _RUN_LOCK:
+                return self._run_locked(spec, run_id, resume, order)
+        finally:
+            with _ACTIVE_LOCK:
+                _ACTIVE.discard(order)
+
+    def _run_locked(self, spec, run_id, resume, order_key) -> dict:
+        okey = scope(order_key, "run")
+        prior = self.store.kv_get(okey)
+        run_id = prior or run_id or f"run-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(self.now()))}-{hashlib.sha256(os.urandom(8)).hexdigest()[:6]}"
+        self.store.kv_set(okey, run_id)
+        run = _Run(self, spec, run_id)
+        state = run.get("state")
+        if state in ("released", "refused") or (state in ("failed", "stopped") and not resume):
+            return run.get("outcome")
+        if state == "running" and not resume:                       # a crash left it running with no live claim
+            out = self._outcome(run, "failed", "internal_error", "the previous process ended while the run was in progress")
+            run.set("state", "failed"); run.set("outcome", out)
+            return out
+        if run.get("start") is None:
+            run.set("start", int(self.now()))
+        run.set("state", "running")
+        t0 = self.now()
+        state, reason, detail, release = "failed", "internal_error", "", None
+        try:
+            release = self._execute(run)
+            state, reason = "released", ""
+        except Halt as h:
+            state, reason, detail = h.state, h.reason, h.detail
+        except RouteError as e:
+            state, reason, detail = "refused", e.code, e.detail
+        except IdentityError as e:
+            state, reason, detail = "refused", "model_substituted", str(e)
+        except examiner.ChecksRefused as e:                          # after the build: resumable, only the checks stage reruns against the frozen tree
+            state, reason, detail = "failed", e.code, str(e)
+        except gitops.GitError as e:
+            state, reason, detail = "failed", "git_error", str(e)
+        except AgentError as e:                                      # an adapter may carry a reason code
+            state, reason, detail = "failed", getattr(e, "code", None) or "agent_error", str(e)
+        except Exception as e:                                       # honest failure; the summary is still written
+            state, reason, detail = "failed", "internal_error", f"{type(e).__name__}: {e}"
+        finally:
+            self._end(run)
+        detail = gitops.redact_all(detail)[:200]
+        out = self._outcome(run, state, reason, detail, release)
+        run.ledger.summary({"run": run.id, "state": state, "reason": reason, "seconds": round(run.spent(), 2), "agent_runs": int(run.get("agent_runs", 0))})
+        run.set("state", state); run.set("outcome", out)
+        self._evidence(run, {"outcome": {k: v for k, v in out.items() if k != "evidence_path"}})
+        return out
+
+    def _outcome(self, run, state, reason, detail="", release=None) -> dict:
+        return {"run_id": run.id, "state": state, "reason": reason, "detail": detail, "release": release, "evidence_path": self._evidence_path(run)}
+
+    def _evidence_path(self, run) -> str:
+        return os.path.join(self.cfg.evidence_dir, "pipeline", f"{run.id}.json")
+
+    def _evidence(self, run, data: dict):
+        """Harness-only evidence (per-rule detail, planted bugs). Never served, never in the order note."""
+        path = self._evidence_path(run)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        cur = {}
+        if os.path.exists(path):
+            try:
+                cur = json.load(open(path))
+            except ValueError:
+                cur = {}
+        cur.update(data)
+        cur.setdefault("run_id", run.id)
+        tmp = f"{path}.tmp-{os.getpid()}"
+        with open(tmp, "w") as fh:
+            json.dump(cur, fh, indent=1, default=str)
+        os.replace(tmp, path)                                    # never a half-written evidence file
+
+    # ---- stages ----------------------------------------------------------------------------------------------------
+
+    def _execute(self, run: _Run) -> dict:
+        iso.setup()
+        spec = run.spec
+        if not spec.get("rules") or not isinstance(spec["rules"], dict):
+            raise Halt("refused", "no_rules", "the product defines no rules to check")
+        if not self.cfg.allow_writes:
+            raise Halt("refused", "writes_not_approved", "HARNESS_ALLOW_GITHUB_WRITES=1 is the owner's go-ahead for GitHub writes")
+        if not self.cfg.checks_repo or "/" not in self.cfg.checks_repo:
+            raise Halt("refused", "bad_routes", "HARNESS_CHECKS_REPO (owner/name) is required")
+        repo = self._preflight(run)
+        ws = iso.workspace(run.id)
+        self._evidence(run, {"agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root"})
+        self._text_stage(run, "analyse", repo, ws, self._prompt_analyse(spec))
+        self._text_stage(run, "plan", repo, ws, self._prompt_plan(spec, ws))
+        self._implement(run, repo, ws)
+        snap = self._freeze(run, ws)
+        self._checks(run)
+        self._evaluate(run, snap)
+        self._planted(run, snap)
+        return self._release(run, repo, ws, snap)
+
+    def _step(self, run, key, fn):
+        done = run.get(f"step:{key}")
+        if done is not None:
+            return done
+        v = fn()
+        run.set(f"step:{key}", v)
+        return v
+
+    def _hline(self, run, stage, attempt, outcome, seconds=0.0, commit=None, **extra):
+        run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": stage, "role": None, "attempt": attempt,
+                          "requested_agent": None, "requested_model": None, "harness": "harness", "model": None, "identity_source": None,
+                          "conversation_id": None, "tokens": None, "usage_raw": None, "cost_usd": None, "seconds": round(seconds, 2),
+                          "outcome": outcome, "commit": commit, **extra})
+
+    # -- preflight
+
+    def _preflight(self, run: _Run) -> dict:
+        attempt, t0 = self._begin(run, "preflight"), self.now()
+        try:
+            self.gh.check_identity()
+            repo = self._step(run, "repo", lambda: self._ensure_repo(run))
+            order_issue = self._ensure_issue(run, "order", f"{run.product}: order {run.order}", f"Order `{run.order}`. Run `{run.id}`.\n\n{run.spec.get('brief', '')[:4000]}")
+            init = self._step(run, "init_commit", lambda: self._initial_commit(run, repo, order_issue))
+            if not (init.get("push") or {}).get("verified"):
+                raise gitops.GitError("the initial commit could not be read back from the product repository")
+            self._step(run, "preflight_file", lambda: self.gh.checks_put(
+                self.cfg.checks_repo, f"{run.product}/{run.order}/{run.id}/preflight.json", {"run": run.id, "start": run.get("start")}, f"preflight {run.id}"))
+        except gitops.GitError as e:
+            self._hline(run, "preflight", attempt, "git_error", self.now() - t0, error=gitops.redact_all(str(e))[:200])
+            raise Halt("failed", "preflight_failed", str(e))
+        self._hline(run, "preflight", attempt, "ok", self.now() - t0, commit=init.get("commit"))
+        self._end(run)
+        return repo
+
+    def _repo_name(self, run) -> str:
+        slug = re.sub(r"[^a-z0-9]+", "-", run.order.lower()).strip("-")[:40] or "order"
+        key = f"{run.order}|{run.spec.get('run_key') or ''}"      # one repository per (order, run): a reused order id in a new run never touches the first run's repository
+        return f"vdh-{run.product}-{slug}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"[:100]
+
+    def _ensure_repo(self, run) -> dict:
+        owner = self.cfg.owner
+        if not owner:
+            raise Halt("refused", "bad_routes", "HARNESS_GITHUB_LOGIN or HARNESS_PRODUCT_OWNER is required")
+        name, marker = self._repo_name(run), f"vdh:order={run.order}" + (f":run={run.spec['run_key']}" if run.spec.get("run_key") else "")
+        full = f"{owner}/{name}"
+
+        def adopt(r):
+            if r["owner"].lower() != owner.lower() or not r["private"] or r["description"] != marker:
+                raise Halt("failed", "preflight_failed", f"{full} exists but is not this order's private repository")
+            return {"full_name": r["full_name"], "html_url": r["html_url"], "clone_url": r["clone_url"]}
+        found = self.gh.get_repo(full)
+        if found:
+            return adopt(found)
+        login = (os.environ.get("HARNESS_GITHUB_LOGIN") or "").strip()
+        try:
+            c = self.gh.create_repo(name, None if owner.lower() == login.lower() else owner, marker)
+            return {"full_name": c["full_name"], "html_url": c["html_url"], "clone_url": c["clone_url"]}
+        except gitops.GitError:
+            again = self.gh.get_repo(full)                       # a lost response, or a name taken by someone else
+            if again:
+                return adopt(again)
+            raise
+
+    def _ensure_issue(self, run, step, title, body) -> int:
+        def make():
+            repo = run.get("step:repo")
+            marker = f"<!-- vdh:{run.id}:{step} -->"
+            for i in self.gh.list_issues(repo["full_name"]):
+                if marker in i["body"]:
+                    return i["number"]
+            return self.gh.create_issue(repo["full_name"], title, f"{body}\n\n{marker}")["number"]
+        issues = self._step(run, "issues", lambda: {})
+        if step not in issues:
+            issues = {**issues, step: make()}
+            run.set("step:issues", issues)
+        return issues[step]
+
+    def _clone(self, run) -> str:
+        return os.path.join(iso.root_dir(), "harness", "products", run.product, run.id)
+
+    def _ident(self):
+        return self.cfg.git_name, self.cfg.git_email
+
+    def _initial_commit(self, run, repo, order_issue) -> dict:
+        d = self._clone(run)
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        sha = gitops.commit_all(d, f"Initialise product repository\n\nRefs #{order_issue}\nRun: {run.id}", *self._ident(), env=gitops.fixed_dates(run.get("start")))
+        return {"commit": sha, "push": self.gh.push(d, repo["clone_url"])}
+
+    # -- checks
+
+    def _snapshot_dir(self, run) -> str:
+        return os.path.join(iso.root_dir(), "harness", "frozen", run.id)
+
+    def _freeze(self, run: _Run, ws: str) -> str:
+        """The builder's tree becomes fixed. ONE file set (read_files_report) is copied to a harness-owned snapshot and its digest recorded; the verdict
+        examines the snapshot and the release ships the snapshot, so what is judged is what is released. A workspace holding anything that file set would drop
+        silently, or anything that would shadow the standard library when examined (and so be judged differently from how it ships), is refused."""
+        snap = self._snapshot_dir(run)
+        if run.get("step:freeze") is not None:
+            return snap
+        attempt, t0 = self._begin(run, "freeze"), self.now()
+        files, dropped = read_files_report(ws)
+        bad = [(p, r) for p, r in dropped if r in ("link", "not_regular", "oversize", "non_utf8")]
+        for p in files:
+            top = p.split(os.sep)[0]
+            if (top[:-3] if top.endswith(".py") else top) in SHADOW_NAMES:
+                bad.append((p, "shadows_stdlib"))
+        if bad:
+            self._hline(run, "freeze", attempt, "refused", self.now() - t0, files=len(files))
+            raise Halt("failed", "freeze_refused", "unsupported workspace content: " + ", ".join(f"{p} ({r})" for p, r in bad[:5]))
+        shutil.rmtree(snap, ignore_errors=True)
+        os.makedirs(snap, exist_ok=True)
+        for rel, content in files.items():
+            dst = os.path.join(snap, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "w", encoding="utf-8") as fh:
+                fh.write(content)
+        rec = {"tree_digest": tree_digest(files), "at": self.now(), "files": len(files)}
+        run.set("step:freeze", rec)
+        self._hline(run, "freeze", attempt, "ok", self.now() - t0, files=len(files))
+        self._evidence(run, {"frozen": {**rec, "left_out_by_policy": sorted(p for p, r in dropped if r == "hidden")[:50]}})
+        self._end(run)
+        return snap
+
+    def _checks(self, run: _Run):
+        route = self.routes.resolve("checks")
+        path = f"{run.product}/{run.order}/{run.id}/checks.json"
+        if run.get("step:checks") is not None:
+            return
+        if run.get("step:freeze") is None:
+            raise Halt("failed", "quiescence_failed", "the checks cannot be written before the builder's tree is frozen")
+        attempt, t0 = self._begin(run, "checks"), self.now()
+        stored = self.gh.checks_stat(self.cfg.checks_repo, path)
+        info = None
+        if stored:                                               # a crash after checks_put: reuse, never write them twice
+            try:
+                examiner.coverage(examiner.validate_cases(stored["data"].get("cases")), run.rules)
+                info = {"blob_sha": stored["blob_sha"], "commit": None, "reused": True}
+            except examiner.ChecksRefused:
+                info = None
+        if info is None:
+            ca = CountedAgent(run, route, self._agent(route))
+
+            def on_rec(rec):
+                self._observe(run, "checks", "checks", route, rec, ca.ordinals[-1] if ca.ordinals else attempt, rec.get("seconds") or 0)
+            try:
+                cases, _ = examiner.write_checks(run.rules, ca, on_record=on_rec)
+            except AgentError as e:                             # the examiner's own words can describe the cases: keep only the reason code
+                raise Halt("failed", getattr(e, "code", None) or "agent_error", "") from None
+            put = self.gh.checks_put(self.cfg.checks_repo, path, {"cases": cases}, f"checks for {run.product}/{run.order} ({run.id})")
+            info = {"blob_sha": put.get("blob_sha"), "commit": put.get("commit"), "reused": False}
+            del cases                                            # the harness keeps no copy
+        run.set("step:checks", {"path": path, **info})
+        self._hline(run, "checks_stored", attempt, "ok", self.now() - t0, commit=info.get("commit"))
+        self._end(run)
+
+    def _agent(self, route):
+        a = self.agents.get(route.role)
+        if a is not None:
+            return a
+        return make_agent(route.agent, route.model, **({"effort": route.effort} if route.effort else {}))
+
+    def _observe(self, run, stage, role, route, rec, attempt, seconds):
+        """Ledger line for one agent invocation, then the verdict on its identity. Raises Halt."""
+        line = {"run": run.id, "product": run.product, "order": run.order, "stage": stage, "role": role, "attempt": attempt,
+                "requested_agent": route.agent, "requested_model": route.model, "harness": rec.get("harness"), "model": rec.get("models_used"),
+                "identity_source": rec.get("identity_source"), "conversation_id": rec.get("conversation_id"), "tokens": rec.get("tokens"),
+                "usage_raw": rec.get("usage_raw"), "cost_usd": rec.get("cost_usd"), "seconds": rec.get("seconds"), "commit": None, "evidence": rec.get("evidence")}
+        def fail(outcome, state, reason, detail=""):
+            run.ledger.stage({**line, "outcome": outcome, "error": gitops.redact_all(detail)[:200]})
+            raise Halt(state, reason, detail)
+        if rec.get("stopped"):
+            fail("stopped", "stopped", rec["stopped"])
+        if not rec.get("finished") and not rec.get("models_used"):
+            fail("agent_unfinished", "failed", "agent_unfinished", "the agent did not signal completion")
+        try:
+            actual = identity_check(route, rec)
+            run.sep.observe(role, actual)
+            run.set("sep", run.sep.snapshot())
+        except IdentityError as e:
+            fail("model_substituted", "refused", "model_substituted", str(e))
+        if not rec.get("finished"):
+            fail("agent_unfinished", "failed", "agent_unfinished", "the agent did not signal completion")
+        run.ledger.stage({**line, "outcome": "ok"})
+
+    # -- analyse / plan
+
+    def _prompt_analyse(self, spec) -> str:
+        rules = "\n".join(f"[{k}] {v}" for k, v in spec["rules"].items())
+        return (f"{spec.get('brief', '')}\n\nClient rules:\n{rules}\n\nAnalyse the work. Write docs/analysis.md: what must be built, the interfaces, "
+                "and the edge cases. Do not write code.")
+
+    def _prompt_plan(self, spec, ws) -> str:
+        rules = "\n".join(f"[{k}] {v}" for k, v in spec["rules"].items())
+        try:
+            analysis = open(os.path.join(ws, "docs", "analysis.md"), encoding="utf-8").read()[:6000]
+        except OSError:
+            analysis = ""
+        return f"{spec.get('brief', '')}\n\nClient rules:\n{rules}\n\nAnalysis:\n{analysis}\n\nWrite docs/plan.md: the small steps to build it with tests. Do not write code."
+
+    def _text_stage(self, run, stage, repo, ws, prompt):
+        if run.get(f"step:{stage}") is not None:
+            return
+        attempt, t0 = self._begin(run, stage), self.now()
+        self._ensure_issue(run, stage, f"{run.product}: {stage}", f"Stage `{stage}` of run `{run.id}`.")
+        route = self.routes.resolve(stage)
+        ca = CountedAgent(run, route, self._agent(route))
+        try:
+            rec = ca.run(prompt, ws, title=f"{run.product}-{stage}")
+        except AgentError as e:
+            run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": stage, "role": stage, "attempt": ca.ordinals[-1] if ca.ordinals else attempt,
+                              "requested_agent": route.agent, "requested_model": route.model, "harness": None, "model": None, "outcome": "agent_error",
+                              "error": gitops.redact_all(str(e))[:200], "commit": None, "tokens": None, "cost_usd": None})
+            raise Halt("failed", getattr(e, "code", None) or "agent_error", str(e))
+        self._observe(run, stage, stage, route, rec, ca.ordinals[-1] if ca.ordinals else attempt, self.now() - t0)
+        run.set(f"step:{stage}", {"ok": True})
+        self._end(run)
+
+    # -- implement
+
+    def _implement(self, run, repo, ws):
+        if run.get("step:implement") is not None:
+            return
+        self._begin(run, "implement")
+        self._ensure_issue(run, "implement", f"{run.product}: implement", f"Stage `implement` of run `{run.id}`.")
+        route = self.routes.resolve("implement")
+        ca = CountedAgent(run, route, self._agent(route))
+
+        def gate(rec):
+            actual = identity_check(route, rec)
+            run.sep.observe("implement", actual)
+            run.set("sep", run.sep.snapshot())
+        task = self._prompt_implement(run, ws)
+        written = []
+
+        def write_line(bl):                                      # each round is in the ledger as soon as it ends: a crash mid-stage loses none
+            i = len(written)
+            written.append(bl)
+            run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": "implement", "role": "implement",
+                              "attempt": ca.ordinals[i] if i < len(ca.ordinals) else i + 1, "requested_agent": bl.get("requested_agent") or route.agent,
+                              "requested_model": bl.get("requested_model") or route.model, "harness": bl.get("harness"), "model": bl.get("model"),
+                              "identity_source": bl.get("identity_source"), "conversation_id": bl.get("conversation_id"), "tokens": bl.get("tokens"),
+                              "usage_raw": bl.get("usage_raw"), "cost_usd": bl.get("cost_usd"), "seconds": bl.get("seconds"), "outcome": bl.get("outcome"),
+                              "commit": None, "evidence": bl.get("evidence"), "round": bl.get("round"), "error": gitops.redact_all(bl.get("error") or "")[:200] or None})
+        res = build(task, ws, ca, iso.visible_tests, product=run.product, max_rounds=self.cfg.max_rounds, after_round=gate, on_line=write_line)
+        if res.ok:
+            run.set("step:implement", {"ok": True, "rounds": res.rounds})
+            self._end(run)
+            return
+        oc, err = res.outcome, res.error or ""
+        if oc == "stopped":
+            raise Halt("stopped", res.stopped)
+        if oc == "model_substituted":
+            raise Halt("refused", "model_substituted", err)
+        if oc in ("agent_unfinished", "agent_error"):
+            raise Halt("failed", (res.error_code if oc == "agent_error" else None) or oc, err)
+        raise Halt("failed", "tests_failed", f"the visible tests still fail after {res.rounds} round(s)")
+
+    def _prompt_implement(self, run, ws) -> str:
+        rules = "\n".join(f"[{k}] {v}" for k, v in run.rules.items())
+        try:
+            plan = open(os.path.join(ws, "docs", "plan.md"), encoding="utf-8").read()[:6000]
+        except OSError:
+            plan = ""
+        return (f"{run.spec.get('brief', '')}\n\nClient rules:\n{rules}\n\nPlan:\n{plan}\n\nImplement it in this directory with pytest tests. "
+                "The harness runs your tests itself and judges the result separately.")
+
+    # -- evaluate / planted / release
+
+    def _fetch_checks(self, run) -> list:
+        info = run.get("step:checks")
+        stored = self.gh.checks_stat(self.cfg.checks_repo, info["path"])
+        if not stored or stored["blob_sha"] != info["blob_sha"]:
+            raise Halt("failed", "verdict_failed", "the stored checks changed since they were written")
+        cases = examiner.validate_cases(stored["data"].get("cases"))
+        examiner.coverage(cases, run.rules)
+        return cases
+
+    def _evaluate(self, run, snap):
+        if run.get("step:evaluate") is not None:
+            return
+        attempt, t0 = self._begin(run, "evaluate"), self.now()
+        frozen = run.get("step:freeze")
+        try:
+            cases = self._fetch_checks(run)
+            files = read_files(snap)                              # the frozen snapshot, never the live workspace
+            if tree_digest(files) != frozen["tree_digest"]:
+                raise Halt("failed", "verdict_failed", "the frozen snapshot no longer matches its recorded digest")
+            v = examiner.examine(cases, snap, detail=True)
+        except gitops.GitError as e:
+            self._hline(run, "evaluate", attempt, "git_error", self.now() - t0)
+            raise Halt("failed", "release_failed", f"checks could not be fetched: {e}")
+        finally:
+            cases = None
+        digest = tree_digest(files)
+        self._evidence(run, {"verdict": {"cases": v["cases"], "failed": v["failed"], "failed_rules": v.get("failed_rules"), "isolated": v["isolated"]}})
+        rec = {"passed": v["passed"], "tree_digest": digest, "cases": v["cases"], "failed": v["failed"], "isolated": v["isolated"],
+               "checks_blob_sha": run.get("step:checks")["blob_sha"]}
+        run.set("step:evaluate", rec)
+        self._hline(run, "evaluate", attempt, "ok" if v["passed"] else "verdict_failed", self.now() - t0, cases=v["cases"], failed=v["failed"])
+        self._end(run)
+        if not v["passed"]:
+            raise Halt("failed", "verdict_failed", f"{v['failed']} of {v['cases']} hidden check(s) failed")
+
+    def _planted(self, run, snap):
+        """Which planted bugs the checks catch: evidence only. It informs and never gates: anything that goes wrong here (a bad mutant, a GitHub error fetching the
+        checks) is recorded and the run goes on. Only a stop request (the kill switch or the budget) ends the run here."""
+        mutants = run.spec.get("planted")
+        if not mutants or run.get("step:planted") is not None:
+            return
+        self._begin(run, "planted")
+        try:
+            cases = self._fetch_checks(run)
+            try:
+                rep = examiner.planted_report(cases, snap, mutants, list(run.rules))
+            finally:
+                cases = None
+            self._evidence(run, {"planted": rep})
+        except Exception as e:                                   # includes Halt from a changed checks blob: the verdict step already judged that
+            self._evidence(run, {"planted": {"skipped": f"{type(e).__name__}"}})
+        run.set("step:planted", {"done": True})
+
+    def _release(self, run, repo, ws, snap) -> dict:
+        v = run.get("step:evaluate")
+        if not v or v.get("passed") is not True:
+            raise Halt("failed", "verdict_failed", "no passing verdict is recorded")      # the gate: release never trusts a caller's flag
+        attempt, t0 = self._begin(run, "release"), self.now()
+        try:
+            files = read_files(snap)
+            if tree_digest(files) != v["tree_digest"]:
+                raise Halt("failed", "release_failed", "the snapshot changed after it was evaluated")
+            if tree_digest(read_files(ws)) != v["tree_digest"]:       # a lingering writer: fail closed even though the snapshot is what ships
+                raise Halt("failed", "release_failed", "the workspace changed after it was frozen")
+            info = run.get("step:issues")
+            d = self._clone(run)
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(d)
+            dates = gitops.fixed_dates(run.get("start"))
+            gitops.commit_all(d, f"Initialise product repository\n\nRefs #{info['order']}\nRun: {run.id}", *self._ident(), env=dates)
+            for rel, content in files.items():
+                dst = os.path.join(d, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "w", encoding="utf-8") as fh:
+                    fh.write(content)
+            models = sorted({m for x in run.ledger.lines() if x.get("role") == "implement" for m in (x.get("model") or [])})
+            sha = gitops.commit_all(d, f"Release {run.product}\n\nRefs #{info['implement']}\nRun: {run.id}\nOrder: {run.order}\nBuilt with: {', '.join(models)}",
+                                    *self._ident(), env=dates)
+            push = self.gh.push(d, run.get("step:repo")["clone_url"])
+        except gitops.GitError as e:
+            self._hline(run, "release", attempt, "git_error", self.now() - t0)
+            raise Halt("failed", "release_failed", str(e))
+        except Halt:
+            self._hline(run, "release", attempt, "git_error", self.now() - t0)
+            raise
+        if not push.get("verified") or push.get("remote_sha") != sha:
+            self._hline(run, "release", attempt, "git_error", self.now() - t0, commit=sha)
+            raise Halt("failed", "release_failed", "the pushed commit could not be read back")
+        self._hline(run, "release", attempt, "ok", self.now() - t0, commit=sha)
+        self._end(run)
+        return {"commit": sha, "remote_sha": push["remote_sha"], "repo_url": run.get("step:repo")["html_url"], "issue": info["implement"], "isolated": v["isolated"]}

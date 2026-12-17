@@ -39,6 +39,7 @@ class Config:
     discovery: bool = False              # DISCOVERY=1: ask the client's people (model-driven) before building; off keeps the brief-only behaviour
     discovery_max_questions: int = 20    # harness ceiling, itself capped at the world's 60 per order
     discovery_deadline_s: float = 600.0
+    pipeline: bool = False               # PIPELINE=1: build through harness/pipeline.py (routed agents, hidden checks, gated release); off = brief-only behaviour
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -51,4 +52,4 @@ class Config:
             transport=e.get("TRANSPORT", "relay").strip().lower() or "relay", relay_url=e.get("SIMHOURS_RELAY_URL", "").strip(),
             relay_key=e.get("SIMHOURS_RELAY_KEY", "").strip(), relay_pollers=_clamp(e.get("RELAY_POLLERS"), 2, 1, 4),
             relay_wait_s=_clamp(e.get("RELAY_WAIT_S"), 20, 0, 25), discovery=e.get("DISCOVERY") == "1",
-            discovery_max_questions=_clamp(e.get("DISCOVERY_MAX_QUESTIONS"), 20, 0, 60), discovery_deadline_s=float(e.get("DISCOVERY_DEADLINE_S") or 600))
+            discovery_max_questions=_clamp(e.get("DISCOVERY_MAX_QUESTIONS"), 20, 0, 60), discovery_deadline_s=float(e.get("DISCOVERY_DEADLINE_S") or 600), pipeline=e.get("PIPELINE") == "1")

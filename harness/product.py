@@ -11,6 +11,7 @@ a class like `NullProduct`, then point `HARNESS_PRODUCT=package.module:Class` at
   change_from_text(text, now)      -> {"version", "params"} for a recognised change order, else None
   make_desk(store, world, run, emit) -> a desk (below)
   plan_questions(personas)         -> optional: ([(persona_id, topic, question)], not_asked); fixed questions when the model fails
+  rules(brief, findings)           -> optional: {rule_id: text}, the client rules the hidden checks must cover (PIPELINE=1); none => the build is refused
 
 A desk answers one run's deliveries and events:
 

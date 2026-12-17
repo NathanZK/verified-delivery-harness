@@ -1,0 +1,21 @@
+{
+ "ok": false,
+ "checks": {
+  "access": false,
+  "noninteractive": false,
+  "write": false,
+  "identity": false,
+  "failure": false
+ },
+ "requested_model": "haiku",
+ "actual_models": null,
+ "identity_source": null,
+ "api_key_in_env": null,
+ "seconds": null,
+ "error": "claude reported an error (no_credential): Not logged in \u00b7 Please run /login",
+ "write_read_back": null,
+ "agent": "claude-code",
+ "model": "haiku",
+ "effort": "low",
+ "at": 1797522870.751667
+}

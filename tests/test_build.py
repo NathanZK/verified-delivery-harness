@@ -6,14 +6,14 @@ import sys
 
 import pytest
 
-from harness import agent as agentmod, build as buildmod, examiner, isolation as iso, smoke
+from harness import agent as agentmod, build as buildmod, examiner, isolation as iso
 from harness.build import build, read_files
 
 GOOD = "def celsius_to_fahrenheit(c):\n    return c * 9 / 5 + 32\n"
 BUGGY = "def celsius_to_fahrenheit(c):\n    return c * 9 / 5 + 30\n"
 TESTS = "from temperature import celsius_to_fahrenheit as f\ndef test_a():\n    assert f(100) == 212\n"
-CASES = [{"call": "temperature:celsius_to_fahrenheit", "args": [-40], "expect": -40},
-         {"call": "temperature:celsius_to_fahrenheit", "args": [37], "expect": 98.6, "tol": 1e-6}]
+CASES = [{"call": "temperature:celsius_to_fahrenheit", "args": [-40], "expect": -40, "covers": "c2f"},
+         {"call": "temperature:celsius_to_fahrenheit", "args": [37], "expect": 98.6, "tol": 1e-6, "covers": "c2f"}]
 
 
 class FakeAgent:
@@ -23,7 +23,7 @@ class FakeAgent:
     def __init__(self, rounds, model="m-build"):
         self.rounds, self.model, self.prompts = list(rounds), model, []
 
-    def run(self, prompt, workdir, title=""):
+    def run(self, prompt, workdir, title="", stop=None):
         self.prompts.append(prompt)
         for p, c in self.rounds.pop(0).items():
             os.makedirs(os.path.dirname(os.path.join(workdir, p)), exist_ok=True)
@@ -45,7 +45,7 @@ def test_build_retries_with_test_output_and_ledgers_every_round(tmp_path):
     r = build("task", ws, a, pytest_in, product="p", ledger_path=ledger)
     assert r.ok and r.rounds == 2 and "212" in a.prompts[1] and "fail" in a.prompts[1]
     lines = [json.loads(l) for l in open(ledger)]
-    assert [l.get("outcome") for l in lines[:2]] == ["tests_failed", "tests_passed"]
+    assert [l.get("outcome") for l in lines[:2]] == ["tests_failed", "ok"]
     assert lines[0]["harness"] == "fake" and lines[0]["model"] == ["m-build"] and lines[0]["cost_usd"] is None
     assert lines[-1]["summary"] and lines[-1]["ok"]
 
@@ -81,34 +81,8 @@ def test_write_checks_uses_a_scratch_dir_and_requires_a_different_model(tmp_path
     assert cases == CASES and rec["models_used"] == ["m-exam"] and not os.path.exists(seen["dir"])
     with pytest.raises(ValueError, match="not distinct"):
         examiner.write_checks("rules", FakeAgent([{"checks.json": json.dumps({"cases": CASES})}], model="m-build"), ["m-build"])
-    with pytest.raises(ValueError, match="bad case"):
+    with pytest.raises(ValueError, match="malformed"):
         examiner.write_checks("rules", FakeAgent([{"checks.json": json.dumps({"cases": [{"call": "nofn", "expect": 1}]})}], model="e"), ["b"])
-
-
-def test_smoke_chain_end_to_end_with_fake_agents(tmp_path, monkeypatch):
-    monkeypatch.setenv("HARNESS_WORKDIR", str(tmp_path / "work"))
-    bare = tmp_path / "remote.git"
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
-    builder = FakeAgent([{"temperature.py": GOOD, "test_temperature.py": TESTS}], model="m-build")
-    checker = FakeAgent([{"checks.json": json.dumps({"cases": CASES})}], model="m-exam")
-    ev = smoke.run(env={"HARNESS_GIT_REMOTE": f"file://{bare}", "EVIDENCE_DIR": str(tmp_path / "ev")}, builder=builder, checker=checker)
-    assert ev.get("error") is None, ev.get("error")
-    assert ev["checks_store"] == "memory" and ev["checks"]["cases"] == 2
-    assert ev["verdict"]["passed"] and ev["push"]["verified"]
-    assert "checks" not in " ".join(builder.prompts) and "98.6" not in builder.prompts[0].split("tests for it")[0]
-    ws = iso.workspace(smoke.PRODUCT)
-    assert "checks.json" not in os.listdir(ws)
-
-
-def test_smoke_refuses_when_builder_and_examiner_ran_the_same_model(tmp_path, monkeypatch):
-    monkeypatch.setenv("HARNESS_WORKDIR", str(tmp_path / "work"))
-    builder = FakeAgent([{"temperature.py": GOOD, "test_temperature.py": TESTS}], model="same")
-    checker = FakeAgent([{"checks.json": json.dumps({"cases": CASES})}], model="same")
-    builder.model = "requested-other"                     # asked for another model, but the store says it ran "same"
-    orig = builder.run
-    builder.run = lambda p, w, title="": {**orig(p, w, title), "models_used": ["same"]}
-    ev = smoke.run(env={}, builder=builder, checker=checker)
-    assert "same model" in (ev.get("error") or "") and "verdict" not in ev
 
 
 # ---- the Antigravity adapter, against a fake agentapi and a fake conversation store --------------------------------
@@ -147,14 +121,16 @@ def test_antigravity_not_running_is_an_agent_error(tmp_path):
 def test_make_agent_selects_an_adapter_by_name():
     a = agentmod.make_agent("antigravity", "m1")
     assert isinstance(a, agentmod.Antigravity) and a.model == "m1" and a.name == "antigravity"
-    with pytest.raises(agentmod.AgentError, match="available: \\['antigravity'\\]"):
+    with pytest.raises(agentmod.AgentError, match="available: \\['antigravity', 'claude-code'\\]"):
         agentmod.make_agent("nope", "m1")
 
 
 def test_smoke_has_no_default_agent_or_model(tmp_path, monkeypatch):
     monkeypatch.setenv("HARNESS_WORKDIR", str(tmp_path / "work"))
-    ev = smoke.run(env={"HARNESS_AGENT": "antigravity"})
-    assert "no coding agent configured" in ev["error"] and "HARNESS_BUILDER_MODEL" in ev["error"]
+    from harness import smoke
+    from harness.store import Store
+    ev = smoke.run(env={"HARNESS_AGENT": "antigravity"}, store=Store(str(tmp_path / "s.db")))
+    assert ev["state"] == "refused" and ev["reason"] == "bad_routes"
 
 
 def test_visible_tests_ignore_stale_bytecode(tmp_path):
@@ -166,3 +142,57 @@ def test_visible_tests_ignore_stale_bytecode(tmp_path):
         os.utime(os.path.join(ws, "temperature.py"), (1_000_000, 1_000_000))
         subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=ws, capture_output=True)  # the agent's own run leaves a pyc
     assert iso.visible_tests(ws)[0] == 0
+
+
+# ---- stop, completion, per-round identity hook (revision 2) -------------------------------------------------------
+
+def test_unfinished_agent_is_never_ok_even_when_tests_pass(tmp_path):
+    ws = str(tmp_path / "ws"); os.makedirs(ws)
+    a = FakeAgent([{"temperature.py": GOOD, "test_temperature.py": TESTS}])
+    orig = a.run
+    a.run = lambda p, w, title="": {**orig(p, w, title), "finished": False}
+    r = build("t", ws, a, pytest_in)
+    assert not r.ok and r.outcome == "agent_unfinished" and r.rounds == 1 and r.ledger[0]["outcome"] == "agent_unfinished"
+
+
+def test_stopped_record_and_stop_between_rounds(tmp_path):
+    ws = str(tmp_path / "ws"); os.makedirs(ws)
+    class Stopper(FakeAgent):
+        def run(self, prompt, workdir, title="", stop=None):
+            return {**super().run(prompt, workdir, title), "finished": False, "stopped": "kill_switch"}
+    r = build("t", ws, Stopper([{"a.py": "x"}]), pytest_in, stop=lambda: None)
+    assert r.outcome == "stopped" and r.stopped == "kill_switch" and r.ledger[0]["outcome"] == "stopped"
+    a = FakeAgent([{"temperature.py": BUGGY, "test_temperature.py": TESTS}] * 3)
+    r = build("t", ws, a, pytest_in, stop=lambda: "budget_runs" if len(a.prompts) >= 1 else None)
+    assert r.outcome == "stopped" and r.rounds == 1 and len(a.prompts) == 1       # no second agent run
+
+
+def test_after_round_can_end_the_stage_before_the_next_round(tmp_path):
+    ws = str(tmp_path / "ws"); os.makedirs(ws)
+    class Bad(Exception):
+        code = "model_substituted"
+    def gate(rec):
+        raise Bad("not acceptable")
+    a = FakeAgent([{"temperature.py": BUGGY, "test_temperature.py": TESTS}] * 3)
+    r = build("t", ws, a, pytest_in, after_round=gate)
+    assert r.outcome == "model_substituted" and len(a.prompts) == 1 and not r.ok
+
+
+def test_antigravity_honours_stop_and_maps_store_errors(tmp_path):
+    home = tmp_path / "agy"; (home / "daemon").mkdir(parents=True); (home / "conversations").mkdir()
+    (home / "daemon" / "hub_1.json").write_text(json.dumps({"httpPort": 1, "csrfToken": "x"}))
+    work = tmp_path / "w"; work.mkdir()
+    def runner(argv, **k):
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"response": {"newConversation": {"conversationId": "c9"}}}), "")
+    a = agentmod.Antigravity("m", poll=0.01, settle=0, home=str(home), runner=runner, timeout=5)
+    rec = a.run("x", str(work), stop=lambda: "kill_switch")
+    assert rec["stopped"] == "kill_switch" and rec["finished"] is False and rec["models_used"] == []
+    def done_runner(argv, **k):
+        (work / agentmod.DONE).write_text("")
+        return runner(argv, **k)
+    with pytest.raises(agentmod.AgentError, match="unreadable"):
+        agentmod.Antigravity("m", poll=0.01, settle=0, home=str(home), runner=done_runner, timeout=5).run("x", str(work))     # no conversation db yet
+    def timeout_runner(argv, **k):
+        raise subprocess.TimeoutExpired(argv, 60)
+    with pytest.raises(agentmod.AgentError, match="timed out"):
+        agentmod.Antigravity("m", home=str(home), runner=timeout_runner).run("x", str(work))
