@@ -62,6 +62,11 @@ class Store:
     def _one(self, sql, args=()):
         return self.db.execute(sql, args).fetchone()
 
+    def query(self, sql, args=()) -> list:
+        """A read for callers outside the store: the shared connection is not safe for two threads at once, so it takes the lock."""
+        with self._lock:
+            return self.db.execute(sql, args).fetchall()
+
     def _insert_ignore(self, sql, args) -> bool:
         return self.db.execute(sql, args).rowcount == 1
 
