@@ -38,6 +38,7 @@ DONE = "AGENT_DONE"          # the agent creates this file in its directory when
 
 from harness.agentbase import ALLOW_COSTLY_ENV, COSTLY_ENV, AgentError, refuse_costly, run_cmd, spawn  # noqa: F401  (re-exported)
 from harness.bridge import BridgeAgent
+from harness.credentials import agent_env
 from harness.claude_code import ClaudeCode
 
 
@@ -99,7 +100,7 @@ def env(home: str = HOME) -> dict:
         raise AgentError("Antigravity is not running (no daemon/hub_*.json)")
     with open(hubs[-1]) as fh:
         hub = json.load(fh)
-    return {**os.environ, "ANTIGRAVITY_LS_ADDRESS": f"127.0.0.1:{hub['httpPort']}", "ANTIGRAVITY_CSRF_TOKEN": hub["csrfToken"]}
+    return {**agent_env(), "ANTIGRAVITY_LS_ADDRESS": f"127.0.0.1:{hub['httpPort']}", "ANTIGRAVITY_CSRF_TOKEN": hub["csrfToken"]}
 
 
 def read_store(cid: str, home: str = HOME) -> dict:

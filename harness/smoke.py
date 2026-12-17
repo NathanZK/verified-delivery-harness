@@ -1,6 +1,9 @@
-"""Local end-to-end run of the pipeline on one small product (a temperature converter), for the owner to run by hand.
+"""Local end-to-end run of the pipeline on one small demonstration product, for the owner to run by hand.
 
-  python -m harness.smoke        (or HARNESS_SMOKE=1 beside the front door)
+  HARNESS_PRODUCT=examples.temperature.product:TemperatureProduct python -m harness.smoke        (or HARNESS_SMOKE=1 beside the front door)
+
+The product comes from HARNESS_PRODUCT through the same contract as a real order (harness/product.py); there is no built-in product, so an unset
+value refuses. The demonstration products live in examples/, not here. The brief is the product's `smoke_brief` (default: its name).
 
 It needs real configuration and the owner's go-ahead: HARNESS_ROUTES (role -> agent, model, accepts; see README), HARNESS_GITHUB_TOKEN and
 HARNESS_GITHUB_LOGIN (the bot), HARNESS_CHECKS_REPO, and HARNESS_ALLOW_GITHUB_WRITES=1. Without that go-ahead nothing is written to GitHub.
@@ -12,20 +15,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 
 from harness.pipeline import Pipeline
+from harness.product import load_product, resolve_inputs
 from harness.store import Store
-
-PRODUCT = "smoke-c2f"
-BRIEF = ("Build a small Python module `temperature` with a function `celsius_to_fahrenheit(c)` and pytest tests for it (0 -> 32, 100 -> 212).")
-RULES = {"c2f": "Module `temperature`, function `celsius_to_fahrenheit(c)`: converts degrees Celsius to degrees Fahrenheit, F = C * 9/5 + 32, returned as a number.",
-         "negative": "It is exact for negative temperatures, including -40 where both scales agree.",
-         "fractional": "It is exact for fractional values, including body temperature (37 C is 98.6 F)."}
-PLANTED = [{"id": "wrong-offset", "rule": "c2f", "file": "temperature.py", "old": "+ 32", "new": "+ 31"},
-           {"id": "wrong-ratio", "rule": "fractional", "file": "temperature.py", "old": "9 / 5", "new": "9 / 4"},
-           {"id": "dropped-offset", "rule": "negative", "file": "temperature.py", "old": " + 32", "new": ""}]
 
 
 def run(env=None, pipeline=None, store=None) -> dict:
@@ -33,7 +29,12 @@ def run(env=None, pipeline=None, store=None) -> dict:
     store = store or Store(env.get("HARNESS_DB", "data/harness.db"))
     pipeline = pipeline or Pipeline.from_env(store, env)
     order = env.get("SMOKE_ORDER") or f"smoke-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{uuid.uuid4().hex[:6]}"
-    out = pipeline.run({"product": PRODUCT, "order_id": order, "brief": BRIEF, "rules": RULES, "planted": PLANTED})
+    product = load_product(env.get("HARNESS_PRODUCT", ""))
+    brief = getattr(product, "smoke_brief", None) or f"Build: {product.name}."
+    inputs = resolve_inputs(product, brief, None)           # refuses (ProductError) when the product supplies no valid rules
+    slug = re.sub(r"[^a-z0-9]+", "-", product.name.split()[0].lower()).strip("-")[:30] or "product"
+    out = pipeline.run({"product": f"smoke-{slug}", "order_id": order, "brief": brief, "rules": inputs.rules, "inputs": inputs,
+                        "planted": getattr(product, "planted", None)})
     line = json.dumps(out, default=str)
     print("SMOKE " + line, flush=True)
     d = env.get("EVIDENCE_DIR")

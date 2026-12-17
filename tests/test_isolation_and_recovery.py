@@ -16,7 +16,7 @@ def test_scope_is_injective_for_odd_run_ids():
 
 def test_prefix_queries_do_not_match_other_runs_with_wildcard_characters(tmp_path):
     st = Store(str(tmp_path / "h.db"))
-    st.record_approval(scope("rx1", "A1"), ticket="T1", line="L1", action="charge", amount="1", version="1")
+    st.record_approval(scope("rx1", "A1"), request="T1", target="L1", action="charge", value="1", version="1")
     assert st.approvals_undecided(scope("r_1", "")) == []                      # "_" is an ordinary character, not a wildcard
     assert len(st.approvals_undecided(scope("rx1", ""))) == 1
 

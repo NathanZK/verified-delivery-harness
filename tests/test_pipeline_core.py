@@ -54,11 +54,10 @@ def test_anything_but_released_fails_the_order_with_no_world_completion(tmp_path
     assert f"{state}: {reason}" in st["note"] and "SECRET" not in st["note"] and not completes(e)
 
 
-def test_a_product_with_no_rules_is_passed_on_as_empty(tmp_path):
+def test_a_product_with_no_rules_never_reaches_the_pipeline(tmp_path):
     e = env_with(tmp_path, {"state": "refused", "reason": "no_rules", "release": None}, product=ChargeProduct())
-    e.order("o1", "run1")
-    e.wait("o1", "failed")
-    assert e.stub.specs[0]["rules"] == {}
+    st = e.order("o1", "run1") and e.wait("o1", "failed")
+    assert "refused: no_rules" in st["note"] and e.stub.specs == []                       # refused by the seam: the pipeline was never asked
 
 
 def test_default_off_path_is_unchanged(tmp_path):
@@ -68,10 +67,10 @@ def test_default_off_path_is_unchanged(tmp_path):
     assert completes(e)[0][2]["release"]["commit_sha"] == "abc1234"
 
 
-def test_smoke_wiring_passes_the_temperature_spec_to_the_pipeline(tmp_path, capsys):
+def test_smoke_wiring_passes_the_selected_products_spec_to_the_pipeline(tmp_path, capsys):
     from harness import smoke
     stub = StubPipeline({"state": "refused", "reason": "writes_not_approved", "release": None})
-    out = smoke.run(env={"EVIDENCE_DIR": str(tmp_path / "ev"), "SMOKE_ORDER": "o-smoke"}, pipeline=stub, store=Store(str(tmp_path / "s.db")))
+    out = smoke.run(env={"EVIDENCE_DIR": str(tmp_path / "ev"), "SMOKE_ORDER": "o-smoke", "HARNESS_PRODUCT": "examples.temperature.product:TemperatureProduct"}, pipeline=stub, store=Store(str(tmp_path / "s.db")))
     spec = stub.specs[0]
     assert out["reason"] == "writes_not_approved" and spec["order_id"] == "o-smoke" and set(spec["rules"]) == {"c2f", "negative", "fractional"}
     assert spec["planted"] and "SMOKE " in capsys.readouterr().out and (tmp_path / "ev" / "smoke.json").exists()

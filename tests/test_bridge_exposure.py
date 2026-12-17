@@ -94,3 +94,9 @@ def test_claim_text_never_says_isolated_or_prevented_about_the_credentials_chann
     for v in (bx.verdict(OK_INV, True, clean()), bx.verdict(OK_INV, True, clean(attested=True))):
         text = (v["claim"] + " ".join(v["open_channels"])).lower()
         assert "isolated" not in text.replace("not operating-system isolation", "") and "prevented" not in text
+
+
+def test_a_token_file_variable_counts_as_a_token_in_reach():
+    from harness.bridge_exposure import exposure_scan, verdict
+    creds = exposure_scan(env={"HARNESS_GITHUB_TOKEN_FILE": "/x", "HARNESS_ATTEST_CHECKS_REPO_PRIVATE_TO_BOT": "1"}, files=[], runner=lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
+    assert verdict({}, True, creds)["confidentiality"] == "bounded"

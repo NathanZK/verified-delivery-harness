@@ -347,3 +347,27 @@ def test_planted_report(env):
     assert rep["m2"]["status"] == "missed"
     assert {rep[k]["status"] for k in ("m3", "m4", "m5")} == {"invalid"}
     assert open(os.path.join(ws, "temperature.py")).read() == GOOD           # the workspace itself is never touched
+
+
+# ---- repeated cases: a generic reliability check, set by the examiner from the client's rules, never by the harness -----------------------
+
+def _counter_module(tmp_path):
+    state = tmp_path / "calls.txt"
+    return state, f"import os\n\ndef next_id():\n    p = {str(state)!r}\n    n = int(open(p).read()) + 1 if os.path.exists(p) else 1\n    open(p, 'w').write(str(n))\n    return n\n"
+
+
+@pytest.mark.parametrize("repeat,passes", [(1, True), (2, False)])
+def test_a_repeated_case_fails_when_identical_calls_give_different_answers(env, tmp_path, repeat, passes):
+    verdict, ws = env
+    state, code = _counter_module(tmp_path)
+    case = {"call": "ids:next_id", "args": [], "expect": 1, "covers": "r1", **({"repeat": repeat} if repeat > 1 else {})}
+    iso.write_files(ws, {"ids.py": code})
+    assert examiner.examine([case], ws, timeout=10)["passed"] is passes
+
+
+def test_repeat_is_bounded_and_must_be_an_integer():
+    base = {"call": "m:f", "args": [], "expect": 1, "covers": "r"}
+    assert examiner.validate_cases([{**base, "repeat": 5}])
+    for bad in (0, 6, True, "3", 2.0, -1):
+        with pytest.raises(examiner.ChecksRefused):
+            examiner.validate_cases([{**base, "repeat": bad}])

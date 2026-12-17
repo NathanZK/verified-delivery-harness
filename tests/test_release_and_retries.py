@@ -54,7 +54,7 @@ def test_the_change_order_is_scheduled_and_reported(tmp_path):
     env.live()
     st = change(env)
     assert st["state"] == "live" and st["release"] == "1.1.0"
-    assert env.store.policy_params("2", "run1") == {}                                  # nothing asked, nothing inferred
+    assert env.store.version_params("2", "run1") == {}                                  # nothing asked, nothing inferred
     tools = world_tools(env)
     assert tools == ["mark_build_complete", "report_change_live"] and "ask_person" not in tools
     rep = env.calls("report_change_live")[0][2]
@@ -191,9 +191,9 @@ def test_a_change_order_id_reused_by_a_second_run_gets_its_own_schedule(tmp_path
     change(env, "c1", "run-A")
     env.live("o1", "run-B")
     change(env, "c1", "run-B", now="2025-12-14T11:00:00Z")
-    assert env.store.policy_params("2", "run-A") == {} and env.store.policy_params("2", "run-B") == {}
+    assert env.store.version_params("2", "run-A") == {} and env.store.version_params("2", "run-B") == {}
     assert len(env.calls("report_change_live")) == 2
-    rows = env.store.db.execute("SELECT order_id, run_id FROM policy_schedule ORDER BY id").fetchall()
+    rows = env.store.db.execute("SELECT order_id, run_id FROM version_schedule ORDER BY id").fetchall()
     assert [(r["order_id"], r["run_id"]) for r in rows] == [("c1@run-A", "run-A"), ("c1", "run-B")]
 
 

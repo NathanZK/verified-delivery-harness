@@ -815,7 +815,7 @@ class RelayRunner:
     def _note_response(self, tool, mid, resp):
         """Record the STRUCTURE of what the relay answers to endpoint_reply / endpoint_inbox_ack (their output is not documented by the relay's
         own tool schema): top-level key names with value types, plus the scalar `status` / `acked` values when they are short identifiers.
-        No other value, and nothing nested, is ever stored (a response could echo a payload with customer data). Each new signature is
+        No other value, and nothing nested, is ever stored (a response could echo a payload with client data). Each new signature is
         logged once; handling is unchanged."""
         try:
             if isinstance(resp, dict):

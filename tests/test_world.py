@@ -66,7 +66,7 @@ def test_service_503_is_retried_with_the_same_key():
     assert keys == ["k", "k", "k"]
 
 
-def test_timeout_on_a_non_money_mutation_is_uncertain_and_not_retried_here():
+def test_timeout_on_a_non_consequential_mutation_is_uncertain_and_not_retried_here():
     rec = Rec({"notes_post": Transient("timeout")}); w = pair(rec)
     with pytest.raises(Uncertain):
         w.call("notes_post", {"text": "t"}, key="k")
@@ -80,7 +80,7 @@ def test_retries_are_bounded_then_transient_is_raised():
     assert len(rec.calls) == 4
 
 
-def test_money_call_transient_is_uncertain_and_not_blindly_retried():
+def test_consequential_call_transient_is_uncertain_and_not_blindly_retried():
     rec = Rec({"ledger_charge": Transient("timeout")}); w = pair(rec)
     with pytest.raises(Uncertain):
         w.call("ledger_charge", {"account": "a1"}, key="K")
@@ -111,5 +111,5 @@ def test_a_supplied_key_makes_an_undeclared_tool_a_mutation():
 def test_tools_reject_a_bare_string_instead_of_silently_splitting_it_into_letters():
     from harness.world import Tools
     with pytest.raises(TypeError):
-        Tools(money="pay")
-    assert Tools(money={"pay"}).money == {"pay"}
+        Tools(consequential="pay")
+    assert Tools(consequential={"pay"}).consequential == {"pay"}

@@ -13,7 +13,7 @@ Each step needs the owner's explicit go-ahead before it starts. Nothing in this 
    REPO_URL=https://github.com/NathanZK/verified-delivery-harness
    HARNESS_DB=data/harness.db
    EVIDENCE_DIR=evidence
-   HARNESS_PRODUCT=package.module:Class   # omit for the neutral NullProduct
+   HARNESS_PRODUCT=package.module:Class   # required; `null` is the explicit do-nothing product
    ```
 3. Push the release commit first. `commit_sha` is this checkout's `HEAD`, so `HEAD` must exist on GitHub.
 

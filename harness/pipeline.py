@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from harness import examiner, gitops, isolation as iso
 from harness.agent import ADAPTERS, AgentError, make_agent
 from harness.build import build, read_files, read_files_report
+from harness.product import ProductError, rules_digest, validate_rules
 from harness.router import IdentityError, REQUIRED as REQUIRED_ROLES, RouteError, Routes, Separation, identity_check, load_routes
 from harness.store import scope
 
@@ -135,6 +136,7 @@ class Ledger:
     def __init__(self, directory: str, run_id: str):
         os.makedirs(directory or ".", exist_ok=True)
         self.path = os.path.join(directory, f"{run_id}.jsonl")
+        self.base: dict = {}                       # fields stamped on every stage line from here on (the rules digest and version the run is judged against)
 
     def lines(self) -> list:
         out = []
@@ -149,10 +151,10 @@ class Ledger:
     def stage(self, line: dict):
         if any(not x.get("summary") and x.get("stage") == line["stage"] and x.get("attempt") == line["attempt"] for x in self.lines()):
             return
-        self._append(line)
+        self._append({**self.base, **line})
 
     def summary(self, line: dict):
-        self._append({**line, "summary": True})
+        self._append({**self.base, **line, "summary": True})
 
     def _append(self, obj):
         lead = ""
@@ -169,6 +171,12 @@ class _Run:
         self.p, self.spec, self.id = p, spec, run_id
         self.product, self.order, self.rules = spec["product"], spec["order_id"], spec["rules"]
         self.ledger = Ledger(p.cfg.ledger_dir, run_id)
+        inputs = spec.get("inputs")                      # harness.product.ProductInputs when the product supplied them through the seam; optional for direct callers
+        cons = dict(getattr(inputs, "constraints", None) or {})
+        # a product's constraints can only tighten the harness's own budget, never raise it
+        self.budget_seconds = min(p.cfg.budget_seconds, float(cons.get("budget_seconds", p.cfg.budget_seconds)))
+        self.budget_runs = min(p.cfg.budget_runs, int(cons.get("budget_agent_runs", p.cfg.budget_runs)))
+        self.instructions = getattr(inputs, "instructions", "") or ""
         self.seg_start = p.now()
         self.sep = Separation.restore(self.get("sep"))
         self.evidence: dict = {}
@@ -207,7 +215,7 @@ class CountedAgent:
         if getattr(self.agent, "wants_ctx", False):              # an adapter that needs to know which invocation this is (the Desktop bridge)
             run = self.run_
             kw["ctx"] = {"run_id": run.id, "role": self.route.role, "stage": self.stage or self.route.role, "ordinal": n,
-                         "deadline_epoch": run.p.now() + max(0.0, run.p.cfg.budget_seconds - run.spent()),
+                         "deadline_epoch": run.p.now() + max(0.0, run.budget_seconds - run.spent()),
                          "frozen": run.get("step:freeze") is not None, "kv_get": run.get, "kv_set": run.set}
         try:
             rec = self.agent.run(prompt, workdir, title=title, stop=lambda: self.run_.p.should_stop(self.run_, agent=False), **kw)
@@ -251,9 +259,9 @@ class Pipeline:
             return "kill_switch"
         if "KILL" in names or f"KILL-{run.id}" in names:
             return "kill_switch"
-        if agent and int(run.get("agent_runs", 0)) >= self.cfg.budget_runs:
+        if agent and int(run.get("agent_runs", 0)) >= run.budget_runs:
             return "budget_runs"
-        if run.spent() >= self.cfg.budget_seconds:
+        if run.spent() >= run.budget_seconds:
             return "budget_time"
         return None
 
@@ -362,8 +370,20 @@ class Pipeline:
     def _execute(self, run: _Run) -> dict:
         iso.setup()
         spec = run.spec
-        if not spec.get("rules") or not isinstance(spec["rules"], dict):
-            raise Halt("refused", "no_rules", "the product defines no rules to check")
+        try:                                                      # the pipeline does not trust its caller: the same validation the product seam applies
+            validate_rules(spec.get("rules"))
+        except ProductError as e:
+            raise Halt("refused", e.code, str(e))
+        digest = rules_digest(spec["rules"])
+        if spec.get("inputs") is not None and spec["inputs"].digest != digest:      # what is recorded must be what is judged
+            raise Halt("refused", "bad_rules", "the product inputs do not match the rules handed to the pipeline")
+        first = run.get("rules_digest")
+        if first is not None and first != digest:                 # a resume must judge the same criteria the run started with
+            raise Halt("refused", "rules_changed", "the product's rules differ from those this run started with")
+        run.set("rules_digest", digest)
+        inputs = spec.get("inputs")
+        record = inputs.record() if inputs is not None else {"rules_digest": digest, "rule_ids": sorted(spec["rules"])}
+        run.ledger.base = {"rules_digest": digest, "rules_version": record.get("rules_version") or None}
         if not self.cfg.allow_writes:
             raise Halt("refused", "writes_not_approved", "HARNESS_ALLOW_GITHUB_WRITES=1 is the owner's go-ahead for GitHub writes")
         if not self.cfg.checks_repo or "/" not in self.cfg.checks_repo:
@@ -372,6 +392,7 @@ class Pipeline:
             self.boundary.residue_sweep(run)          # an earlier run's examiner session must be gone before any builder-side session starts
         repo = self._preflight(run)
         ws = iso.workspace(run.id)
+        self._evidence(run, {"product_inputs": record})
         self._evidence(run, {"agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root"})
         self._text_stage(run, "analyse", repo, ws, self._prompt_analyse(spec))
         self._text_stage(run, "plan", repo, ws, self._prompt_plan(spec, ws))
@@ -665,7 +686,8 @@ class Pipeline:
         except OSError:
             plan = ""
         return (f"{run.spec.get('brief', '')}\n\nClient rules:\n{rules}\n\nPlan:\n{plan}\n\nImplement it in this directory with pytest tests. "
-                "The harness runs your tests itself and judges the result separately.")
+                "The harness runs your tests itself and judges the result separately."
+                + (f"\n\nProduct instructions:\n{run.instructions}" if run.instructions else ""))
 
     # -- evaluate / planted / release
 

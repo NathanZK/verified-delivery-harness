@@ -13,4 +13,4 @@ testpaths = ["tests"]
 addopts = "-q"
 
 [tool.setuptools.packages.find]
-include = ["harness*"]
+include = ["harness*", "examples*"]

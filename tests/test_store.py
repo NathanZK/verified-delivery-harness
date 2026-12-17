@@ -67,11 +67,11 @@ def test_question_counter_survives_restart_and_caps_at_60(tmp_path):
     assert not Store(p).take_question("o1")
 
 
-# ---- money steps (MONEY-2/6) ------------------------------------------------------------
-def test_money_step_unique_by_key_and_state_machine(db):
-    row, created = db.begin_step("k1", ticket="T1", line="L1", action="refund", amount="172.00", version="1")
+# ---- steps ------------------------------------------------------------
+def test_step_unique_by_key_and_state_machine(db):
+    row, created = db.begin_step("k1", request="T1", target="L1", action="refund", value="172.00", version="1")
     assert created and row["state"] == "INTENT"
-    row2, created2 = db.begin_step("k1", ticket="T1", line="L1", action="refund", amount="172.00", version="1")
+    row2, created2 = db.begin_step("k1", request="T1", target="L1", action="refund", value="172.00", version="1")
     assert not created2 and row2["state"] == "INTENT"
     db.mark_step("k1", "SENT"); db.mark_step("k1", "DONE", response="ok")
     assert db.get_step("k1")["state"] == "DONE"
@@ -79,10 +79,10 @@ def test_money_step_unique_by_key_and_state_machine(db):
 
 
 def test_stuck_steps_listed_and_done_is_final(db):
-    db.begin_step("a", ticket="T", line="L", action="refund", amount="1", version="1")
-    db.begin_step("b", ticket="T", line="L", action="credit", amount="1", version="1")
+    db.begin_step("a", request="T", target="L", action="refund", value="1", version="1")
+    db.begin_step("b", request="T", target="L", action="credit", value="1", version="1")
     db.mark_step("b", "SENT")
-    db.begin_step("c", ticket="T", line="L", action="exchange", amount="1", version="1"); db.mark_step("c", "DONE")
+    db.begin_step("c", request="T", target="L", action="exchange", value="1", version="1"); db.mark_step("c", "DONE")
     assert {s["key"] for s in db.stuck_steps()} == {"a", "b"}
     db.mark_step("c", "SENT")   # must not regress a finished step
     assert db.get_step("c")["state"] == "DONE"
@@ -91,37 +91,37 @@ def test_stuck_steps_listed_and_done_is_final(db):
 def test_concurrent_begin_step_creates_exactly_one(db):
     created = []
     def go():
-        created.append(db.begin_step("kk", ticket="T", line="L", action="refund", amount="1", version="1")[1])
+        created.append(db.begin_step("kk", request="T", target="L", action="refund", value="1", version="1")[1])
     ts = [threading.Thread(target=go) for _ in range(20)]
     [t.start() for t in ts]; [t.join() for t in ts]
     assert created.count(True) == 1
 
 
-# ---- policy schedule (CHG-1/2) ----------------------------------------------------------
-def test_policy_version_by_virtual_time(db):
+# ---- version schedule (CHG-1/2) ----------------------------------------------------------
+def test_version_by_virtual_time(db):
     assert db.version_for("2025-12-14T12:00:00Z") == "1"
-    db.add_policy_change("2025-12-14T10:00:00Z", "2", {"year": 2025})
+    db.add_version_change("2025-12-14T10:00:00Z", "2", {"year": 2025})
     assert db.version_for("2025-12-14T09:59:59Z") == "1"
     assert db.version_for("2025-12-14T10:00:00Z") == "2"
     assert db.version_for("2025-12-15T00:00:00Z") == "2"
-    assert db.policy_params("2")["year"] == 2025
+    assert db.version_params("2")["year"] == 2025
 
 
-def test_policy_change_is_idempotent_for_same_order(db):
-    assert db.add_policy_change("2025-12-14T10:00:00Z", "2", {"year": 2025}, order_id="c1") is True
-    assert db.add_policy_change("2025-12-14T10:00:00Z", "2", {"year": 2025}, order_id="c1") is False
+def test_version_change_is_idempotent_for_same_order(db):
+    assert db.add_version_change("2025-12-14T10:00:00Z", "2", {"year": 2025}, order_id="c1") is True
+    assert db.add_version_change("2025-12-14T10:00:00Z", "2", {"year": 2025}, order_id="c1") is False
 
 
-# ---- ticket pin (DEL-1, APPR-6) ---------------------------------------------------------
-def test_ticket_version_pin_first_write_wins(db):
-    assert db.pin_ticket("T1", "1", "2025-12-14T09:00:00Z") == "1"
-    assert db.pin_ticket("T1", "2", "2025-12-14T11:00:00Z") == "1"
+# ---- request pin (DEL-1, APPR-6) ---------------------------------------------------------
+def test_request_version_pin_first_write_wins(db):
+    assert db.pin_request("T1", "1", "2025-12-14T09:00:00Z") == "1"
+    assert db.pin_request("T1", "2", "2025-12-14T11:00:00Z") == "1"
 
 
 # ---- approvals and orphans (APPR-2/3) ---------------------------------------------------
 def test_approval_record_and_single_execution_claim(db):
-    db.record_approval("A1", ticket="T1", line="L1", action="refund", amount="412.00", version="1")
-    assert db.get_approval("A1")["amount"] == "412.00"
+    db.record_approval("A1", request="T1", target="L1", action="refund", value="412.00", version="1")
+    assert db.get_approval("A1")["value"] == "412.00"
     assert db.claim_approval_decision("A1", "approved") == "execute"
     assert db.claim_approval_decision("A1", "approved") == "duplicate"
     assert db.claim_approval_decision("A1", "rejected") == "conflict"
@@ -134,7 +134,7 @@ def test_event_dedupe_on_event_ids(db):
 
 def test_orphan_decision_kept_until_approval_recorded(db):
     assert db.claim_approval_decision("A9", "approved") == "orphan"
-    db.record_approval("A9", ticket="T9", line="L", action="refund", amount="1", version="1")
+    db.record_approval("A9", request="T9", target="L", action="refund", value="1", version="1")
     assert db.pop_orphan_decision("A9") == ("approved", None)
     assert db.pop_orphan_decision("A9") is None
 
@@ -173,18 +173,18 @@ def test_a_database_made_before_the_baseline_column_rename_is_migrated(tmp_path)
     con.commit(); con.close()
     db = Store(path)
     assert db.get_step("k0")["baseline"] == "5"                       # existing rows keep their value
-    row, created = db.begin_step("k1", ticket="T", line="L", action="a", amount="1", version="1", baseline="7")
+    row, created = db.begin_step("k1", request="T", target="L", action="a", value="1", version="1", baseline="7")
     assert created and row["baseline"] == "7"
     Store(path)                                                       # opening an already-migrated database is harmless
 
 
 def test_claim_op_is_exclusive_but_idempotent_for_the_holder(tmp_path):
     st = Store(str(tmp_path / "s.db"))
-    assert st.claim_op("k", "run1", "O", "L", "money", "T1") == ("T1", "active")
-    assert st.claim_op("k", "run1", "O", "L", "money", "T1") == ("T1", "active")
-    assert st.claim_op("k", "run1", "O", "L", "money", "T2")[0] == "T1"
+    assert st.claim_op("k", "run1", "O", "L", "effect", "T1") == ("T1", "active")
+    assert st.claim_op("k", "run1", "O", "L", "effect", "T1") == ("T1", "active")
+    assert st.claim_op("k", "run1", "O", "L", "effect", "T2")[0] == "T1"
     st.finish_op("k")
-    assert st.claim_op("k", "run1", "O", "L", "money", "T2") == ("T1", "done")
+    assert st.claim_op("k", "run1", "O", "L", "effect", "T2") == ("T1", "done")
 
 
 def test_query_is_safe_when_two_threads_read_the_shared_connection_at_once(db):

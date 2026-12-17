@@ -1,17 +1,23 @@
 """The product seam: the one place the generic core meets a client's business rules.
 
 A product is any object with the attributes below; `Core` never imports client code. To build for a client, write a module with
-a class like `NullProduct`, then point `HARNESS_PRODUCT=package.module:Class` at it (default: `harness.product:NullProduct`).
+a class like `NullProduct`, then point `HARNESS_PRODUCT=package.module:Class` at it. There is NO default: an unset HARNESS_PRODUCT refuses to
+start (`HARNESS_PRODUCT=null` is the explicit opt-in to the do-nothing NullProduct). The harness interprets none of the product's domain
+semantics; it validates the shape below, records what it received, and fails closed (ProductError) when a required input is absent or malformed.
 
   name            str; its first word names the mold file under evidence/
   notes           str; the release note reported with mark_build_complete
-  tools           harness.world.Tools; which world tools mutate state, move money or are worth recording the shape of
+  tools           harness.world.Tools; which world tools mutate state, are consequential (their success must be confirmed) or are worth recording the shape of
   version_label(v)                 -> the label the world is told for internal version `v` ("1" is the first)
   mold(discovery)                  -> markdown describing what was built, and what discovery found
   change_from_text(text, now)      -> {"version", "params"} for a recognised change order, else None
   make_desk(store, world, run, emit) -> a desk (below)
   plan_questions(personas)         -> optional: ([(persona_id, topic, question)], not_asked); fixed questions when the model fails
-  rules(brief, findings)           -> optional: {rule_id: text}, the client rules the hidden checks must cover (PIPELINE=1); none => the build is refused
+  rules(brief, findings)           -> required for PIPELINE=1: {rule_id: text}, the acceptance criteria the hidden checks must cover; none => the build is refused
+  rules_version                    str, optional: the product's own version of those rules (recorded beside their digest)
+  rules_source                     str, optional: where the rules come from (provenance: a document, a person, a commit); recorded, never interpreted
+  instructions                     str, optional: how to build and test it (shown to the builder; the harness runs only its fixed visible-test command)
+  constraints                      dict, optional: {"budget_seconds", "budget_agent_runs"}; can only tighten the harness's own budget, never raise it
 
 A desk answers one run's deliveries and events:
 
@@ -21,9 +27,114 @@ A desk answers one run's deliveries and events:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+import math
+import importlib
+import json
+import re
+from dataclasses import dataclass, field
 
 from harness.world import Tools
+
+RULE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+MAX_RULES, MAX_RULE_TEXT, MAX_FIELD = 200, 4000, 4000
+CONSTRAINT_KEYS = ("budget_seconds", "budget_agent_runs")
+REQUIRED_METHODS = ("version_label", "mold", "change_from_text", "make_desk")
+
+
+class ProductError(Exception):
+    """A product input is missing, unknown or malformed. `code` is a short reason the order is refused with; the message names no value."""
+
+    def __init__(self, code: str, detail: str = ""):
+        super().__init__(f"{code}: {detail}" if detail else code)
+        self.code = code
+
+
+def validate_product(p) -> object:
+    if not isinstance(getattr(p, "name", None), str) or not p.name.strip():
+        raise ProductError("bad_product", "a product needs a non-empty string `name`")
+    for m in REQUIRED_METHODS:
+        if not callable(getattr(p, m, None)):
+            raise ProductError("bad_product", f"a product needs a callable `{m}`")
+    if not isinstance(getattr(p, "tools", Tools()), Tools):
+        raise ProductError("bad_product", "`tools` must be a harness.world.Tools")
+    return p
+
+
+def load_product(spec: str):
+    """HARNESS_PRODUCT -> a validated product instance. `package.module:Class` selects one; `null` is the explicit do-nothing product.
+    An empty or unresolvable value is an error: there is no silent fallback to an unrelated default."""
+    spec = (spec or "").strip()
+    if not spec:
+        raise ProductError("no_product", "HARNESS_PRODUCT is not set (package.module:Class, or `null` for the do-nothing product)")
+    if spec == "null":
+        return NullProduct()
+    module, sep, attr = spec.partition(":")
+    if not sep or not module or not attr:
+        raise ProductError("unknown_product", "HARNESS_PRODUCT must look like package.module:Class")
+    try:
+        cls = getattr(importlib.import_module(module), attr)
+    except (ImportError, AttributeError) as e:
+        raise ProductError("unknown_product", f"{type(e).__name__} resolving the product") from None
+    return validate_product(cls())
+
+
+@dataclass(frozen=True)
+class ProductInputs:
+    """What the harness received from the product for one build, as recorded in the ledger and the evidence. Domain meaning stays in `rules`' text."""
+    rules: dict
+    digest: str                 # sha256 of the canonical rules: the identity of the acceptance criteria this build was judged against
+    version: str = ""
+    source: str = ""
+    instructions: str = ""
+    constraints: dict = field(default_factory=dict)
+
+    def record(self) -> dict:
+        return {"rules_digest": self.digest, "rules_version": self.version, "rules_source": self.source, "rule_ids": sorted(self.rules),
+                "constraints": dict(self.constraints)}
+
+
+def rules_digest(rules: dict) -> str:
+    return hashlib.sha256(json.dumps(rules, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+
+
+def validate_rules(rules) -> dict:
+    if not isinstance(rules, dict) or not rules:
+        raise ProductError("no_rules", "the product defines no rules to check")
+    if len(rules) > MAX_RULES:
+        raise ProductError("bad_rules", f"more than {MAX_RULES} rules")
+    for k, v in rules.items():
+        if not isinstance(k, str) or not RULE_ID.fullmatch(k):
+            raise ProductError("bad_rules", "a rule id must match " + RULE_ID.pattern)
+        if not isinstance(v, str) or not v.strip() or len(v) > MAX_RULE_TEXT:
+            raise ProductError("bad_rules", f"rule {k!r} needs non-empty text of at most {MAX_RULE_TEXT} characters")
+    return dict(rules)
+
+
+def _text(p, name) -> str:
+    v = getattr(p, name, "")
+    if not isinstance(v, str) or len(v) > MAX_FIELD:
+        raise ProductError("bad_product", f"`{name}` must be a string of at most {MAX_FIELD} characters")
+    return v
+
+
+def resolve_inputs(product, brief: str, findings) -> ProductInputs:
+    """The acceptance criteria and optional instructions/constraints this product supplies for this build, validated. Raises ProductError."""
+    fn = getattr(product, "rules", None)
+    if not callable(fn):
+        raise ProductError("no_rules", "the product defines no rules to check")
+    try:
+        rules = validate_rules(fn(brief, findings))
+    except ProductError:
+        raise
+    except Exception as e:                                    # a product's own failure is a refusal, never a build on guessed rules
+        raise ProductError("rules_failed", type(e).__name__) from None
+    constraints = getattr(product, "constraints", None) or {}
+    if not isinstance(constraints, dict) or set(constraints) - set(CONSTRAINT_KEYS) \
+            or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0 for v in constraints.values()) \
+            or not float(constraints.get("budget_agent_runs", 1)).is_integer():
+        raise ProductError("bad_constraints", f"constraints may only set positive numbers for {list(CONSTRAINT_KEYS)}")
+    return ProductInputs(rules, rules_digest(rules), _text(product, "rules_version"), _text(product, "rules_source"), _text(product, "instructions"), dict(constraints))
 
 
 @dataclass

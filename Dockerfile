@@ -15,6 +15,7 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 RUN pip install --no-cache-dir "mcp>=1.30,<2" "httpx>=0.27" "uvicorn>=0.30" "starlette>=0.40" "pytest>=8"
 COPY harness ./harness
+COPY examples ./examples
 # pytest is installed system-wide for the builder's visible tests (the examiner does not use it); the harness and /app are root-only,
 # so neither role can read the harness's code or anything embedded in it (the smoke task's hidden checks).
 RUN pip install --no-cache-dir --no-deps . \

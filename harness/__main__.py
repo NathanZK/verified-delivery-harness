@@ -2,9 +2,8 @@
 
 TRANSPORT=relay (default): connect out to the Sim Hours relay and work its inbox; no inbound port.
 TRANSPORT=https: serve the signed MCP front door with uvicorn.
-HARNESS_PRODUCT=package.module:Class selects the client product (default harness.product:NullProduct).
+HARNESS_PRODUCT=package.module:Class selects the client product; it is required (`null` is the explicit do-nothing product).
 """
-import importlib
 import os
 import signal
 import sys
@@ -12,13 +11,8 @@ import threading
 
 from harness.config import Config
 from harness.core import Core
+from harness.product import ProductError, load_product
 from harness.store import Store
-
-
-def load_product(spec: str):
-    """HARNESS_PRODUCT=package.module:Class -> an instance. Default is the product-neutral NullProduct."""
-    module, _, attr = (spec or "harness.product:NullProduct").partition(":")
-    return getattr(importlib.import_module(module), attr or "Product")()
 
 
 def main():
@@ -27,13 +21,22 @@ def main():
         sys.exit(f"TRANSPORT must be 'relay' or 'https', got {cfg.transport!r}")
     if cfg.transport == "relay" and not (cfg.relay_url and cfg.relay_key):
         sys.exit("TRANSPORT=relay needs SIMHOURS_RELAY_URL and SIMHOURS_RELAY_KEY in the environment")
+    from harness.credentials import check_env_file
+    for envfile in (os.path.join(os.getcwd(), ".env"), os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")):
+        problem = check_env_file(envfile)           # a secret file readable by other users is a startup error, never a warning
+        if problem:
+            sys.exit(f"refusing to start: {problem}")
+    try:
+        product = load_product(os.environ.get("HARNESS_PRODUCT", ""))
+    except ProductError as e:
+        sys.exit(f"refusing to start: {e}")
     os.makedirs(os.path.dirname(cfg.db_path) or ".", exist_ok=True)
     store = Store(cfg.db_path)
     pipe = None
     if cfg.pipeline:
         from harness.pipeline import Pipeline
         pipe = Pipeline.from_env(store)
-    core = Core(cfg, store, load_product(os.environ.get("HARNESS_PRODUCT", "")), pipeline=pipe)
+    core = Core(cfg, store, product, pipeline=pipe)
     if os.environ.get("HARNESS_SMOKE") == "1":          # sandbox self-check beside the front door (harness/smoke.py)
         from harness import smoke
         threading.Thread(target=smoke.run, name="smoke", daemon=True).start()

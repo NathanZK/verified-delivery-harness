@@ -1,5 +1,7 @@
 # Architecture: the harness, its coding agents and the examiner
 
+> **Historical record.** The authoritative specification is [TECHNICAL_SPEC.md](../TECHNICAL_SPEC.md); where this file differs (the stage order, the credential boundary, the product seam) the specification wins. Section 13 of the specification lists the differences found and how they were resolved.
+
 The smallest design that meets the Week 2 assignment's requirements for a home per product, a stage loop with routing,
 and checks with a gate (requirements 3–5): the harness orchestrates; coding agents write code and checks; the harness,
 not an agent, tests, judges, commits and pushes.
@@ -70,7 +72,7 @@ A private GitHub repository owned by `verified-delivery-bot-dev`, written and re
 
 - **Model access:** none held by the harness. Each coding agent brings its own.
 - **GitHub (bot `verified-delivery-bot-dev`):**
-  - **Source:** `HARNESS_GITHUB_TOKEN` only. There is no fallback to `GITHUB_TOKEN` / `GH_TOKEN`, `gh` or any git credential helper, and git reads neither system nor global config.
+  - **Source:** `HARNESS_GITHUB_TOKEN` or a mode-600 `HARNESS_GITHUB_TOKEN_FILE` only (`harness/credentials.py`). There is no fallback to `GITHUB_TOKEN` / `GH_TOKEN`, `gh` or any git credential helper, and git reads neither system nor global config.
   - **Identity first:** every write (repo, issue, checks, push) first checks the token's owner against `HARNESS_GITHUB_LOGIN`.
   - **Pushes:** the token is sent to git as an HTTP header through environment variables, only for `https://github.com`. It is never in argv, a URL, a file or `os.environ`. Redirects and hooks are off.
   - **Errors** are scrubbed of the token and its base64 form.

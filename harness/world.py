@@ -1,4 +1,4 @@
-"""Sim Hours world client. Reusable: tokens, transport and retry rules; which tools mutate or move money comes from the product (Tools).
+"""Sim Hours world client. Reusable: tokens, transport and retry rules; which tools mutate or are consequential comes from the product (Tools).
 
 Token choice is by tool and copy, never by phase: factory-only tools and the practice copy use
 the factory token; the live copy uses the app token. An explicit 503 on a mutation (not executed) is retried
@@ -25,18 +25,19 @@ class Tools:
 
     mutating: calls that change state. They need an idempotency key, are retried only on an explicit 503 with the same key, and an
               ambiguous failure (timeout, dropped connection) becomes Uncertain and is never resent here.
-    money:    the mutating calls a customer may be told happened. An ok wrapper whose payload says failed/refused/... is a refusal.
+    consequential: the mutating calls whose success must be confirmed by their own payload, because someone relies on them having happened
+              (any side effect the product cannot cheaply undo). An ok wrapper whose payload says failed/refused/... is a refusal.
     observed: reads whose response SHAPE is recorded (structure only, see harness/shape.py), because real shapes are rarely documented.
     """
     mutating: frozenset = frozenset()
-    money: frozenset = frozenset()
+    consequential: frozenset = frozenset()
     observed: frozenset = frozenset()
 
     def __post_init__(self):
-        if any(isinstance(v, (str, bytes)) for v in (self.mutating, self.money, self.observed)):
+        if any(isinstance(v, (str, bytes)) for v in (self.mutating, self.consequential, self.observed)):
             raise TypeError("Tools fields take a set of tool names, not a single string")
-        object.__setattr__(self, "mutating", frozenset(self.mutating) | frozenset(self.money))   # money implies mutating
-        object.__setattr__(self, "money", frozenset(self.money))
+        object.__setattr__(self, "mutating", frozenset(self.mutating) | frozenset(self.consequential))   # consequential implies mutating
+        object.__setattr__(self, "consequential", frozenset(self.consequential))
         object.__setattr__(self, "observed", frozenset(self.observed))
 
 
@@ -140,7 +141,7 @@ def non_ok_action(data, tool: str):
     return f"action_{label}", f"{tool}: action status {str(status)[:30]!r}{detail}"
 
 
-_NOT_SUCCESS = {"failed", "rejected", "refused", "error", "declined", "denied", "unavailable"}      # a status that can never mean a money action succeeded
+_NOT_SUCCESS = {"failed", "rejected", "refused", "error", "declined", "denied", "unavailable"}      # a status that can never mean a consequential action succeeded
 
 
 def _wrapper_of(data, tool: str):
@@ -160,10 +161,10 @@ def action_transient(data, tool: str) -> bool:
     return status == "unavailable" or (status != "ok" and isinstance(body, dict) and body.get("error") == "service_unavailable")
 
 
-def inner_failure(inner, tool: str, money: frozenset = frozenset()):
+def inner_failure(inner, tool: str, consequential: frozenset = frozenset()):
     """(code, message) when the payload INSIDE an ok wrapper says the action did not succeed, else None. An outer `status: "ok"` is not a
-    confirmation by itself. Refused here: `ok` present and not exactly True; a non-empty `error`; for money tools a `status` that can never mean
-    success. Nothing else is guessed: an inner `status` is otherwise domain data (set_status answers {ok: true, status: <ticket status>})."""
+    confirmation by itself. Refused here: `ok` present and not exactly True; a non-empty `error`; for consequential tools a `status` that can never mean
+    success. Nothing else is guessed: an inner `status` is otherwise domain data (a status-setting call may answer {ok: true, status: <the new state>})."""
     if not isinstance(inner, dict):
         return None
     ok, err, status = inner.get("ok"), inner.get("error"), inner.get("status")
@@ -171,7 +172,7 @@ def inner_failure(inner, tool: str, money: frozenset = frozenset()):
         why = "ok is false" if ok is False else "ok is not a boolean"
     elif err not in (None, "", {}, []):
         why = "it carries an error"
-    elif tool in money and isinstance(status, str) and status.strip().lower() in _NOT_SUCCESS:
+    elif tool in consequential and isinstance(status, str) and status.strip().lower() in _NOT_SUCCESS:
         why = f"status {status.strip()[:30]!r}"
     else:
         return None
@@ -296,7 +297,7 @@ class WorldPair:
                 peeled = out if tool in FACTORY_ONLY else peel_action(out, tool)
                 # checked before AND after the one layer is peeled: an ok wrapper must not carry a non-ok one as its payload
                 if tool not in FACTORY_ONLY and (bad := non_ok_action(out, tool) or non_ok_action(peeled, tool)
-                                                 or (inner_failure(peeled, tool, self.tools.money) if peeled is not out else None)):
+                                                 or (inner_failure(peeled, tool, self.tools.consequential) if peeled is not out else None)):
                     code, msg = bad
                     # the world's own "try again" is retryable (same idempotency key); every other non-success is a refusal, never a success
                     cls = Unavailable if action_transient(out, tool) else Refused
