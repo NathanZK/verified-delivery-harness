@@ -140,7 +140,7 @@ class FallbackModel:
 
 
 def model_from_env(env=None) -> Model | None:
-    """The configured provider, or None when no key is set (discovery then reports `skipped`)."""
+    """The direct provider, or None when no key is set (discovery then reports `skipped`). Core calls this only when DISCOVERY_MODEL_SOURCE=api: a key alone does not select it."""
     e = os.environ if env is None else env
     key = (e.get("GEMINI_API_KEY") or "").strip()
     if not key:

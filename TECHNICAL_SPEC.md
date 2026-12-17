@@ -137,7 +137,7 @@ its `tools`, never by harness code naming an operation.
 
 ## 10. Security boundaries and threat model
 
-**Assets:** the harness GitHub token; the relay key and signing secret; model keys used for discovery; the hidden checks; the integrity of the
+**Assets:** the harness GitHub token; the relay key and signing secret; model keys used for discovery (only with DISCOVERY_MODEL_SOURCE=api; the default `agent` source holds none); the hidden checks; the integrity of the
 released artifact.
 **Adversaries considered:** a builder/analyst agent trying to read checks or credentials; code under examination trying to forge a pass; text inside
 a customer's message acting as an instruction; a replayed or duplicated request or webhook; a crashed or interrupted harness.

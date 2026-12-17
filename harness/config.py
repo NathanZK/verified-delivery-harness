@@ -39,11 +39,16 @@ class Config:
     discovery: bool = False              # DISCOVERY=1: ask the client's people (model-driven) before building; off keeps the brief-only behaviour
     discovery_max_questions: int = 20    # harness ceiling, itself capped at the world's 60 per order
     discovery_deadline_s: float = 600.0
+    discovery_model_source: str = "agent"   # DISCOVERY_MODEL_SOURCE=agent|api. Default `agent` (no harness key). GEMINI_API_KEY alone does NOT select `api`: set it explicitly
+    discovery_agent_model: str = ""      # DISCOVERY_AGENT_MODEL: the model the coding agent is asked for; unset means no discovery model on the agent source
     pipeline: bool = False               # PIPELINE=1: build through harness/pipeline.py (routed agents, hidden checks, gated release); off = brief-only behaviour
 
     @classmethod
     def from_env(cls) -> "Config":
         e = os.environ
+        source = (e.get("DISCOVERY_MODEL_SOURCE") or "agent").strip().lower()
+        if source not in ("agent", "api"):
+            raise ValueError("DISCOVERY_MODEL_SOURCE must be `agent` or `api`")
         return cls(
             signing_secret=e.get("HARNESS_SIGNING_SECRET", ""), public_base_url=e.get("PUBLIC_BASE_URL", "").rstrip("/"),
             db_path=e.get("HARNESS_DB", "data/harness.db"), evidence_dir=e.get("EVIDENCE_DIR", "."),
@@ -51,5 +56,5 @@ class Config:
             allow_dirty=e.get("ALLOW_DIRTY") == "1", build_refusal_retries=_clamp(e.get("BUILD_REFUSAL_RETRIES"), 3, 0, 10), build_deadline_s=float(e.get("BUILD_DEADLINE_S") or 1800),
             transport=e.get("TRANSPORT", "relay").strip().lower() or "relay", relay_url=e.get("SIMHOURS_RELAY_URL", "").strip(),
             relay_key=e.get("SIMHOURS_RELAY_KEY", "").strip(), relay_pollers=_clamp(e.get("RELAY_POLLERS"), 2, 1, 4),
-            relay_wait_s=_clamp(e.get("RELAY_WAIT_S"), 20, 0, 25), discovery=e.get("DISCOVERY") == "1",
+            relay_wait_s=_clamp(e.get("RELAY_WAIT_S"), 20, 0, 25), discovery=e.get("DISCOVERY") == "1", discovery_model_source=source, discovery_agent_model=(e.get("DISCOVERY_AGENT_MODEL") or "").strip(),
             discovery_max_questions=_clamp(e.get("DISCOVERY_MAX_QUESTIONS"), 20, 0, 60), discovery_deadline_s=float(e.get("DISCOVERY_DEADLINE_S") or 600), pipeline=e.get("PIPELINE") == "1")
