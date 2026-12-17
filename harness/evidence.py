@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import threading
 import time
 
@@ -15,6 +16,19 @@ class Evidence:
         path = os.path.join(self.root, *p)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         return path
+
+    def _write(self, text: str, *p):
+        """tmp file + os.replace: a crash mid-write leaves the old file intact, never a truncated one."""
+        path = self._path(*p)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+            os.replace(tmp, path)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
 
     def delivery(self, run_id: str, rec: dict):
         rec = {"wall_time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **rec}
@@ -36,9 +50,13 @@ class Evidence:
 
     def requirements(self, order_id, result: dict):
         """The discovery result as data for the coding stage: items carry kind (confirmed|assumption|unresolved|conflict), sources and quotes."""
-        with self._lock, open(self._path("requirements", f"{order_id}.json"), "w") as f:
-            json.dump(result, f, indent=1, ensure_ascii=False, default=str)
+        with self._lock:
+            self._write(json.dumps(result, indent=1, ensure_ascii=False, default=str), "requirements", f"{order_id}.json")
+
+    def trace(self, order_id, trace: dict):
+        with self._lock:
+            self._write(json.dumps(trace, indent=1, ensure_ascii=False, default=str), "requirements", f"{order_id}.trace.json")
 
     def mold(self, name, text):
-        with self._lock, open(self._path("mold", f"{name}.md"), "w") as f:
-            f.write(text)
+        with self._lock:
+            self._write(text, "mold", f"{name}.md")

@@ -1,0 +1,489 @@
+{
+ "coverage": [
+  {
+   "area": "approvals",
+   "item_id": "c1",
+   "note": "",
+   "status": "covered"
+  },
+  {
+   "area": "return window",
+   "item_id": "k1",
+   "note": "",
+   "status": "unresolved"
+  },
+  {
+   "area": "shipping costs",
+   "item_id": "u2",
+   "note": "",
+   "status": "unresolved"
+  }
+ ],
+ "coverage_note": "",
+ "detail": "",
+ "informative_answers": 3,
+ "items": [
+  {
+   "id": "j1",
+   "kind": "confirmed",
+   "sources": [
+    {
+     "quote": "Returns are accepted within 14 days",
+     "ref": "brief"
+    }
+   ],
+   "text": "Returns are accepted within 14 days",
+   "type": "journey"
+  },
+  {
+   "id": "ev1",
+   "kind": "confirmed",
+   "sources": [
+    {
+     "quote": "a refund above 500 requires a manager's signature",
+     "ref": "d1"
+    }
+   ],
+   "text": "A refund above 500 requires a manager's signature",
+   "type": "rule"
+  },
+  {
+   "id": "a1",
+   "kind": "assumption",
+   "sources": [],
+   "text": "Amounts are in one currency",
+   "type": "constraint"
+  },
+  {
+   "id": "u2",
+   "kind": "unresolved",
+   "sources": [],
+   "text": "who pays the return shipping",
+   "type": "rule"
+  },
+  {
+   "id": "c1",
+   "kind": "confirmed",
+   "sources": [
+    {
+     "quote": "A manager signs refunds above 500",
+     "ref": "a1"
+    }
+   ],
+   "supersedes": [
+    {
+     "id": "u1",
+     "text": "who approves a refund"
+    }
+   ],
+   "text": "A manager signs refunds above 500",
+   "type": "rule"
+  },
+  {
+   "decided_by": "factory",
+   "id": "g1",
+   "kind": "delegated",
+   "sources": [
+    {
+     "quote": "For the receipt format, you decide",
+     "ref": "a1"
+    }
+   ],
+   "text": "The factory decides the receipt format",
+   "type": "constraint"
+  },
+  {
+   "id": "u3",
+   "kind": "unresolved",
+   "sources": [],
+   "text": "the length of the return window",
+   "type": "rule"
+  },
+  {
+   "disputes": [],
+   "id": "k1",
+   "kind": "conflict",
+   "sources": [
+    {
+     "quote": "Returns are accepted within 14 days",
+     "ref": "brief"
+    },
+    {
+     "quote": "Returns are accepted within 30 days",
+     "ref": "a2"
+    }
+   ],
+   "text": "The return window is 14 days or 30 days",
+   "type": "rule"
+  },
+  {
+   "id": "d1",
+   "kind": "derived",
+   "needs_client_decision": false,
+   "sources": [],
+   "text": "Record who signed every refund above 500",
+   "triggers": [
+    "c1"
+   ],
+   "type": "quality"
+  },
+  {
+   "id": "d2",
+   "kind": "derived",
+   "needs_client_decision": true,
+   "sources": [],
+   "text": "Require two signatures above 5000",
+   "triggers": [
+    "c1"
+   ],
+   "type": "quality"
+  },
+  {
+   "id": "e1",
+   "journey": "j1",
+   "kind": "confirmed",
+   "sources": [
+    {
+     "quote": "Damaged items are refused",
+     "ref": "a3"
+    }
+   ],
+   "text": "Damaged items are refused",
+   "type": "exception"
+  }
+ ],
+ "judgement": {
+  "areas": [
+   {
+    "area": "approvals",
+    "item_id": "c1",
+    "note": "",
+    "status": "covered"
+   },
+   {
+    "area": "return window",
+    "item_id": "k1",
+    "note": "",
+    "status": "unresolved"
+   },
+   {
+    "area": "shipping costs",
+    "item_id": "u2",
+    "note": "",
+    "status": "unresolved"
+   }
+  ],
+  "decisions_pending": [
+   "d2"
+  ],
+  "disputed_requirements": {
+   "j1": [
+    "k1"
+   ]
+  },
+  "journeys": [
+   {
+    "exceptions": "explored",
+    "id": "j1"
+   }
+  ],
+  "limits": "No method reliably detects omissions (research #18): this judges only what was explored, not what nobody thought to ask.",
+  "open_questions": [
+   {
+    "item_id": "u2",
+    "text": "who pays the return shipping"
+   },
+   {
+    "item_id": "u3",
+    "text": "the length of the return window"
+   },
+   {
+    "item_id": "k1",
+    "text": "The return window is 14 days or 30 days"
+   }
+  ],
+  "purpose": "The build can be specified without guessing any decision the client owns.",
+  "stage_errors": [],
+  "verdict": "insufficient",
+  "why": [
+   "open questions",
+   "decisions pending",
+   "unresolved area"
+  ]
+ },
+ "providers": {
+  "fallbacks": [],
+  "used": {}
+ },
+ "purpose": "The build can be specified without guessing any decision the client owns.",
+ "questions_used": 3,
+ "requirements": [
+  {
+   "class": "client_stated",
+   "decided_by": null,
+   "disputed_by": [
+    "k1"
+   ],
+   "id": "j1",
+   "journey": null,
+   "needs_client_decision": false,
+   "note": null,
+   "rule_id": null,
+   "rule_text": null,
+   "sources": [
+    {
+     "quote": "Returns are accepted within 14 days",
+     "ref": "brief"
+    }
+   ],
+   "supersedes": [],
+   "text": "Returns are accepted within 14 days",
+   "triggers": [],
+   "type": "journey",
+   "why_no_rule": "disputed by k1"
+  },
+  {
+   "class": "evidence",
+   "decided_by": null,
+   "disputed_by": [],
+   "id": "ev1",
+   "journey": null,
+   "needs_client_decision": false,
+   "note": null,
+   "rule_id": "E-1",
+   "rule_text": "A refund above 500 requires a manager's signature",
+   "sources": [
+    {
+     "quote": "a refund above 500 requires a manager's signature",
+     "ref": "d1"
+    }
+   ],
+   "supersedes": [],
+   "text": "A refund above 500 requires a manager's signature",
+   "triggers": [],
+   "type": "rule",
+   "why_no_rule": null
+  },
+  {
+   "class": "assumption",
+   "decided_by": null,
+   "disputed_by": [],
+   "id": "a1",
+   "journey": null,
+   "needs_client_decision": false,
+   "note": null,
+   "rule_id": null,
+   "rule_text": null,
+   "sources": [],
+   "supersedes": [],
+   "text": "Amounts are in one currency",
+   "triggers": [],
+   "type": "constraint",
+   "why_no_rule": "class not checkable"
+  },
+  {
+   "class": "unresolved",
+   "decided_by": null,
+   "disputed_by": [],
+   "id": "u2",
+   "journey": null,
+   "needs_client_decision": false,
+   "note": null,
+   "rule_id": null,
+   "rule_text": null,
+   "sources": [],
+   "supersedes": [],
+   "text": "who pays the return shipping",
+   "triggers": [],
+   "type": "rule",
+   "why_no_rule": "class not checkable"
+  },
+  {
+   "class": "client_stated",
+   "decided_by": null,
+   "disputed_by": [],
+   "id": "c1",
+   "journey": null,
+   "needs_client_decision": false,
+   "note": null,
+   "rule_id": "C-2",
+   "rule_text": "A manager signs refunds above 500",
+   "sources": [
+    {
+     "quote": "A manager signs refunds above 500",
+     "ref": "a1"
+    }
+   ],
+   "supersedes": [
+    {
+     "id": "u1",
+     "text": "who approves a refund"
+    }
+   ],
+   "text": "A manager signs refunds above 500",
+   "triggers": [],
+   "type": "rule",
+   "why_no_rule": null
+  },
+  {
+   "class": "delegated",
+   "decided_by": "factory",
+   "disputed_by": [],
+   "id": "g1",
+   "journey": null,
+   "needs_client_decision": false,
+   "note": null,
+   "rule_id": null,
+   "rule_text": null,
+   "sources": [
+    {
+     "quote": "For the receipt format, you decide",
+     "ref": "a1"
+    }
+   ],
+   "supersedes": [],
+   "text": "The factory decides the receipt format",
+   "triggers": [],
+   "type": "constraint",
+   "why_no_rule": "class not checkable"
+  },
+  {
+   "class": "unresolved",
+   "decided_by": null,
+   "disputed_by": [],
+   "id": "u3",
+   "journey": null,
+   "needs_client_decision": false,
+   "note": null,
+   "rule_id": null,
+   "rule_text": null,
+   "sources": [],
+   "supersedes": [],
+   "text": "the length of the return window",
+   "triggers": [],
+   "type": "rule",
+   "why_no_rule": "class not checkable"
+  },
+  {
+   "class": "conflict",
+   "decided_by": null,
+   "disputed_by": [],
+   "id": "k1",
+   "journey": null,
+   "needs_client_decision": false,
+   "note": null,
+   "rule_id": null,
+   "rule_text": null,
+   "sources": [
+    {
+     "quote": "Returns are accepted within 14 days",
+     "ref": "brief"
+    },
+    {
+     "quote": "Returns are accepted within 30 days",
+     "ref": "a2"
+    }
+   ],
+   "supersedes": [],
+   "text": "The return window is 14 days or 30 days",
+   "triggers": [],
+   "type": "rule",
+   "why_no_rule": "class not checkable"
+  },
+  {
+   "class": "derived",
+   "decided_by": null,
+   "disputed_by": [],
+   "id": "d1",
+   "journey": null,
+   "needs_client_decision": false,
+   "note": null,
+   "rule_id": "D-1",
+   "rule_text": "Record who signed every refund above 500 (because: \"A manager signs refunds above 500\")",
+   "sources": [],
+   "supersedes": [],
+   "text": "Record who signed every refund above 500",
+   "triggers": [
+    "c1"
+   ],
+   "type": "quality",
+   "why_no_rule": null
+  },
+  {
+   "class": "derived",
+   "decided_by": null,
+   "disputed_by": [],
+   "id": "d2",
+   "journey": null,
+   "needs_client_decision": true,
+   "note": null,
+   "rule_id": null,
+   "rule_text": null,
+   "sources": [],
+   "supersedes": [],
+   "text": "Require two signatures above 5000",
+   "triggers": [
+    "c1"
+   ],
+   "type": "quality",
+   "why_no_rule": "flagged decision"
+  },
+  {
+   "class": "client_stated",
+   "decided_by": null,
+   "disputed_by": [],
+   "id": "e1",
+   "journey": "j1",
+   "needs_client_decision": false,
+   "note": null,
+   "rule_id": "C-3",
+   "rule_text": "Damaged items are refused",
+   "sources": [
+    {
+     "quote": "Damaged items are refused",
+     "ref": "a3"
+    }
+   ],
+   "supersedes": [],
+   "text": "Damaged items are refused",
+   "triggers": [],
+   "type": "exception",
+   "why_no_rule": null
+  }
+ ],
+ "schema": 1,
+ "stage_errors": [],
+ "stages_done": [
+  "derive",
+  "omission",
+  "verify"
+ ],
+ "status": "complete",
+ "stop_reason": "the open items need a person to decide",
+ "transcript": [
+  {
+   "answer": "A manager signs refunds above 500. For the receipt format, you decide.",
+   "error": null,
+   "n": 1,
+   "persona_id": "p-fin",
+   "question": "Who approves a refund?",
+   "unknown_id": "u1"
+  },
+  {
+   "answer": "Returns are accepted within 30 days here.",
+   "error": null,
+   "n": 2,
+   "persona_id": "p-ops",
+   "question": "How long do customers have to return an item?",
+   "unknown_id": "u3"
+  },
+  {
+   "answer": "Damaged items are refused at the desk.",
+   "error": null,
+   "n": 3,
+   "persona_id": "p-ops",
+   "question": "What can go wrong when a customer returns an item?",
+   "unknown_id": "x-j1"
+  }
+ ]
+}

@@ -13,10 +13,12 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 
 from harness.config import Config
 from harness.discovery import Discovery, render as render_discovery
+from harness.agent_model import AgentModel
 from harness.model import model_from_env
 from harness.product import ProductError, resolve_inputs
 from harness.evidence import Evidence
 from harness.release import served_commit
+from harness.requirements import freeze, render_record, trace
 from harness.store import Store, scope
 from harness.shape import signature
 from harness.world import FACTORY_ONLY, Tools, Transient, Uncertain, WorldPair, _scrub
@@ -294,7 +296,7 @@ class Core:
                 step("discovering", "discover", "asking the client's people")
                 found = self._discover(order_id, run_id)
             step("building", "build", "answering from the brief; no interview this week" if found is None else f"discovery {found['status']}: {found['questions_used']} questions")
-            self.ev.mold(self.product.name.split()[0].lower(), self.product.mold({}) + (INTERVIEW_NOTE + render_discovery(found) if found else ""))
+            self.ev.mold(self.product.name.split()[0].lower(), self.product.mold({}) + (INTERVIEW_NOTE + render_discovery(found) + render_record(found.get("requirements")) if found else ""))
             built = self._build_with_pipeline(order_id, run_id, found, step) if self.pipeline is not None else None
             step("deploying", "release")
             relay = self.cfg.transport == "relay"
@@ -347,37 +349,64 @@ class Core:
         out = self.pipeline.run({"product": slug, "order_id": order_id, "run_key": run_id, "brief": brief, "rules": inputs.rules, "inputs": inputs,
                                    "planted": getattr(self.product, "planted", None)}, resume=True)
         self._own(order_id, run_id)
+        self._trace(order_id, found, out)
         if out.get("state") != "released":
             self.s.diag("pipeline.not_released", {"order": order_id, "run": run_id, "state": out.get("state"), "reason": out.get("reason")})
             raise PipelineStopped(f"{out.get('state')}: {out.get('reason')}")
         return out["release"]
 
+    def _trace(self, order_id, found, out):
+        """Which requirement each rule came from and which failed, written once the pipeline has a verdict. Evidence only: it never changes the outcome."""
+        try:
+            if found:
+                ev = json.load(open(out["evidence_path"])) if out.get("evidence_path") else {}
+                t = trace(found.get("requirements"), out, ev)
+                if t:
+                    self.ev.trace(re.sub(r"[^A-Za-z0-9._-]", "_", order_id)[:100].lstrip(".") or "order", t)
+        except Exception:                                  # evidence only: whatever is wrong with it, the order's outcome stands
+            pass
+
     def _discover(self, order_id, run_id) -> dict:
         """Adaptive discovery (harness/discovery.py). Never raises into the pipeline except Superseded: any failure leaves a degraded result and the
         order continues from the brief. The model gets no tools; the only world effects are `view` (read) and `ask_person` through this method."""
         key = f"discovery:{run_id}:{order_id}"             # per run: a reused order id never inherits another run's findings
-        def done(res):
-            self._own(order_id, run_id)                   # a superseded run's thread writes no evidence over the new run's
-            self.s.kv_set(key, {"items": res["items"], "turns": [{k: v for k, v in t.items() if k != "n"} for t in res["transcript"]], "done": res})
+        def emit(res):
             try:
                 fname = re.sub(r"[^A-Za-z0-9._-]", "_", order_id)[:100].lstrip(".") or "order"
                 self.ev.conversation(fname, render_discovery(res).split("\n"))
-                self.ev.requirements(fname, res)
+                self.ev.requirements(fname, res["requirements"])
+            except OSError:
+                pass                                      # a file that cannot be written never fails the order
+
+        def done(res):
+            self._own(order_id, run_id)                   # a superseded run's thread writes no evidence over the new run's
+            res = {**res, "providers": {**(res.get("providers") or {}), **meta}} if meta else res
+            res = {**res, "requirements": freeze(res)}    # frozen here, once, and stored with the result: a resume reads it back and never recomputes it
+            self.s.kv_set(key, {"items": res["items"], "turns": [{k: v for k, v in t.items() if k != "n"} for t in res["transcript"]], "done": res})
+            emit(res)
+            try:
                 self.s.diag("discovery.result", {"order": order_id, "status": res["status"], "reason": res["stop_reason"], "questions": res["questions_used"],
                                                       "providers": res.get("providers")})
             except OSError:
                 pass                                      # a file that cannot be written never fails the order
             return res
-        empty = {"items": [], "transcript": [], "questions_used": 0}
+        empty, meta, need = {"items": [], "transcript": [], "questions_used": 0}, {}, "DISCOVERY_AGENT_MODEL"
         saved = None
         try:
             saved = self.s.kv_get(key) or {}
-            if saved.get("done"):
-                return saved["done"]                      # a resumed order never asks again
-            model = self.model or model_from_env()
+            if saved.get("done"):                         # a resumed order never asks again; its files are re-written in case a crash came before them
+                prior = saved["done"] if "requirements" in saved["done"] else {**saved["done"], "requirements": freeze(saved["done"])}
+                self._own(order_id, run_id)
+                emit(prior)
+                return prior
+            source = self.s.kv_get(f"{key}:source") or self.cfg.discovery_model_source       # fixed for this order: a config change cannot switch it on a restart
+            self.s.kv_set(f"{key}:source", source)
+            meta["source"] = source
+            need = "DISCOVERY_AGENT_MODEL" if source == "agent" else "GEMINI_API_KEY"
+            model = self.model or (AgentModel(self.cfg.discovery_agent_model) if source == "agent" and self.cfg.discovery_agent_model else model_from_env() if source == "api" else None)
             plan_fn = getattr(self.product, "plan_questions", None)
             if model is None and plan_fn is None:
-                return done({**empty, "status": "skipped", "stop_reason": "no model configured (GEMINI_API_KEY)"})
+                return done({**empty, "status": "skipped", "stop_reason": f"no model configured ({need})"})
             w = RunWorld(self, run_id)
             view = w.call("view", {}, copy="practice")
             personas = [p for p in (view.get("personas") or view.get("people") or []) if isinstance(p, dict) and isinstance(p.get("id"), str) and re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,99}", p["id"])]
@@ -399,10 +428,10 @@ class Core:
                 return Discovery(m, ask, brief, personas, self.cfg.discovery_max_questions,
                                  max(self.cfg.discovery_deadline_s - (time.monotonic() - t0), 0),
                                  state=state, save=lambda st: self.s.kv_set(key, st),
-                                 check=lambda: self._own(order_id, run_id), passthrough=(Superseded,), sleep=self.discovery_sleep,
+                                 check=lambda: self._own(order_id, run_id), passthrough=(Superseded,), sleep=self.discovery_sleep, omission=True,
                                  model_retries=2 if hasattr(m, "fallback") else 4)          # with a fallback each attempt already tried two providers
             res = disc(model, saved).run() if model is not None else \
-                {**empty, "status": "skipped", "stop_reason": "no model configured (GEMINI_API_KEY)"}
+                {**empty, "status": "skipped", "stop_reason": f"no model configured ({need})"}
             if plan_fn is not None and (res["status"] != "complete" or not res.get("informative_answers")):   # models failed or learned nothing
                 res = disc(model, self.s.kv_get(key) or {}).fallback(plan_fn(personas)[0], res)
             return done(res)

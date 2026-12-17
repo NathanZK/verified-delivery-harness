@@ -1,7 +1,9 @@
 """The harness's credential boundary, in one place.
 
 What the harness holds: a GitHub token for its own account (HARNESS_GITHUB_TOKEN, or a file named by HARNESS_GITHUB_TOKEN_FILE), the Sim Hours relay
-key and signing secret, and model keys for its own discovery/check-writing calls. Coding agents and the examiner are NOT given any of them:
+key and signing secret, and (only with DISCOVERY_MODEL_SOURCE=api set explicitly) a model key for discovery's own calls. The default source is `agent`: discovery
+holds no model key and runs through the coding agent's own login with no tools (harness/agent_model.py). GEMINI_API_KEY alone does not select the API source,
+and there is no automatic fallback between sources. Coding agents and the examiner are NOT given any of them:
 
 - an agent is started with `agent_env()`: the harness's environment minus every name in SECRET_ENVS, anything named like a secret, and the
   harness's own configuration (HARNESS_*, SIMHOURS_*). The ClaudeCode adapter goes further and passes an allowlist.

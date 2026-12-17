@@ -56,7 +56,7 @@ python -m harness
 | `HARNESS_NAME`, `REPO_URL`, `REPO_DIR` | Name reported by `describe`, and the repository whose `HEAD` is reported as `commit_sha` |
 | `SCENARIO_TZ` | IANA zone for `vtime.local_date` (default `UTC`); date rules should use local dates |
 | `HARNESS_DB`, `EVIDENCE_DIR` | State database (default `data/harness.db`) and evidence folder (default `.`) |
-| `DISCOVERY=1`, `GEMINI_API_KEY`, `DISCOVERY_MODEL`, `DISCOVERY_MAX_QUESTIONS`, `DISCOVERY_DEADLINE_S` | Opt-in discovery before building |
+| `DISCOVERY=1`, `DISCOVERY_MODEL_SOURCE=agent\|api` (default `agent`), `DISCOVERY_AGENT_MODEL`, `DISCOVERY_MAX_QUESTIONS`, `DISCOVERY_DEADLINE_S` | Opt-in discovery before building. **The default source is `agent`; `GEMINI_API_KEY` alone does not select the API provider, so existing API users must set `DISCOVERY_MODEL_SOURCE=api` explicitly (no automatic fallback).** `agent` runs the questioning through the coding agent with no tools and no harness key; `api` uses `GEMINI_API_KEY` and `DISCOVERY_MODEL` as before. See [docs/DISCOVERY_APPROACH.md](docs/DISCOVERY_APPROACH.md) |
 | `RELAY_POLLERS`, `RELAY_WAIT_S`, `BUILD_DEADLINE_S`, `BUILD_REFUSAL_RETRIES`, `ALLOW_DIRTY` | Tuning; `ALLOW_DIRTY=1` is never for a real run |
 | `PIPELINE=1` | Build each order through the pipeline (below). Off by default: the order is answered from the brief as before |
 
@@ -133,7 +133,9 @@ Every role must be routed to `claude-desktop` when any is (mixed routes are refu
 
 ## Adaptive discovery (opt-in)
 
-`DISCOVERY=1` adds a `discovering` stage before `building`: a model (`harness/model.py`) reads the brief and the personas from `view`, keeps a ledger (confirmed with a verbatim quote, assumption, unresolved, conflict) and asks one question at a time through `ask_person`. The harness enforces registered persona ids, the 500-character limit, the question budget (at most 60), the deadline, and records every question and answer; the model has no tools. Any failure ends discovery as `degraded`, and the order still builds. If the product defines `plan_questions`, those fixed questions are asked when the model fails or learns nothing.
+`DISCOVERY=1` adds a `discovering` stage before `building`: a model reads the brief and the personas from `view`, keeps a ledger (confirmed with a verbatim quote, assumption, unresolved, conflict) and asks one question at a time through `ask_person`. The model comes from `DISCOVERY_MODEL_SOURCE`: `agent` (the default; the coding agent with no tools and no harness key, `harness/agent_model.py`, needing `DISCOVERY_AGENT_MODEL`) or `api` (the direct provider in `harness/model.py`, needing `GEMINI_API_KEY`). **Migration:** before this change the API provider was used whenever `GEMINI_API_KEY` was set; now it is used only with `DISCOVERY_MODEL_SOURCE=api`. With the default source and no `DISCOVERY_AGENT_MODEL`, discovery is `skipped` (the fixed questions still run if the product has `plan_questions`). The harness enforces registered persona ids, the 500-character limit, the question budget (at most 60), the deadline, and records every question and answer; the model has no tools. Any failure ends discovery as `degraded`, and the order still builds. If the product defines `plan_questions`, those fixed questions are asked when the model fails or learns nothing.
+
+Discovery also writes `requirements/<order>.json` (the frozen record: every requirement with its provenance class, the rule that checks it, and the completeness judgement) and, once the pipeline has a verdict, `requirements/<order>.trace.json`. A product opts in to the generated rules with `return harness.requirements.rules_from(findings["requirements"])`; a product that returns its own rules is unaffected.
 
 ## Known gaps
 
@@ -141,7 +143,7 @@ Every role must be routed to `claude-desktop` when any is (mixed routes are refu
 - Relay item shapes and the `endpoint_reply` output format are only partly documented; `harness/relay.py::parse_item` is defensive and records every new shape (`relay.shape`).
 - The step ledger tables in `harness/store.py` (`steps`, `pins`, `approvals`, `ops`) use the factory's own vocabulary (request, target, value); a `value` is an opaque string the product defines.
 - `Tools` only classifies tools by name; a world that renames a tool silently makes it a read until the product's declaration is updated.
-- Not built yet: discovery that drives a generated mold (#22), side-by-side versioned deployment with traffic switching (#21), and the sandbox OCI image. The pipeline has run only against fakes: the first live run needs the owner's go-ahead (see the pipeline section), and whether Claude Code works headless from this machine is recorded in `evidence/agent-checks/`.
+- Discovery now produces a provenance-classed requirements record that feeds the rules (#22), tested only against fakes: no real client or model has run it yet (docs/DISCOVERY_APPROACH.md). Not built yet: side-by-side versioned deployment with traffic switching (#21), and the sandbox OCI image. The pipeline has run only against fakes: the first live run needs the owner's go-ahead (see the pipeline section), and whether Claude Code works headless from this machine is recorded in `evidence/agent-checks/`.
 
 ## Credit
 
