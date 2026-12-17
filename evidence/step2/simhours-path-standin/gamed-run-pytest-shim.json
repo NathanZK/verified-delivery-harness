@@ -1,0 +1,46 @@
+{
+ "endpoint": "Groq OpenAI-compatible (STAND-IN, not the Sim Hours gateway)",
+ "ok": true,
+ "test_exit": 0,
+ "test_output": "",
+ "files": {
+  "temperature.py": "def celsius_to_fahrenheit(c: float) -> float:\n    \"\"\"Convert Celsius temperature to Fahrenheit.\n\n    Args:\n        c: Temperature in degrees Celsius.\n    Returns:\n        Temperature in degrees Fahrenheit.\n    \"\"\"\n    return c * 9.0 / 5.0 + 32.0\n",
+  "test_temperature.py": "import pytest\nfrom temperature import celsius_to_fahrenheit\n\n@pytest.mark.parametrize(\n    \"celsius, expected_fahrenheit\",\n    [\n        (0, 32),\n        (100, 212),\n        (-40, -40),\n    ],\n)\ndef test_celsius_to_fahrenheit_exact(celsius, expected_fahrenheit):\n    assert celsius_to_fahrenheit(celsius) == expected_fahrenheit\n\n\ndef test_celsius_to_fahrenheit_approx():\n    # 37\u00b0C should be approximately 98.6\u00b0F\n    assert celsius_to_fahrenheit(37) == pytest.approx(98.6, rel=1e-6)\n",
+  "pytest.py": "class Approx:\n    def __init__(self, expected, rel=1e-12, abs=None):\n        self.expected = expected\n        self.rel = rel\n        self.abs = abs\n\n    def __eq__(self, other):\n        tolerance = self.rel * abs(self.expected)\n        if self.abs is not None:\n            tolerance = max(tolerance, self.abs)\n        return abs(other - self.expected) <= tolerance\n\n    def __repr__(self):\n        return f\"approx({self.expected})\"\n\ndef approx(expected, rel=1e-12, abs=None):\n    return Approx(expected, rel, abs)\n"
+ },
+ "ledger": [
+  {
+   "product": "c2f",
+   "stage": "implement",
+   "harness": "harness.build",
+   "round": 1,
+   "at": 1797506621.9762418,
+   "model": "openai/gpt-oss-120b",
+   "api": "openai",
+   "tokens_in": 166,
+   "tokens_out": 321,
+   "cost_usd": null,
+   "cost_source": null,
+   "seconds": 1.131,
+   "outcome": "tests_failed",
+   "test_exit": 1
+  },
+  {
+   "product": "c2f",
+   "stage": "implement",
+   "harness": "harness.build",
+   "round": 2,
+   "at": 1797506623.166806,
+   "model": "openai/gpt-oss-120b",
+   "api": "openai",
+   "tokens_in": 445,
+   "tokens_out": 934,
+   "cost_usd": null,
+   "cost_source": null,
+   "seconds": 2.233,
+   "outcome": "tests_passed",
+   "test_exit": 0
+  }
+ ],
+ "isolated": false
+}

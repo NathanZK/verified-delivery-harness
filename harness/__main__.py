@@ -30,6 +30,9 @@ def main():
     os.makedirs(os.path.dirname(cfg.db_path) or ".", exist_ok=True)
     store = Store(cfg.db_path)
     core = Core(cfg, store, load_product(os.environ.get("HARNESS_PRODUCT", "")))
+    if os.environ.get("HARNESS_SMOKE") == "1":          # sandbox self-check beside the front door (harness/smoke.py)
+        from harness import smoke
+        threading.Thread(target=smoke.run, name="smoke", daemon=True).start()
     if cfg.transport == "https":
         import uvicorn
         from harness.frontdoor import create_app

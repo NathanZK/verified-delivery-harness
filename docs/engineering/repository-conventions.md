@@ -129,6 +129,9 @@ Verification effort scales with the change's risk and failure modes:
 
 - Keep each branch to one issue or one focused change, branched from the
   latest `main`.
+- Each pull request is one squashed commit: squash before review, and
+  keep it to one commit when updating it, so `main` gets one commit per
+  pull request.
 - Prefer commit messages of the form `type(scope): summary`, for example
   `fix(halden): ...`, `feat(discovery): ...`, `test: ...`, `docs: ...`.
 - Stage files explicitly. Never commit `.env`, `data/`, or local planning

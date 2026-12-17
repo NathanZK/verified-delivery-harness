@@ -1,0 +1,66 @@
+{
+  "at": "2026-12-17T13:18:02.140844+00:00",
+  "expected_login": "verified-delivery-bot-dev",
+  "steps": [
+    {
+      "request": "GET /user",
+      "status": 200,
+      "headers": {
+        "x-accepted-github-permissions": "allows_permissionless_access=true",
+        "github-authentication-token-expiration": "2027-01-16 12:42:37 UTC",
+        "x-github-request-id": "24A2:161EA8:72946BB:AC7773F:6B23E10A"
+      },
+      "fields": {
+        "login": "verified-delivery-bot-dev",
+        "type": "User",
+        "id": 370281955
+      }
+    },
+    {
+      "request": "POST /user/repos",
+      "status": 201,
+      "headers": {
+        "x-accepted-github-permissions": "administration=write; repository_creation=write",
+        "github-authentication-token-expiration": "2027-01-16 12:42:37 UTC",
+        "x-github-request-id": "24A2:161EA8:7294EA6:AC78263:6B23E10A"
+      },
+      "fields": {
+        "full_name": "verified-delivery-bot-dev/vdh-permission-probe-20261217-131803",
+        "private": true,
+        "html_url": "https://github.com/verified-delivery-bot-dev/vdh-permission-probe-20261217-131803",
+        "created_at": "2026-12-17T13:18:03Z"
+      }
+    },
+    {
+      "request": "GET /repos/verified-delivery-bot-dev/vdh-permission-probe-20261217-131803",
+      "status": 200,
+      "headers": {
+        "x-accepted-github-permissions": "metadata=read",
+        "github-authentication-token-expiration": "2027-01-16 12:42:37 UTC",
+        "x-github-request-id": "24A2:161EA8:7297D39:AC7C713:6B23E10E"
+      },
+      "fields": {
+        "full_name": "verified-delivery-bot-dev/vdh-permission-probe-20261217-131803",
+        "private": true,
+        "permissions": {
+          "admin": true,
+          "maintain": true,
+          "push": true,
+          "triage": true,
+          "pull": true
+        },
+        "visibility": "private"
+      }
+    }
+  ],
+  "identity_ok": true,
+  "created": true,
+  "repo": {
+    "owner": "verified-delivery-bot-dev",
+    "name": "vdh-permission-probe-20261217-131803",
+    "full_name": "verified-delivery-bot-dev/vdh-permission-probe-20261217-131803",
+    "private": true
+  },
+  "owned_by_bot": true,
+  "token_can_access": true
+}

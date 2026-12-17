@@ -1,0 +1,46 @@
+{
+ "endpoint": "Groq OpenAI-compatible https://api.groq.com/openai/v1 (STAND-IN, not the Sim Hours gateway)",
+ "ok": true,
+ "rounds": 2,
+ "test_exit": 0,
+ "test_output": "....                                                                     [100%]\n4 passed in 0.00s\n",
+ "files": {
+  "temperature.py": "def celsius_to_fahrenheit(c: float) -> float:\n    \"\"\"Convert Celsius to Fahrenheit.\"\"\"\n    return c * 9 / 5 + 32\n",
+  "test_temperature.py": "import pytest\nfrom temperature import celsius_to_fahrenheit\n\ndef test_freezing_point():\n    assert celsius_to_fahrenheit(0) == 32\n\ndef test_boiling_point():\n    assert celsius_to_fahrenheit(100) == 212\n\ndef test_negative_forty():\n    assert celsius_to_fahrenheit(-40) == -40\n\ndef test_body_temperature():\n    assert celsius_to_fahrenheit(37) == pytest.approx(98.6)\n"
+ },
+ "ledger": [
+  {
+   "product": "c2f",
+   "stage": "implement",
+   "harness": "harness.build",
+   "round": 1,
+   "at": 1797506658.335737,
+   "model": "openai/gpt-oss-120b",
+   "api": "openai",
+   "tokens_in": 166,
+   "tokens_out": 312,
+   "cost_usd": null,
+   "cost_source": null,
+   "seconds": 1.214,
+   "outcome": "unparseable"
+  },
+  {
+   "product": "c2f",
+   "stage": "implement",
+   "harness": "harness.build",
+   "round": 2,
+   "at": 1797506659.550015,
+   "model": "openai/gpt-oss-120b",
+   "api": "openai",
+   "tokens_in": 201,
+   "tokens_out": 484,
+   "cost_usd": null,
+   "cost_source": null,
+   "seconds": 1.515,
+   "outcome": "tests_passed",
+   "test_exit": 0
+  }
+ ],
+ "isolated": false,
+ "wall_s": 3.0
+}
