@@ -9,8 +9,8 @@ not an agent, tests, judges, commits and pushes.
 | Role | What it is | Does | Never |
 |---|---|---|---|
 | **Harness** | This Python process (`harness/`) | Runs the stages, owns the workspaces, runs the visible tests, holds the checks and the GitHub token, computes the verdict, writes the ledger and evidence, commits and pushes | Writes product code itself |
-| **Builder** | A coding agent behind `harness/agent.py`, chosen by `HARNESS_AGENT` / `HARNESS_BUILDER_MODEL` | Writes code and its own tests in the product workspace | Sees the hidden checks, holds a GitHub credential, pushes |
-| **Check-writer** | An adapter (`HARNESS_EXAMINER_AGENT`, default the builder's) on a **different model** (`HARNESS_EXAMINER_MODEL`) | Writes hidden checks as data (`checks.json`) from the client's rules, in a scratch directory outside every workspace | Sees the implementation |
+| **Builder** | A coding agent behind `harness/agent.py`, routed by role in `HARNESS_ROUTES` (`harness/router.py`) | Writes code and its own tests in the product workspace | Sees the hidden checks, holds a GitHub credential, pushes |
+| **Check-writer** | The `checks` route in `HARNESS_ROUTES`, on a **different model** from every other role (the router compares the models that actually ran) | Writes hidden checks as data (`checks.json`), only after the builder's tree is frozen, from the client's rules, in a scratch directory outside every workspace | Sees the implementation |
 | **Examiner** | Harness code (`harness/examiner.py`) | Runs each check case in a fresh process against a read-only copy of the code, compares the answer in the harness, returns a verdict | Lets the code see an expected value, or trusts anything the code writes as a verdict |
 | **Release** | Harness code (`harness/gitops.py`) | On a passing verdict: commits a harness-owned copy of the files and pushes, under the bot identity | Pushes code that did not pass |
 
@@ -25,12 +25,14 @@ run(prompt, workdir, title) -> {"harness", "requested_model", "models_used", "co
 - The agent works only in `workdir`. The harness does not trust the agent's account of what it did.
 - `models_used` comes from the agent's own records, not from the request. Antigravity silently falls back to its flash tier when a requested model is unavailable, so requested and used can differ.
 - The agent brings its own model access, so the harness holds no model key.
-- Adapters are listed in `ADAPTERS` and selected with `HARNESS_AGENT` / `HARNESS_EXAMINER_AGENT`. There is **no default agent and no default model**: the harness must not assume an entitlement the operator does not have (for example a paid tier).
+- Adapters are listed in `ADAPTERS` and routed per role by `HARNESS_ROUTES` (the pipeline, `harness/pipeline.py`; the older `harness/smoke.py` environment variables are gone). There is **no default agent and no default model**: the harness must not assume an entitlement the operator does not have (for example a paid tier).
 - One adapter exists, and it is **experimental**: Antigravity, demonstrated with the plan's free model access. It is not a required backend.
 - Another agent is one more class with the same `run`; nothing else changes. Claude Code's CLI is present on the development Mac (bundled with the Claude desktop app, headless `-p` mode), but no adapter exists for it, and a headless run has not been verified.
 - Which agent and which two models to use is an open decision. It must be settled from capabilities actually verified with existing access: no new subscription, API key or paid service.
 
 ## Flow
+
+> With `PIPELINE=1` the order of the stages is `preflight, analyse, plan, implement, freeze, checks, evaluate, release` (README, "The build pipeline"): the checks are written after the builder's tree is frozen into a snapshot, and the snapshot is both examined and released. Step 1 below describes the earlier smoke flow, where the checks were written first.
 
 1. **Hidden checks.**
    - The check-writer gets the client's rules and writes `checks.json` in a scratch directory.

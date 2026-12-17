@@ -94,3 +94,20 @@ def rig(tmp_path):
     r = Rig(tmp_path)
     yield r
     r.stop()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_coding_agent(monkeypatch):
+    """No test may start a real coding agent (it costs quota). Real runs need VDH_LIVE=1, which no test or CI job sets."""
+    import os
+    from harness import agent, agentbase, claude_code
+    if os.environ.get("VDH_LIVE") == "1":
+        return
+
+    def boom(*a, **k):
+        raise AssertionError("a test tried to start a real coding agent; inject a fake runner/spawner")
+    for mod in (agentbase, agent, claude_code):
+        for n in ("spawn", "run_cmd"):
+            if hasattr(mod, n):
+                monkeypatch.setattr(mod, n, boom)
+    monkeypatch.delenv("VDH_ALLOW_COSTLY", raising=False)

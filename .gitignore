@@ -176,3 +176,6 @@ data/
 # local planning artifacts, not part of the delivered repo
 docs/issues/
 docs/staging/
+
+# build pipeline runtime output (ledger/<run>.jsonl); evidence/ is tracked on purpose
+ledger/

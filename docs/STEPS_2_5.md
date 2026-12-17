@@ -1,5 +1,7 @@
 # Preparation steps 2–5: evidence record
 
+> **Superseded in part.** This record describes the first end-to-end smoke (PR #23). The pipeline (README, "The build pipeline") replaced its environment variables with `HARNESS_ROUTES` and moved the hidden checks to AFTER the builder's tree is frozen; the isolation paragraph below is still accurate and the README states it more fully.
+
 Branch `friday-prep-steps-2-5`. The design is in [ARCHITECTURE.md](ARCHITECTURE.md). Status per objective: **Verified**, **Partially verified**, **Not yet run**, **Out of scope**, **Retired**. "Local" means this Mac.
 
 **Scope this week:** no Sim Hours sandbox; submission follows the interim process. Sandbox deployment, sandbox secret injection, the sandbox registry and Docker as an execution boundary are out of scope.

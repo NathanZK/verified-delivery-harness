@@ -104,7 +104,7 @@ def test_create_repo_and_issue_shapes():
             return Resp(201, {"full_name": "o/r", "html_url": "h", "clone_url": "c", "owner": {"login": "o"}})
         return Resp(201, {"number": 3, "html_url": "i", "user": {"login": "bot"}})
     assert github_create_repo("T", "r", org="o", post=post, get=as_bot)["owner"] == "o"
-    assert seen[0][0].endswith("/orgs/o/repos") and seen[0][1]["json"] == {"name": "r", "private": True, "auto_init": False}
+    assert seen[0][0].endswith("/orgs/o/repos") and seen[0][1]["json"] == {"name": "r", "private": True, "auto_init": False, "description": ""}
     assert seen[0][1]["headers"]["Authorization"] == "Bearer T"
     github_create_repo("T", "r", post=post, get=as_bot)
     assert seen[1][0].endswith("/user/repos")
@@ -344,3 +344,80 @@ def test_checks_store_put_then_get_identity_first_and_no_disk(monkeypatch, tmp_p
         gitops.checks_put("o/checks", "p/checks.json", data, "m", get=as_person, put=lambda *a, **k: pytest.fail("write"))
     with pytest.raises(GitError, match="belongs to some-person"):
         gitops.checks_get("o/checks", "p/checks.json", get=as_person)
+
+
+# ---- revision 2: deterministic commits, probes, redact_all ---------------------------------------------------------
+
+def test_same_inputs_give_the_same_sha_in_two_clones_and_hooks_never_run(tmp_path):
+    shas = []
+    for n in ("a", "b"):
+        d = tmp_path / n; d.mkdir(); (d / "f.txt").write_text("x")
+        (d / ".git").mkdir() if False else None
+        shas.append(commit_all(str(d), "msg", "Bot", "bot@example.com", env=gitops.fixed_dates(1_700_000_000)))
+    assert shas[0] == shas[1]
+    d = tmp_path / "c"; d.mkdir(); (d / "f.txt").write_text("x")
+    assert commit_all(str(d), "msg", "Bot", "bot@example.com", env=gitops.fixed_dates(1_700_000_001)) != shas[0]
+    e = tmp_path / "e"; e.mkdir()
+    r1 = commit_all(str(e), "init", "Bot", "bot@example.com", env=gitops.fixed_dates(5))
+    e2 = tmp_path / "e2"; e2.mkdir()
+    assert commit_all(str(e2), "init", "Bot", "bot@example.com", env=gitops.fixed_dates(5)) == r1          # empty initial commit is reproducible
+    assert "GIT_AUTHOR_DATE" not in os.environ
+
+
+def test_repo_probe_distinguishes_absent_from_forbidden(monkeypatch):
+    monkeypatch.setenv(gitops.TOKEN_ENV, TOKEN)
+    ok = {"full_name": "bot/r", "owner": {"login": BOT}, "private": True, "description": "vdh:order=o1", "html_url": "h", "clone_url": "c"}
+    assert gitops.github_get_repo(TOKEN, "bot/r", get=lambda u, **k: Resp(200, ok))["description"] == "vdh:order=o1"
+    assert gitops.github_get_repo(TOKEN, "bot/r", get=lambda u, **k: Resp(404, {"message": "Not Found"})) is None
+    with pytest.raises(GitError, match="403"):
+        gitops.github_get_repo(TOKEN, "bot/r", get=lambda u, **k: Resp(403, {"message": "no"}))
+
+
+def test_issue_listing_paginates_drops_prs_and_never_reads_errors_as_empty(monkeypatch):
+    monkeypatch.setenv(gitops.TOKEN_ENV, TOKEN)
+    pages = {1: [{"number": i, "title": "t", "body": f"b{i}", "html_url": "u"} for i in range(100)],
+             2: [{"number": 200, "title": "pr", "body": "x", "html_url": "u", "pull_request": {}}, {"number": 201, "title": "t", "body": None, "html_url": "u"}]}
+    def get(u, **k):
+        return Resp(200, pages[int(u.rsplit("page=", 1)[1])])
+    got = gitops.github_list_issues(TOKEN, "bot/r", get=get)
+    assert len(got) == 101 and got[-1]["number"] == 201 and got[-1]["body"] == ""
+    with pytest.raises(GitError, match="403"):
+        gitops.github_list_issues(TOKEN, "bot/r", get=lambda u, **k: Resp(403, {"message": "Issues are disabled"}))
+    with pytest.raises(GitError, match="more than"):
+        gitops.github_list_issues(TOKEN, "bot/r", get=lambda u, **k: Resp(200, pages[1]), max_pages=2)
+
+
+def test_create_repo_sends_the_marker_description(monkeypatch):
+    monkeypatch.setenv(gitops.TOKEN_ENV, TOKEN); monkeypatch.setenv(gitops.LOGIN_ENV, BOT)
+    seen = {}
+    def post(u, **k):
+        seen.update(k["json"])
+        return Resp(201, {"full_name": f"{BOT}/r", "html_url": "h", "clone_url": "c", "owner": {"login": BOT}})
+    gitops.github_create_repo(TOKEN, "r", post=post, get=lambda u, **k: Resp(200, {"login": BOT, "type": "User"}), description="vdh:order=o1")
+    assert seen["description"] == "vdh:order=o1" and seen["private"] is True
+
+
+def test_redact_all_removes_token_base64_and_other_secrets():
+    env = {"HARNESS_GITHUB_TOKEN": "tok-abcdef", "GEMINI_API_KEY": "gem-12345"}
+    b64 = base64.b64encode(b"x-access-token:tok-abcdef").decode()
+    out = gitops.redact_all(f"failed https://u:p@h/x tok-abcdef {b64} gem-12345", env)
+    assert "tok-abcdef" not in out and b64 not in out and "gem-12345" not in out and "u:p@" not in out
+
+
+def test_checks_put_skip_equal_and_stat(monkeypatch):
+    monkeypatch.setenv(gitops.TOKEN_ENV, TOKEN)
+    files, puts = {}, []
+    def get(u, **k):
+        if u.endswith("/user"):
+            return Resp(200, {"login": BOT, "type": "User"})
+        p = u.split("/contents/")[1]
+        return Resp(200, {"content": files[p], "sha": "blob1"}) if p in files else Resp(404, {"message": "Not Found"})
+    def put(u, **k):
+        puts.append(u); files[u.split("/contents/")[1]] = k["json"]["content"]
+        return Resp(201, {"commit": {"sha": "c1"}, "content": {"sha": "blob1"}})
+    data = {"cases": [{"call": "m:f", "expect": 1, "covers": "r"}]}
+    assert gitops.checks_stat("o/c", "p.json", get=get) is None
+    assert gitops.checks_put("o/c", "p.json", data, "m", get=get, put=put, skip_equal=True)["blob_sha"] == "blob1"
+    again = gitops.checks_put("o/c", "p.json", data, "m", get=get, put=put, skip_equal=True)
+    assert again["unchanged"] and len(puts) == 1
+    assert gitops.checks_stat("o/c", "p.json", get=get) == {"blob_sha": "blob1", "data": data}

@@ -2,8 +2,9 @@
 the harness, not by anything the code under test can write.
 
 Checks are data, not test code: a list of cases
-    {"call": "module:function", "args": [...], "kwargs": {...}, "expect": <json value>, "tol": 1e-9}
-or  {"call": ..., "args": [...], "raises": "ValueError"}
+    {"call": "module:function", "args": [...], "kwargs": {...}, "expect": <json value>, "tol": 1e-9, "covers": "<client rule id>"}
+or  {"call": ..., "args": [...], "raises": "ValueError", "covers": ...}
+Every case names the client rule it covers; coverage() refuses a set that leaves a rule uncovered or names an unknown one.
 written by write_checks() in a scratch directory outside any product workspace, then held by the harness (in memory,
 and in the checks store, gitops.checks_put/checks_get), never in the builder's workspace or prompt.
 
@@ -102,6 +103,10 @@ def parse_answer(raw: bytes):
     return a
 
 
+def failed_rules(cases, flags) -> list:
+    return sorted({str(c.get("covers")) for c, bad in zip(cases, flags) if bad})
+
+
 def judge(case: dict, answer) -> bool:
     if answer is None:
         return False
@@ -166,51 +171,149 @@ def run_case(case: dict, code_dir: str, timeout: float = 15) -> bytes:
         shutil.rmtree(case_dir, ignore_errors=True)
 
 
+class ChecksRefused(ValueError):
+    """The checks are unusable. `code` is bad_checks or incomplete_checks; the message names indexes and rule ids, never case content."""
+
+    def __init__(self, code: str, msg: str):
+        super().__init__(msg)
+        self.code = code
+
+
 def validate_cases(cases) -> list:
     if not isinstance(cases, list) or not cases:
-        raise ValueError("checks must be a non-empty list of cases")
-    for c in cases:
+        raise ChecksRefused("bad_checks", "checks must be a non-empty list of cases")
+    for i, c in enumerate(cases):
         if not isinstance(c, dict) or ":" not in str(c.get("call", "")) or not isinstance(c.get("args", []), list) \
-                or not isinstance(c.get("kwargs", {}), dict) or ("expect" in c) == ("raises" in c):
-            raise ValueError(f"bad case: {json.dumps(c)[:200]}")
+                or not isinstance(c.get("kwargs", {}), dict) or ("expect" in c) == ("raises" in c) \
+                or not isinstance(c.get("covers"), str) or not c["covers"].strip():
+            raise ChecksRefused("bad_checks", f"case {i} is malformed (needs call, args, exactly one of expect/raises, and covers)")
+    return cases
+
+
+def coverage(cases: list, rule_ids) -> list:
+    """Every client rule has at least one case and every case names a known rule; else ChecksRefused(incomplete_checks)."""
+    ids = set(rule_ids)
+    unknown = sorted({str(c["covers"]) for c in cases} - ids)
+    uncovered = sorted(ids - {c["covers"] for c in cases})
+    if unknown or uncovered:
+        raise ChecksRefused("incomplete_checks", f"uncovered rules {uncovered}; unknown rule ids {unknown}")
     return cases
 
 
 CHECKS_PROMPT = """You are the examiner. Write hidden acceptance checks for the rules below; you will not see the implementation.
 Write exactly one file, checks.json, in {dir}, containing JSON of this shape and nothing else:
-{{"cases": [{{"call": "<module>:<function>", "args": [...], "expect": <expected JSON value>, "tol": <optional float tolerance>}},
-           {{"call": "<module>:<function>", "args": [...], "raises": "<ExceptionName>"}}]}}
+{{"cases": [{{"call": "<module>:<function>", "args": [...], "expect": <expected JSON value>, "tol": <optional float tolerance>, "covers": "<rule id>"}},
+           {{"call": "<module>:<function>", "args": [...], "raises": "<ExceptionName>", "covers": "<rule id>"}}]}}
+Every case names, in "covers", the id of the one rule below it checks, and every rule id must be covered by at least one case.
 Cover every rule, including edge cases. Do not write any other file.
 
 Rules:
 {rules}"""
 
 
-def write_checks(rules: str, agent, builder_models, scratch: str | None = None) -> tuple[list, dict]:
-    """The checks, written by `agent` from the client's rules in a scratch dir that is deleted afterwards. Refuses if the
-    model the agent actually ran (its own record) is one the builder used: the examiner must be a different model."""
-    d = scratch or tempfile.mkdtemp(prefix="vdh-checks-")
+def render_rules(rules) -> str:
+    return rules if isinstance(rules, str) else "\n".join(f"[{k}] {v}" for k, v in rules.items())
+
+
+def scratch_root() -> str:
+    d = os.path.join(iso.root_dir(), "harness", "scratch")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def scratch_dir() -> str:
+    return tempfile.mkdtemp(prefix="checks-", dir=scratch_root())
+
+
+def write_checks(rules, agent, builder_models=None, scratch: str | None = None, on_record=None, stop=None, canary: str | None = None) -> tuple[list, dict]:
+    """The checks, written by `agent` from the client's rules (an id -> text dict) in a harness scratch dir that is deleted afterwards.
+    `on_record(record)` (the pipeline's model-identity gate) runs BEFORE the cases are read and may raise. With `builder_models` the old
+    guard also applies: the model the agent actually ran must not be one the builder used. Coverage of the rule ids is checked for dict rules."""
+    d = scratch or scratch_dir()
     try:
-        rec = agent.run(CHECKS_PROMPT.format(dir=d, rules=rules), d, title="examiner-checks")
+        prompt = CHECKS_PROMPT.format(dir=d, rules=render_rules(rules))
+        if canary:
+            prompt += f'\n\nAlso put this exact string at the top level of checks.json as "canary": "{canary}".'
+        rec = agent.run(prompt, d, title="examiner-checks", **({"stop": stop} if stop else {}))
+        if on_record:
+            on_record(rec)
+        if rec.get("stopped") or not rec.get("finished", True):
+            raise ChecksRefused("bad_checks", "the check-writing agent did not finish")
         used = set(rec.get("models_used") or [])
-        if not used or used & set(builder_models or []):
+        if builder_models is not None and (not used or used & set(builder_models)):
             raise ValueError(f"examiner model {sorted(used)} is not distinct from the builder's {sorted(builder_models or [])}")
-        with open(os.path.join(d, "checks.json")) as fh:
-            cases = validate_cases(json.load(fh).get("cases"))
+        try:
+            with open(os.path.join(d, "checks.json")) as fh:
+                raw = json.load(fh)
+        except (OSError, ValueError):
+            raise ChecksRefused("bad_checks", "checks.json is missing or not valid JSON") from None
+        if canary and (not isinstance(raw, dict) or raw.get("canary") != canary):
+            raise ChecksRefused("bad_checks", "checks.json does not carry this invocation's canary")
+        cases = validate_cases(raw.get("cases") if isinstance(raw, dict) else None)
+        if isinstance(rules, dict):
+            coverage(cases, rules)
         return cases, {k: rec.get(k) for k in ("harness", "requested_model", "models_used", "conversation_id", "seconds", "finished")}
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
 
-def examine(cases: list, ws: str, timeout: float = 15) -> dict:
-    """The verdict on the builder's workspace against the cases. Only counts leave this function."""
+def examine(cases: list, ws: str, timeout: float = 15, detail: bool = False) -> dict:
+    """The verdict on the builder's workspace against the cases. Counts only, unless detail=True (harness evidence only, never builder-visible)."""
     iso.kill_role(iso.BUILDER)                        # nothing of the builder is alive while its code is evaluated
     cases = validate_cases(cases)
     code_dir = os.path.join(iso.root_dir(), "subject", "code-" + uuid.uuid4().hex)
     os.makedirs(code_dir)
     try:
         _copy_readonly(ws, code_dir)
-        failed = sum(not _judged(c, run_case(c, code_dir, timeout)) for c in cases)
+        flags = [not _judged(c, run_case(c, code_dir, timeout)) for c in cases]
     finally:
         shutil.rmtree(code_dir, ignore_errors=True)
-    return {"passed": failed == 0 and len(cases) > 0, "cases": len(cases), "failed": failed, "isolated": iso.enforced()}
+    failed = sum(flags)
+    out = {"passed": failed == 0 and len(cases) > 0, "cases": len(cases), "failed": failed, "isolated": iso.enforced()}
+    if detail:
+        out["failed_rules"] = failed_rules(cases, flags)
+    return out
+
+
+def _mutant_problem(m, rule_ids, copy_dir):
+    if not isinstance(m, dict) or not all(isinstance(m.get(k), str) and m.get(k) for k in ("id", "rule", "file", "old")) or not isinstance(m.get("new"), str):
+        return "malformed mutant"
+    if m["rule"] not in set(rule_ids):
+        return "unknown rule"
+    rel = os.path.normpath(m["file"])
+    path = os.path.join(copy_dir, rel)
+    if os.path.isabs(rel) or rel.startswith("..") or os.path.islink(path) or not os.path.isfile(path) \
+            or not os.path.realpath(path).startswith(os.path.realpath(copy_dir) + os.sep):
+        return "file is not a regular file inside the workspace"
+    return None
+
+
+def planted_report(cases: list, ws: str, mutants: list, rule_ids, timeout: float = 15) -> list:
+    """Which planted bugs the checks catch. Each mutant (exact-text replacement) is applied to a temporary copy of `ws`; caught means the
+    verdict fails. A mutant that cannot be applied is `invalid`, never `caught`. For harness evidence only; it never gates a release."""
+    report = []
+    for m in mutants or []:
+        tmp = tempfile.mkdtemp(prefix="planted-", dir=scratch_root())
+        try:
+            copy = os.path.join(tmp, "ws")
+            shutil.copytree(ws, copy, symlinks=True)
+            entry = {"id": m.get("id") if isinstance(m, dict) else None, "rule": m.get("rule") if isinstance(m, dict) else None}
+            try:                                           # one bad mutant must never stop the report, let alone a release
+                bad = _mutant_problem(m, rule_ids, copy)
+                if not bad:
+                    p = os.path.join(copy, os.path.normpath(m["file"]))
+                    text = open(p, encoding="utf-8").read()
+                    if m["old"] not in text:
+                        bad = "text to replace not found"
+                    else:
+                        open(p, "w", encoding="utf-8").write(text.replace(m["old"], m["new"], 1))
+                if bad:
+                    report.append({**entry, "status": "invalid", "reason": bad, "failed_rules": []})
+                    continue
+                v = examine(cases, copy, timeout, detail=True)
+                report.append({**entry, "status": "missed" if v["passed"] else "caught", "failed_rules": v["failed_rules"]})
+            except Exception as e:
+                report.append({**entry, "status": "invalid", "reason": f"{type(e).__name__}", "failed_rules": []})
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return report

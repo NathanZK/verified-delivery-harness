@@ -21,11 +21,17 @@ from harness.shape import signature
 from harness.world import FACTORY_ONLY, Tools, Transient, Uncertain, WorldPair, _scrub
 
 ACTIVE = "active_run"
+PIPELINE_NOTE = (" Built by the harness pipeline in the product repository named by repo_url at commit_sha; that commit is not deployed by this harness yet, so the "
+                 "deliveries of this run are served by the harness's own product desk (deployment is a separate change).")
 INTERVIEW_NOTE = ("\n\n---\n## Interview result\nThe hand-written sections above predate the interview and are NOT updated by it (including any 'nothing confirmed' line). "
                   "Where they disagree, the interview's Confirmed items (quoted sources) win; its Assumptions and Unresolved items are defaults, not requirements. "
                   "Nothing below changes a policy rule on its own.\n\n")
 SYNTHETIC_NOTE = "synthetic world (Check contract): no background work"
 IN_PROGRESS = ("queued", "discovering", "building", "deploying")
+
+
+class PipelineStopped(Exception):
+    """The pipeline did not release; the message is `<state>: <reason code>`."""
 
 
 class Superseded(Exception):
@@ -53,8 +59,9 @@ class RunWorld:
 
 
 class Core:
-    def __init__(self, cfg: Config, store: Store, product, world_factory=None, commit_fn=None, evidence: Evidence | None = None, model=None):
+    def __init__(self, cfg: Config, store: Store, product, world_factory=None, commit_fn=None, evidence: Evidence | None = None, model=None, pipeline=None):
         self.cfg, self.s, self.product = cfg, store, product
+        self.pipeline = pipeline                           # harness.pipeline.Pipeline, or None: the brief-only build (default)
         self.tools = getattr(product, "tools", Tools())          # which world tools mutate, move money, or are shape-recorded
         self.discovery_sleep = time.sleep                 # waits between model retries; tests replace it
         self.model = model                              # discovery's text model; None -> built from the environment when DISCOVERY=1
@@ -287,18 +294,19 @@ class Core:
                 found = self._discover(order_id, run_id)
             step("building", "build", "answering from the brief; no interview this week" if found is None else f"discovery {found['status']}: {found['questions_used']} questions")
             self.ev.mold(self.product.name.split()[0].lower(), self.product.mold({}) + (INTERVIEW_NOTE + render_discovery(found) if found else ""))
+            built = self._build_with_pipeline(order_id, run_id, found, step) if self.pipeline is not None else None
             step("deploying", "release")
             relay = self.cfg.transport == "relay"
             if not relay and not self.cfg.public_base_url.startswith("https://"):   # a relative webhook_url would silently never be called
                 raise RuntimeError("PUBLIC_BASE_URL must be the public https address of this service")
-            commit = self.commit_fn()                      # refuses when the code on disk is not the committed code
+            commit = built["commit"] if built else self.commit_fn()      # the pipeline's release commit, or the code this worker started with
             version = self.product.version_label("1")
             self._own(order_id, run_id)
             if self.s.kv_get(ACTIVE) == run_id:
                 self.s.kv_set(f"serving:{run_id}", True)     # serve before the shift can start
             release = {"version": version, "product_id": product_id, "commit_sha": commit,
-                       "repo_url": self.cfg.repo_url if re.match(r"^https://\S{1,492}$", self.cfg.repo_url or "") else None,   # the schema takes https or null, never ""
-                       "notes": getattr(self.product, "notes", "")}
+                       "repo_url": (built["repo_url"] if built else self.cfg.repo_url) if re.match(r"^https://\S{1,492}$", (built["repo_url"] if built else self.cfg.repo_url) or "") else None,   # the schema takes https or null, never ""
+                       "notes": getattr(self.product, "notes", "") + (PIPELINE_NOTE if built else "")}
             if not relay:                                # over relay the release carries no webhook_url and no endpoints
                 release["webhook_url"] = f"{self.cfg.public_base_url}/webhooks/world"
             w = self.world(run_id)
@@ -310,12 +318,34 @@ class Core:
             self._own(order_id, run_id)
             self.ev.release(version, commit, run_id, "first release")
             step("live", "live", "serving", release=version)
+        except PipelineStopped as e:
+            self._set(order_id, "failed", "build", str(e)[:200], run_id=run_id)
         except Superseded as e:
             self.s.diag("pipeline.superseded", {"order": order_id, "run": run_id, "why": str(e)[:200]})
         except Exception as e:  # honest failure, no false success
             err = self._scrubbed(f"{type(e).__name__}: {e}", run_id)
             self.s.diag("pipeline.failed", {"order": order_id, "run": run_id, "err": err[:300]})
             self._set(order_id, "failed", "error", err[:200], run_id=run_id)
+
+    def _build_with_pipeline(self, order_id, run_id, found, step):
+        """Build the order through the pipeline. Returns the release ({commit, repo_url}); anything but `released` ends the order as failed with
+        the state and reason code only (no detail: it may name models or files), and no mark_build_complete is sent."""
+        step("building", "pipeline", "building through the pipeline")
+        payload = (self.s.get_order(order_id) or {}).get("payload") or {}
+        brief = payload.get("request_text") if isinstance(payload.get("request_text"), str) else ""
+        if found:
+            brief += "\n\nInterview findings:\n" + render_discovery(found)
+        rules_fn = getattr(self.product, "rules", None)
+        rules = rules_fn(brief, found) if callable(rules_fn) else {}
+        slug = re.sub(r"[^a-z0-9]+", "-", self.product.name.split()[0].lower()).strip("-")[:40] or "product"
+        # run_key = Core's run id: a new Sim Hours run that reuses an order id is a new build, never the old outcome. resume=True is safe for a fresh run and lets
+        # a restarted worker continue a failed or stopped one (a released or refused run returns its recorded outcome).
+        out = self.pipeline.run({"product": slug, "order_id": order_id, "run_key": run_id, "brief": brief, "rules": rules or {}, "planted": getattr(self.product, "planted", None)}, resume=True)
+        self._own(order_id, run_id)
+        if out.get("state") != "released":
+            self.s.diag("pipeline.not_released", {"order": order_id, "run": run_id, "state": out.get("state"), "reason": out.get("reason")})
+            raise PipelineStopped(f"{out.get('state')}: {out.get('reason')}")
+        return out["release"]
 
     def _discover(self, order_id, run_id) -> dict:
         """Adaptive discovery (harness/discovery.py). Never raises into the pipeline except Superseded: any failure leaves a degraded result and the

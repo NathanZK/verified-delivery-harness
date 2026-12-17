@@ -4,6 +4,11 @@ visible tests itself (the agent's own report is not evidence), and sends failure
 The agent brings its own model access; the harness holds no model key. Every round appends one ledger line: product,
 stage, harness, the model the agent's own store recorded, raw usage, cost (None: the agent reports none, none is
 estimated), seconds, outcome. The hidden checks are never in the workspace or the prompt.
+
+Round outcome (the pipeline's stage-outcome names): ok | tests_failed | agent_error | agent_unfinished | model_substituted | stopped. Only
+`tests_failed` goes round again. An agent that did not signal completion is `agent_unfinished` whatever the tests say, an agent that was stopped
+is `stopped`, and `after_round(record)` (the pipeline's model-identity gate) runs after EVERY round and may end the stage by raising: a model
+that is not acceptable never gets a second round. `stop()` returns a reason or None, is checked before each round and handed to the agent.
 """
 from __future__ import annotations
 
@@ -25,45 +30,102 @@ class StageResult:
     rounds: int = 0
     ledger: list = field(default_factory=list)
     error: str = ""
+    outcome: str = ""
+    stopped: str = ""
+    error_code: str = ""
+
+
+def read_files_report(workspace: str) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """The agent's text files, and what was left out and why. Left out silently-by-policy: hidden paths (a .git/ planted by the agent would run code
+    at commit) and caches. Left out but REPORTED, because shipping less than what ran would be a lie: links, non-regular files, files over MAX_FILE
+    and files that are not UTF-8 (the freeze refuses a workspace that has any of these)."""
+    files, dropped = {}, []
+    for dirpath, dirs, names in os.walk(workspace, followlinks=False):
+        keep = []
+        for d in sorted(dirs):
+            full = os.path.join(dirpath, d)
+            if os.path.islink(full):
+                dropped.append((os.path.relpath(full, workspace), "link"))
+            elif d.startswith(".") or d in SKIP_DIRS:
+                dropped.append((os.path.relpath(full, workspace), "hidden"))
+            else:
+                keep.append(d)
+        dirs[:] = keep
+        for n in sorted(names):
+            p, rel = os.path.join(dirpath, n), os.path.relpath(os.path.join(dirpath, n), workspace)
+            if n.startswith("."):
+                dropped.append((rel, "hidden"))
+            elif os.path.islink(p):
+                dropped.append((rel, "link"))
+            elif not os.path.isfile(p):
+                dropped.append((rel, "not_regular"))
+            elif os.path.getsize(p) > MAX_FILE:
+                dropped.append((rel, "oversize"))
+            else:
+                try:
+                    with open(p, encoding="utf-8") as fh:
+                        files[rel] = fh.read()
+                except UnicodeDecodeError:
+                    dropped.append((rel, "non_utf8"))
+    return files, dropped
 
 
 def read_files(workspace: str) -> dict[str, str]:
-    """The agent's text files: no hidden paths (a .git/ planted by the agent would run code at commit), no links, no caches."""
-    files = {}
-    for dirpath, dirs, names in os.walk(workspace, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS and not os.path.islink(os.path.join(dirpath, d)))
-        for n in sorted(names):
-            p = os.path.join(dirpath, n)
-            if n.startswith(".") or os.path.islink(p) or not os.path.isfile(p) or os.path.getsize(p) > MAX_FILE:
-                continue
-            try:
-                with open(p, encoding="utf-8") as fh:
-                    files[os.path.relpath(p, workspace)] = fh.read()
-            except UnicodeDecodeError:
-                continue
-    return files
+    return read_files_report(workspace)[0]
 
 
 def build(task: str, workspace: str, agent, run_tests, product: str = "smoke", max_rounds: int = 3,
-          ledger_path: str | None = None) -> StageResult:
+          ledger_path: str | None = None, stop=None, after_round=None, on_line=None) -> StageResult:
     """agent.run(prompt, workspace) -> record; run_tests(workspace) -> (exit, output)."""
     res, prompt, t0 = StageResult(ok=False), task, time.time()
     for rnd in range(1, max_rounds + 1):
+        reason = stop() if stop else None
+        if reason:                                        # stopped between rounds: no agent run, no line
+            res.outcome, res.stopped = "stopped", reason
+            break
         res.rounds = rnd
         line = {"product": product, "stage": "implement", "round": rnd, "at": time.time(), "harness": getattr(agent, "name", "agent")}
         try:
-            rec = agent.run(prompt, workspace, title=f"{product}-implement-{rnd}")
+            rec = agent.run(prompt, workspace, title=f"{product}-implement-{rnd}", **({"stop": stop} if stop else {}))
         except Exception as e:                            # the agent failing is a stage outcome, not a crash
             line.update(outcome="agent_error", error=f"{type(e).__name__}: {str(e)[:300]}")
-            res.ledger.append(line); res.error = line["error"]
+            res.ledger.append(line); res.error, res.outcome = line["error"], "agent_error"
+            res.error_code = getattr(e, "code", None) or ""
+            if on_line:
+                on_line(line)
             break
-        line.update(requested_model=rec.get("requested_model"), model=rec.get("models_used"), conversation_id=rec.get("conversation_id"),
-                    model_calls=rec.get("model_calls"), usage_raw=rec.get("usage_raw"), tokens=None, cost_usd=None,
+        line.update(requested_agent=rec.get("requested_agent"), requested_model=rec.get("requested_model"), model=rec.get("models_used"),
+                    identity_source=rec.get("identity_source"), conversation_id=rec.get("conversation_id"),
+                    model_calls=rec.get("model_calls"), usage_raw=rec.get("usage_raw"), tokens=rec.get("tokens"), cost_usd=rec.get("cost_usd"), evidence=rec.get("evidence"),
                     seconds=rec.get("seconds"), agent_finished=rec.get("finished"))
+        if rec.get("stopped"):
+            line.update(outcome="stopped"); res.ledger.append(line); res.outcome, res.stopped = "stopped", rec["stopped"]
+            if on_line:
+                on_line(line)
+            break
+        if after_round:
+            try:
+                after_round(rec)
+            except Exception as e:
+                oc = getattr(e, "code", "agent_error")
+                line.update(outcome=oc, error=f"{type(e).__name__}: {str(e)[:300]}"); res.ledger.append(line)
+                res.outcome, res.error = oc, line["error"]
+                if on_line:
+                    on_line(line)
+                break
+        if not rec.get("finished"):
+            line.update(outcome="agent_unfinished"); res.ledger.append(line); res.outcome = "agent_unfinished"
+            res.error = "the agent did not signal completion"
+            if on_line:
+                on_line(line)
+            break
         res.files = read_files(workspace)
         res.test_exit, res.test_output = run_tests(workspace)
-        line.update(outcome="tests_passed" if res.test_exit == 0 else "tests_failed", test_exit=res.test_exit)
+        line.update(outcome="ok" if res.test_exit == 0 else "tests_failed", test_exit=res.test_exit)
         res.ledger.append(line)
+        res.outcome = line["outcome"]
+        if on_line:
+            on_line(line)
         if res.test_exit == 0:
             res.ok = True
             break

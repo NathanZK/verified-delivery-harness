@@ -23,6 +23,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from urllib.parse import urlsplit
 
 import httpx
@@ -101,15 +102,22 @@ def _head(repo_dir: str) -> str | None:
         return None
 
 
-def commit_all(repo_dir: str, message: str, author_name: str, author_email: str) -> str:
+def fixed_dates(epoch: int) -> dict:
+    """Environment for commit_all that fixes author and committer dates: the same tree, message, identity and parent then give the same SHA."""
+    d = time.strftime("%Y-%m-%dT%H:%M:%S+0000", time.gmtime(int(epoch)))
+    return {"GIT_AUTHOR_DATE": d, "GIT_COMMITTER_DATE": d}
+
+
+def commit_all(repo_dir: str, message: str, author_name: str, author_email: str, env: dict | None = None) -> str:
+    """Commit everything. `env` (per command, never os.environ) may fix the dates; hooks never run."""
     if not os.path.isdir(os.path.join(repo_dir, ".git")):
         _git(["init", "-b", "main"], repo_dir)
-    _git(["add", "-A"], repo_dir)
+    _git(["-c", "core.hooksPath=/dev/null", "add", "-A"], repo_dir)
     head = _head(repo_dir)
     if head and not _git(["status", "--porcelain"], repo_dir):
         return head
-    ident = ["-c", f"user.name={author_name}", "-c", f"user.email={author_email}"]     # per command, never global config
-    _git([*ident, "commit", "-m", message, *([] if head else ["--allow-empty"])], repo_dir)
+    ident = ["-c", f"user.name={author_name}", "-c", f"user.email={author_email}", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+    _git([*ident, "commit", "-m", message, *([] if head else ["--allow-empty"])], repo_dir, extra_env=env)   # per command, never global config
     return _head(repo_dir)
 
 
@@ -171,12 +179,49 @@ def check_identity(token: str | None = None, get=None) -> dict:
     return who
 
 
-def github_create_repo(token: str | None, name: str, org: str | None = None, private: bool = True, post=None, get=None) -> dict:
+def github_create_repo(token: str | None, name: str, org: str | None = None, private: bool = True, post=None, get=None,
+                       description: str = "") -> dict:
     token = _require(token)
     check_identity(token, get=get)
     d = _ok(_call(post or httpx.post, f"{API}/orgs/{org}/repos" if org else f"{API}/user/repos", token,
-                  json={"name": name, "private": private, "auto_init": False}), token)
+                  json={"name": name, "private": private, "auto_init": False, "description": description}), token)
     return {"full_name": d["full_name"], "html_url": d["html_url"], "clone_url": d["clone_url"], "owner": d["owner"]["login"]}
+
+
+def github_get_repo(token: str | None, full_name: str, get=None) -> dict | None:
+    """The repository, or None only when GitHub says 404. A token without access also answers 404 for a private repo, so the
+    caller adopts a repo only after checking owner, privacy and its marker; any other error raises (never read as "absent")."""
+    token = _require(token)
+    r = _call(get or httpx.get, f"{API}/repos/{full_name}", token)
+    if r.status_code == 404:
+        return None
+    d = _ok(r, token)
+    return {"full_name": d["full_name"], "owner": d["owner"]["login"], "private": bool(d.get("private")), "description": d.get("description") or "",
+            "html_url": d["html_url"], "clone_url": d["clone_url"]}
+
+
+def github_list_issues(token: str | None, full_name: str, get=None, max_pages: int = 20) -> list:
+    """Every issue (state=all), pages of 100, pull requests dropped. A failing page raises; running past max_pages raises too."""
+    token = _require(token)
+    out = []
+    for page in range(1, max_pages + 1):
+        d = _ok(_call(get or httpx.get, f"{API}/repos/{full_name}/issues?state=all&per_page=100&page={page}", token), token)
+        out += [{"number": i["number"], "title": i.get("title", ""), "body": i.get("body") or "", "html_url": i["html_url"]}
+                for i in d if "pull_request" not in i]
+        if len(d) < 100:
+            return out
+    raise GitError(f"more than {max_pages * 100} issues in {full_name}; refusing to guess")
+
+
+def redact_all(text: str, env=None) -> str:
+    """URL userinfo, the harness token and its base64 form, and every value of SECRET_ENVS, removed."""
+    env = os.environ if env is None else env
+    secrets = []
+    for k in SECRET_ENVS:
+        v = (env.get(k) or "").strip()
+        if len(v) >= 4:
+            secrets += [v, base64.b64encode(f"x-access-token:{v}".encode()).decode(), base64.b64encode(v.encode()).decode()]
+    return _scrub(text, secrets)
 
 
 def github_create_issue(token: str | None, full_name: str, title: str, body: str, post=None, get=None) -> dict:
@@ -197,18 +242,40 @@ def github_repo_exists(token: str | None, full_name: str, get=None) -> bool:
     return True
 
 
-def checks_put(full_name: str, path: str, data: dict, message: str, token: str | None = None, get=None, put=None) -> dict:
-    """Write one JSON file to the checks repository (create or replace). Identity first, like every write."""
+def checks_put(full_name: str, path: str, data: dict, message: str, token: str | None = None, get=None, put=None, skip_equal: bool = False) -> dict:
+    """Write one JSON file to the checks repository (create or replace). Identity first, like every write. With skip_equal, a file that
+    already holds exactly `data` is left alone (no second commit) and the result says `unchanged`."""
     token = _require(token)
     check_identity(token, get=get)
     url = f"{API}/repos/{full_name}/contents/{path}"
     r = _call(get or httpx.get, url, token)
-    sha = _ok(r, token).get("sha") if r.status_code != 404 else None
+    cur = _ok(r, token) if r.status_code != 404 else {}
+    sha = cur.get("sha")
+    if skip_equal and sha:
+        try:
+            if json.loads(base64.b64decode(cur.get("content", ""))) == data:
+                return {"path": path, "commit": None, "blob_sha": sha, "unchanged": True}
+        except ValueError:
+            pass
     body = {"message": message, "content": base64.b64encode(json.dumps(data, indent=1).encode()).decode()}
     if sha:
         body["sha"] = sha
     d = _ok(_call(put or httpx.put, url, token, json=body), token)
-    return {"path": path, "commit": d["commit"]["sha"]}
+    out = {"path": path, "commit": d["commit"]["sha"]}
+    if (d.get("content") or {}).get("sha"):
+        out["blob_sha"] = d["content"]["sha"]
+    return out
+
+
+def checks_stat(full_name: str, path: str, token: str | None = None, get=None) -> dict | None:
+    """{"blob_sha", "data"} of the stored file, or None when it does not exist (404). Straight into memory."""
+    token = _require(token)
+    check_identity(token, get=get)
+    r = _call(get or httpx.get, f"{API}/repos/{full_name}/contents/{path}", token)
+    if r.status_code == 404:
+        return None
+    d = _ok(r, token)
+    return {"blob_sha": d.get("sha"), "data": json.loads(base64.b64decode(d["content"]))}
 
 
 def checks_get(full_name: str, path: str, token: str | None = None, get=None) -> dict:
