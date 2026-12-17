@@ -21,6 +21,7 @@ import subprocess
 import time
 
 from harness.agentbase import AgentError, refuse_costly, spawn
+from harness.credentials import agent_env
 
 NAME = "claude-code"
 DEFAULT_TOOLS = "Read Edit Write Glob Grep"
@@ -85,7 +86,7 @@ class ClaudeCode:
 
     def child_env(self) -> dict:
         """An allowlisted environment (see ENV_ALLOW). Anything not listed is dropped, including every harness secret."""
-        return {k: v for k, v in os.environ.items() if k in ENV_ALLOW or k.startswith(ENV_ALLOW_PREFIXES)}
+        return agent_env({k: v for k, v in os.environ.items() if k in ENV_ALLOW or k.startswith(ENV_ALLOW_PREFIXES)}, keep=("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"))
 
     def argv(self, prompt: str) -> list[str]:
         # --setting-sources project: the operator's user settings (hooks, plugins, CLAUDE.md, MCP servers) are not loaded, so behaviour does not depend on

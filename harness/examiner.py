@@ -4,6 +4,10 @@ the harness, not by anything the code under test can write.
 Checks are data, not test code: a list of cases
     {"call": "module:function", "args": [...], "kwargs": {...}, "expect": <json value>, "tol": 1e-9, "covers": "<client rule id>"}
 or  {"call": ..., "args": [...], "raises": "ValueError", "covers": ...}
+A case may carry "repeat": N (1 to MAX_REPEAT, default 1): it is then run N times, each in a NEW process, and passes only if every run passes. The factory
+does not know which operations matter: the examiner sets it from the client's rules for any operation that must be safe to repeat (an idempotent or
+side-effecting operation), so a result that changes between identical calls fails the gate. It detects nondeterminism only: every run is a new process on a fresh copy, so
+a repeated side effect cannot be observed.
 Every case names the client rule it covers; coverage() refuses a set that leaves a rule uncovered or names an unknown one.
 written by write_checks() in a scratch directory outside any product workspace, then held by the harness (in memory,
 and in the checks store, gitops.checks_put/checks_get), never in the builder's workspace or prompt.
@@ -66,6 +70,7 @@ os._exit(0)
 LIMITS = {resource.RLIMIT_CPU: 10, resource.RLIMIT_AS: 512 << 20, resource.RLIMIT_NPROC: 64,
           resource.RLIMIT_FSIZE: 1 << 20, resource.RLIMIT_NOFILE: 64, resource.RLIMIT_CORE: 0}
 MAX_ANSWER = 1 << 20
+MAX_REPEAT = 5
 
 
 def _limits():
@@ -185,8 +190,9 @@ def validate_cases(cases) -> list:
     for i, c in enumerate(cases):
         if not isinstance(c, dict) or ":" not in str(c.get("call", "")) or not isinstance(c.get("args", []), list) \
                 or not isinstance(c.get("kwargs", {}), dict) or ("expect" in c) == ("raises" in c) \
-                or not isinstance(c.get("covers"), str) or not c["covers"].strip():
-            raise ChecksRefused("bad_checks", f"case {i} is malformed (needs call, args, exactly one of expect/raises, and covers)")
+                or not isinstance(c.get("covers"), str) or not c["covers"].strip() \
+                or (c.get("repeat", 1) is True or not isinstance(c.get("repeat", 1), int) or not 1 <= c.get("repeat", 1) <= MAX_REPEAT):
+            raise ChecksRefused("bad_checks", f"case {i} is malformed (needs call, args, exactly one of expect/raises, covers, and repeat within 1..{MAX_REPEAT})")
     return cases
 
 
@@ -205,6 +211,8 @@ Write exactly one file, checks.json, in {dir}, containing JSON of this shape and
 {{"cases": [{{"call": "<module>:<function>", "args": [...], "expect": <expected JSON value>, "tol": <optional float tolerance>, "covers": "<rule id>"}},
            {{"call": "<module>:<function>", "args": [...], "raises": "<ExceptionName>", "covers": "<rule id>"}}]}}
 Every case names, in "covers", the id of the one rule below it checks, and every rule id must be covered by at least one case.
+For a rule whose result must not vary between identical calls (no randomness, clock or ordering dependence), add "repeat": 3 (1 to 5) to its cases:
+each repetition runs in a new process and every one must pass. This detects nondeterminism only; it cannot detect a repeated side effect.
 Cover every rule, including edge cases. Do not write any other file.
 
 Rules:
@@ -266,7 +274,7 @@ def examine(cases: list, ws: str, timeout: float = 15, detail: bool = False) -> 
     os.makedirs(code_dir)
     try:
         _copy_readonly(ws, code_dir)
-        flags = [not _judged(c, run_case(c, code_dir, timeout)) for c in cases]
+        flags = [not all(_judged(c, run_case(c, code_dir, timeout)) for _ in range(c.get("repeat", 1))) for c in cases]    # all(): a failing run ends the case
     finally:
         shutil.rmtree(code_dir, ignore_errors=True)
     failed = sum(flags)

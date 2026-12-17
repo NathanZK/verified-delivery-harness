@@ -36,7 +36,7 @@ class StageResult:
 
 
 def read_files_report(workspace: str) -> tuple[dict[str, str], list[tuple[str, str]]]:
-    """The agent's text files, and what was left out and why. Left out silently-by-policy: hidden paths (a .git/ planted by the agent would run code
+    """The agent's text files, and what was left out and why. Left out silently by design: hidden paths (a .git/ planted by the agent would run code
     at commit) and caches. Left out but REPORTED, because shipping less than what ran would be a lie: links, non-regular files, files over MAX_FILE
     and files that are not UTF-8 (the freeze refuses a workspace that has any of these)."""
     files, dropped = {}, []

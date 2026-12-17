@@ -1,6 +1,6 @@
 """The live world answers every SERVICE tool with an action wrapper {status, replayed, tool, response}. The world client peels it to its
 payload, treats a non-ok wrapper as a refusal (never a success), retries only the recorded transient shape with the SAME idempotency key,
-and checks money results. Synthetic values; the tool names are the neutral ones declared in tests/support.TOOLS."""
+and checks consequential results. Synthetic values; the tool names are the neutral ones declared in tests/support.TOOLS."""
 import copy
 import json
 
@@ -167,16 +167,16 @@ def test_clean_ok_results_still_pass(tool, inner):
 
 
 @pytest.mark.parametrize("status", ["failed", "Declined", "rejected"])
-def test_a_money_result_with_a_failure_status_is_not_a_success_but_domain_statuses_elsewhere_are_untouched(status):
-    assert inner_failure({"status": status}, "ledger_charge", TOOLS.money) is not None
-    assert inner_failure({"status": status}, "notes_post", TOOLS.money) is None
+def test_a_consequential_result_with_a_failure_status_is_not_a_success_but_domain_statuses_elsewhere_are_untouched(status):
+    assert inner_failure({"status": status}, "ledger_charge", TOOLS.consequential) is not None
+    assert inner_failure({"status": status}, "notes_post", TOOLS.consequential) is None
 
 
 # ---- Tools: what a product declares ------------------------------------------------------------------------------------------------
-def test_money_tools_are_always_mutating_and_undeclared_tools_are_reads():
-    t = Tools(money={"pay"}, mutating={"note"}, observed={"get"})
-    assert t.mutating == {"pay", "note"} and t.money == {"pay"}
+def test_consequential_tools_are_always_mutating_and_undeclared_tools_are_reads():
+    t = Tools(consequential={"pay"}, mutating={"note"}, observed={"get"})
+    assert t.mutating == {"pay", "note"} and t.consequential == {"pay"}
     w = WorldPair("https://w", "F", "A", sleep=lambda s: None, transport=lambda tok, tool, a: {"ok": True, "data": {}}, tools=t)
     with pytest.raises(ValueError):
-        w.call("pay", {})                                  # a declared money tool without a key never reaches the world
+        w.call("pay", {})                                  # a declared consequential tool without a key never reaches the world
     w.call("undeclared", {})                               # anything not declared is a read: no key needed

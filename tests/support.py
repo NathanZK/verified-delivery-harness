@@ -9,7 +9,7 @@ from harness.store import scope
 from harness.world import Refused, Tools, Transient, Uncertain
 
 CHANGE = "Switch to version two: charges now post a note."
-TOOLS = Tools(mutating={"notes_post"}, money={"ledger_charge"}, observed={"ledger_get", "ledger_list"})
+TOOLS = Tools(mutating={"notes_post"}, consequential={"ledger_charge"}, observed={"ledger_get", "ledger_list"})
 
 
 class ChargeDesk:
@@ -34,7 +34,7 @@ class ChargeDesk:
         key = scope(self.run, f"charge:{request_id}")
         step, created = self.store.begin_step(key, request_id, payload["account"], "charge", str(payload.get("amount", 100)), version)
         if created or step["state"] in ("INTENT", "SENT"):
-            self.world.call("ledger_get", {"account": payload["account"]})          # a read before the money moves
+            self.world.call("ledger_get", {"account": payload["account"]})          # a read before the charge is made
             self.store.mark_step(key, "SENT")
             self._charge(key, payload["account"], int(payload.get("amount", 100)))
         state = self.store.get_step(key)["state"]
@@ -53,7 +53,7 @@ class ChargeDesk:
     def retry_pending(self):
         for s in self.store.stuck_steps():
             if s["key"].startswith(scope(self.run, "charge:")):
-                self._charge(s["key"], s["line"], int(s["amount"]))
+                self._charge(s["key"], s["target"], int(s["value"]))
 
 
 class ChargeProduct(NullProduct):

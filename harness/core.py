@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 from harness.config import Config
 from harness.discovery import Discovery, render as render_discovery
 from harness.model import model_from_env
+from harness.product import ProductError, resolve_inputs
 from harness.evidence import Evidence
 from harness.release import served_commit
 from harness.store import Store, scope
@@ -25,7 +26,7 @@ PIPELINE_NOTE = (" Built by the harness pipeline in the product repository named
                  "deliveries of this run are served by the harness's own product desk (deployment is a separate change).")
 INTERVIEW_NOTE = ("\n\n---\n## Interview result\nThe hand-written sections above predate the interview and are NOT updated by it (including any 'nothing confirmed' line). "
                   "Where they disagree, the interview's Confirmed items (quoted sources) win; its Assumptions and Unresolved items are defaults, not requirements. "
-                  "Nothing below changes a policy rule on its own.\n\n")
+                  "Nothing below changes a rule on its own.\n\n")
 SYNTHETIC_NOTE = "synthetic world (Check contract): no background work"
 IN_PROGRESS = ("queued", "discovering", "building", "deploying")
 
@@ -62,7 +63,7 @@ class Core:
     def __init__(self, cfg: Config, store: Store, product, world_factory=None, commit_fn=None, evidence: Evidence | None = None, model=None, pipeline=None):
         self.cfg, self.s, self.product = cfg, store, product
         self.pipeline = pipeline                           # harness.pipeline.Pipeline, or None: the brief-only build (default)
-        self.tools = getattr(product, "tools", Tools())          # which world tools mutate, move money, or are shape-recorded
+        self.tools = getattr(product, "tools", Tools())          # which world tools mutate, are consequential, or are shape-recorded
         self.discovery_sleep = time.sleep                 # waits between model retries; tests replace it
         self.model = model                              # discovery's text model; None -> built from the environment when DISCOVERY=1
         self._shapes_seen: dict[str, set] = {}
@@ -132,7 +133,7 @@ class Core:
             return self._desks[run_id]
 
     def _desk_record(self, run_id, rec):
-        """A desk's per-ticket evidence is merged into the delivery record; background work writes its own."""
+        """A desk's per-request evidence is merged into the delivery record; background work writes its own."""
         if rec.get("request_id") in (None, "retry"):
             self.ev.delivery(run_id, rec)
         else:
@@ -335,12 +336,16 @@ class Core:
         brief = payload.get("request_text") if isinstance(payload.get("request_text"), str) else ""
         if found:
             brief += "\n\nInterview findings:\n" + render_discovery(found)
-        rules_fn = getattr(self.product, "rules", None)
-        rules = rules_fn(brief, found) if callable(rules_fn) else {}
+        try:                                                       # fail closed: no pipeline run is started on absent or malformed product inputs
+            inputs = resolve_inputs(self.product, brief, found)
+        except ProductError as e:
+            self.s.diag("pipeline.not_released", {"order": order_id, "run": run_id, "state": "refused", "reason": e.code})
+            raise PipelineStopped(f"refused: {e.code}") from None
         slug = re.sub(r"[^a-z0-9]+", "-", self.product.name.split()[0].lower()).strip("-")[:40] or "product"
         # run_key = Core's run id: a new Sim Hours run that reuses an order id is a new build, never the old outcome. resume=True is safe for a fresh run and lets
         # a restarted worker continue a failed or stopped one (a released or refused run returns its recorded outcome).
-        out = self.pipeline.run({"product": slug, "order_id": order_id, "run_key": run_id, "brief": brief, "rules": rules or {}, "planted": getattr(self.product, "planted", None)}, resume=True)
+        out = self.pipeline.run({"product": slug, "order_id": order_id, "run_key": run_id, "brief": brief, "rules": inputs.rules, "inputs": inputs,
+                                   "planted": getattr(self.product, "planted", None)}, resume=True)
         self._own(order_id, run_id)
         if out.get("state") != "released":
             self.s.diag("pipeline.not_released", {"order": order_id, "run": run_id, "state": out.get("state"), "reason": out.get("reason")})
@@ -421,8 +426,8 @@ class Core:
             self.s.diag("change.unrecognised", {"order": order_id, "text": a.get("request_text"), "virtual_now": a.get("virtual_now")})
             self._set(order_id, "building", "change", "change not recognised; not implemented; previous version still serving", run_id=run_id)
             return
-        self.s.add_policy_change(a["virtual_now"], change["version"], change["params"], order_id=order_id, run_id=run_id)   # before the ack
-        self._set(order_id, "deploying", "change", "policy schedule committed", run_id=run_id)
+        self.s.add_version_change(a["virtual_now"], change["version"], change["params"], order_id=order_id, run_id=run_id)   # before the ack
+        self._set(order_id, "deploying", "change", "version schedule committed", run_id=run_id)
         self.pool.submit(self._finish_change, order_id, run_id, product_id, change["version"], a["virtual_now"])
 
     def _original_live(self, run_id) -> bool:
@@ -434,7 +439,7 @@ class Core:
         while True:
             try:
                 if self.s.version_for(effective, run_id) != version:    # self-check: the lookup really returns the new version
-                    raise RuntimeError("policy schedule self-check failed")
+                    raise RuntimeError("version schedule self-check failed")
                 if not self._original_live(run_id):
                     raise RuntimeError("build not complete yet")
                 w = self.world(run_id)
@@ -442,8 +447,8 @@ class Core:
                 commit = self.commit_fn()
                 self._own(order_id, run_id)
                 w.call("report_change_live", {"order_id": order_id, "version": label, "commit_sha": commit})
-                self.ev.release(label, commit, run_id, "change order: same commit, v2 activated by policy schedule, no rebuild")
-                if not self._set(order_id, "live", "live", f"policy v{version} active from {effective}", release=label, run_id=run_id):
+                self.ev.release(label, commit, run_id, "change order: same commit, the new version activated by the version schedule, no rebuild")
+                if not self._set(order_id, "live", "live", f"version {version} active from {effective}", release=label, run_id=run_id):
                     raise Superseded(f"order {order_id} is no longer this run's")
                 return
             except Superseded as e:

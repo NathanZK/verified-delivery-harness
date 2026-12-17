@@ -1,7 +1,7 @@
 """In-memory stand-in for a Sim Hours world, for automated tests only. Product-neutral: three invented service tools.
 
   ledger_get(account)                     read      -> {"account", "balance"}            (shape-recorded)
-  ledger_charge(account, amount, key)     money     -> {"id", "amount"}                  amount is an integer number of cents
+  ledger_charge(account, amount, key)     consequential -> {"id", "amount"}                  amount is an integer number of cents
   notes_post(text, key)                   mutating  -> {"posted": True}
 
 Every call is validated against the tool's JSON schema, so a wrong argument name fails a test. Failures can be injected per tool:

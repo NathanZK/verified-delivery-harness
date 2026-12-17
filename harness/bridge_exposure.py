@@ -15,7 +15,7 @@ import os
 import re
 import subprocess
 
-TOKEN_NAMES = ("HARNESS_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
+TOKEN_NAMES = ("HARNESS_GITHUB_TOKEN", "HARNESS_GITHUB_TOKEN_FILE", "GITHUB_TOKEN", "GH_TOKEN")      # the FILE variable puts the token where any same-user session can read it
 ATTEST_ENV = "HARNESS_ATTEST_CHECKS_REPO_PRIVATE_TO_BOT"
 
 

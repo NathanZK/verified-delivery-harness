@@ -46,7 +46,7 @@ def test_b5_change_order_interrupted_before_reporting_is_finished_after_restart(
     rig.go_live()
     rig.store.create_order("c1", "run1", "change", dict(order_id="c1", run_id="run1", kind="change", product_id="o1",
                            request_text=CHANGE, virtual_now="2025-12-14T10:00:00Z"))
-    rig.store.add_policy_change("2025-12-14T10:00:00Z", "2", {}, order_id="c1", run_id="run1")
+    rig.store.add_version_change("2025-12-14T10:00:00Z", "2", {}, order_id="c1", run_id="run1")
     rig.store.set_order_state("c1", "deploying", stage="change")
     rig.stop(); rig.start()
     rig.wait_state("c1", "live")

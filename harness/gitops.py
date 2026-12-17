@@ -28,11 +28,11 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from harness.credentials import SECRET_ENVS, TOKEN_ENV, CredentialError, github_token
+
 API = "https://api.github.com"
-TOKEN_ENV, LOGIN_ENV = "HARNESS_GITHUB_TOKEN", "HARNESS_GITHUB_LOGIN"
+LOGIN_ENV = "HARNESS_GITHUB_LOGIN"
 TOKEN_ORIGINS = {"https://github.com"}      # where git may send the token
-SECRET_ENVS = {TOKEN_ENV, "SIMHOURS_MODEL_API_KEY", "BUILD_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "SIMHOURS_RELAY_KEY",
-               "HARNESS_SIGNING_SECRET", "GITHUB_TOKEN", "GH_TOKEN"}
 
 
 class GitError(Exception):
@@ -45,13 +45,15 @@ def redact(url: str) -> str:
 
 
 def token_from_env(env=None) -> str | None:
-    """The harness's GitHub token, from HARNESS_GITHUB_TOKEN only. Deliberately no other source."""
-    t = ((os.environ if env is None else env).get(TOKEN_ENV) or "").strip()
-    return t or None
+    """The harness's GitHub token (harness/credentials.py): HARNESS_GITHUB_TOKEN or a strict-permission HARNESS_GITHUB_TOKEN_FILE. No other source."""
+    return github_token(env)
 
 
 def _require(token: str | None) -> str:
-    t = token or token_from_env()
+    try:
+        t = token or token_from_env()
+    except CredentialError as e:
+        raise GitError(str(e)) from None
     if not t:
         raise GitError(f"{TOKEN_ENV} is not set; the harness has no other GitHub credential")
     return t

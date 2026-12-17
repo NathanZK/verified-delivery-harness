@@ -129,7 +129,7 @@ def test_smoke_has_no_default_agent_or_model(tmp_path, monkeypatch):
     monkeypatch.setenv("HARNESS_WORKDIR", str(tmp_path / "work"))
     from harness import smoke
     from harness.store import Store
-    ev = smoke.run(env={"HARNESS_AGENT": "antigravity"}, store=Store(str(tmp_path / "s.db")))
+    ev = smoke.run(env={"HARNESS_AGENT": "antigravity", "HARNESS_PRODUCT": "examples.temperature.product:TemperatureProduct"}, store=Store(str(tmp_path / "s.db")))
     assert ev["state"] == "refused" and ev["reason"] == "bad_routes"
 
 

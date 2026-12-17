@@ -1,4 +1,6 @@
-"""SQLite persistence. Reusable: stores ids and JSON, knows nothing about any client's rules.
+"""SQLite persistence. Reusable: stores opaque ids, strings and JSON, and knows nothing about any product's domain. Its vocabulary is the factory's:
+a `request` is one delivery or work item, a `target` what it acts on, a `value` an opaque string the product defines, a `step` one
+exactly-once side effect, an `approval` a human decision some work waits for, a `pin` the version that serves a request.
 
 Callers scope keys by run with `scope(run_id, key)` so runs 2 and 3 never see run 1's
 dedupe state. Every method takes the lock and commits, so a crash never leaves a half
@@ -19,19 +21,19 @@ CREATE TABLE IF NOT EXISTS requests(request_id TEXT PRIMARY KEY, result TEXT, at
 CREATE TABLE IF NOT EXISTS orders(order_id TEXT PRIMARY KEY, run_id TEXT, kind TEXT, payload TEXT,
   state TEXT DEFAULT 'queued', stage TEXT DEFAULT '', note TEXT DEFAULT '', release TEXT DEFAULT '',
   questions INT DEFAULT 0, at REAL);
-CREATE TABLE IF NOT EXISTS steps(key TEXT PRIMARY KEY, ticket TEXT, line TEXT, action TEXT, amount TEXT,
+CREATE TABLE IF NOT EXISTS steps(key TEXT PRIMARY KEY, request TEXT, target TEXT, action TEXT, value TEXT,
   version TEXT, state TEXT, response TEXT, baseline TEXT, at REAL, updated REAL);
-CREATE TABLE IF NOT EXISTS policy_schedule(id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT UNIQUE,
+CREATE TABLE IF NOT EXISTS version_schedule(id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT UNIQUE,
   run_id TEXT DEFAULT '', effective_from TEXT, version TEXT, params TEXT);
-CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY, version TEXT, opened TEXT, state TEXT DEFAULT '', data TEXT DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS approvals(approval_id TEXT PRIMARY KEY, ticket TEXT, line TEXT, action TEXT,
-  amount TEXT, version TEXT, decision TEXT, extra TEXT DEFAULT '{}', decided_amount TEXT);
-CREATE TABLE IF NOT EXISTS orphans(approval_id TEXT PRIMARY KEY, decision TEXT, amount TEXT);
+CREATE TABLE IF NOT EXISTS pins(request TEXT PRIMARY KEY, version TEXT, opened TEXT, state TEXT DEFAULT '', data TEXT DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS approvals(approval_id TEXT PRIMARY KEY, request TEXT, target TEXT, action TEXT,
+  value TEXT, version TEXT, decision TEXT, extra TEXT DEFAULT '{}', decided_value TEXT);
+CREATE TABLE IF NOT EXISTS orphans(approval_id TEXT PRIMARY KEY, decision TEXT, value TEXT);
 CREATE TABLE IF NOT EXISTS events(kind TEXT, event_id TEXT, PRIMARY KEY(kind, event_id));
 CREATE TABLE IF NOT EXISTS webhook_events(msg_id TEXT PRIMARY KEY, body TEXT, processed INT DEFAULT 0, at REAL);
 CREATE TABLE IF NOT EXISTS diagnostics(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, payload TEXT, at REAL);
-CREATE TABLE IF NOT EXISTS ops(op_key TEXT PRIMARY KEY, run TEXT, order_id TEXT, line_id TEXT, action TEXT,
-  ticket TEXT, state TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS ops(op_key TEXT PRIMARY KEY, run TEXT, subject TEXT, target TEXT, action TEXT,
+  request TEXT, state TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -54,9 +56,26 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=5000")
+        self._migrate()
         self.db.executescript(SCHEMA)
-        if "refunded_before" in {r["name"] for r in self.db.execute("PRAGMA table_info(steps)")}:     # a database made before the column was renamed
-            self.db.execute("ALTER TABLE steps RENAME COLUMN refunded_before TO baseline")
+
+    # Databases made before the vocabulary was made product-neutral: (table, old column, new column); tables are renamed first. Runs before SCHEMA.
+    RENAMED_TABLES = (("tickets", "pins"), ("policy_schedule", "version_schedule"))   # legacy-names
+    RENAMED_COLUMNS = (("steps", "refunded_before", "baseline"), ("steps", "ticket", "request"), ("steps", "line", "target"), ("steps", "amount", "value"),   # legacy-names
+                       ("pins", "ticket", "request"), ("approvals", "ticket", "request"), ("approvals", "line", "target"), ("approvals", "amount", "value"),   # legacy-names
+                       ("approvals", "decided_amount", "decided_value"), ("orphans", "amount", "value"), ("ops", "order_id", "subject"),   # legacy-names
+                       ("ops", "line_id", "target"), ("ops", "ticket", "request"))   # legacy-names
+
+    def _migrate(self):
+        tables = lambda: {r["name"] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for old, new in self.RENAMED_TABLES:
+            if old in tables() and new not in tables():
+                self.db.execute(f"ALTER TABLE {old} RENAME TO {new}")
+        for table, old, new in self.RENAMED_COLUMNS:
+            if table in tables():
+                cols = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
+                if old in cols and new not in cols:
+                    self.db.execute(f"ALTER TABLE {table} RENAME COLUMN {old} TO {new}")
 
     # -- helpers --------------------------------------------------------------------------
     def _one(self, sql, args=()):
@@ -138,7 +157,7 @@ class Store:
             self.db.execute("BEGIN IMMEDIATE")
             try:
                 self.db.execute("UPDATE orders SET order_id=? WHERE order_id=?", (new, order_id))
-                self.db.execute("UPDATE policy_schedule SET order_id=? WHERE order_id=?", (new, order_id))
+                self.db.execute("UPDATE version_schedule SET order_id=? WHERE order_id=?", (new, order_id))
                 for prefix in ("order_product:", "synthetic_order:"):
                     self.db.execute("UPDATE OR REPLACE kv SET k=? WHERE k=?", (prefix + new, prefix + order_id))
                 self.db.execute("COMMIT")
@@ -167,14 +186,14 @@ class Store:
             return self.db.execute("UPDATE orders SET questions=questions+1 WHERE order_id=? AND questions<?",
                                    (order_id, limit)).rowcount == 1
 
-    # -- money steps ----------------------------------------------------------------------
-    def begin_step(self, key, ticket, line, action, amount, version, baseline=None):
+    # -- steps: one exactly-once side effect per key ----------------------------------------------------------------------
+    def begin_step(self, key, request, target, action, value, version, baseline=None):
         with self._lock:
             now = time.time()
             created = self._insert_ignore(
-                "INSERT OR IGNORE INTO steps(key,ticket,line,action,amount,version,state,baseline,at,updated)"
+                "INSERT OR IGNORE INTO steps(key,request,target,action,value,version,state,baseline,at,updated)"
                 " VALUES(?,?,?,?,?,?, 'INTENT', ?,?,?)",
-                (key, ticket, line, action, amount, version, baseline, now, now))
+                (key, request, target, action, value, version, baseline, now, now))
             return dict(self._one("SELECT * FROM steps WHERE key=?", (key,))), created
 
     def get_step(self, key):
@@ -196,34 +215,34 @@ class Store:
         with self._lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM steps WHERE state IN ('INTENT','SENT')")]
 
-    # -- business operations: one holder per (order, line, action family), whatever the ticket ------
-    def claim_op(self, op_key, run, order_id, line_id, action, ticket) -> tuple[str, str]:
-        """Claim the operation for `ticket`. Returns (holder ticket, state); the holder is `ticket` itself on a fresh or repeated claim."""
+    # -- operations: one holder per (subject, target, action family), whatever the request ------
+    def claim_op(self, op_key, run, subject, target, action, request) -> tuple[str, str]:
+        """Claim the operation for `request`. Returns (holder request, state); the holder is `request` itself on a fresh or repeated claim."""
         with self._lock:
-            self._insert_ignore("INSERT OR IGNORE INTO ops(op_key,run,order_id,line_id,action,ticket,state,at) VALUES(?,?,?,?,?,?, 'active', ?)",
-                                (op_key, run, order_id, line_id, action, ticket, time.time()))
-            r = self._one("SELECT ticket, state FROM ops WHERE op_key=?", (op_key,))
-            return r["ticket"], r["state"]
+            self._insert_ignore("INSERT OR IGNORE INTO ops(op_key,run,subject,target,action,request,state,at) VALUES(?,?,?,?,?,?, 'active', ?)",
+                                (op_key, run, subject, target, action, request, time.time()))
+            r = self._one("SELECT request, state FROM ops WHERE op_key=?", (op_key,))
+            return r["request"], r["state"]
 
     def finish_op(self, op_key, state="done"):
         with self._lock:
             self.db.execute("UPDATE ops SET state=? WHERE op_key=?", (state, op_key))
 
-    # -- policy schedule ------------------------------------------------------------------
-    def add_policy_change(self, effective_from, version, params, order_id=None, run_id="") -> bool:
+    # -- version schedule: which internal version serves a request, by the scenario clock ------------------------------------------------------------------
+    def add_version_change(self, effective_from, version, params, order_id=None, run_id="") -> bool:
         with self._lock:
             return self._insert_ignore(
-                "INSERT OR IGNORE INTO policy_schedule(order_id, run_id, effective_from, version, params) VALUES(?,?,?,?,?)",
+                "INSERT OR IGNORE INTO version_schedule(order_id, run_id, effective_from, version, params) VALUES(?,?,?,?,?)",
                 (order_id, run_id, effective_from, version, json.dumps(params)))
 
-    def update_policy_params(self, order_id, params) -> bool:
+    def update_version_params(self, order_id, params) -> bool:
         with self._lock:
-            return self.db.execute("UPDATE policy_schedule SET params=? WHERE order_id=?", (json.dumps(params), order_id)).rowcount == 1
+            return self.db.execute("UPDATE version_schedule SET params=? WHERE order_id=?", (json.dumps(params), order_id)).rowcount == 1
 
     def version_for(self, virtual_time, run_id="") -> str:
         t = parse_virtual(virtual_time)
         with self._lock:
-            rows = [dict(r) for r in self.db.execute("SELECT * FROM policy_schedule WHERE run_id=?", (run_id,))]
+            rows = [dict(r) for r in self.db.execute("SELECT * FROM version_schedule WHERE run_id=?", (run_id,))]
         best, best_t = "1", None
         for r in rows:
             et = parse_virtual(r["effective_from"])
@@ -231,40 +250,40 @@ class Store:
                 best, best_t = r["version"], et
         return best
 
-    def policy_params(self, version, run_id=""):
+    def version_params(self, version, run_id=""):
         with self._lock:
-            r = self._one("SELECT params FROM policy_schedule WHERE version=? AND run_id=? ORDER BY id DESC", (version, run_id))
+            r = self._one("SELECT params FROM version_schedule WHERE version=? AND run_id=? ORDER BY id DESC", (version, run_id))
             return json.loads(r["params"]) if r else None
 
-    # -- ticket pin -----------------------------------------------------------------------
-    def pin_ticket(self, ticket, version, opened) -> str:
+    # -- pin: a request keeps the version that first served it -----------------------------------------------------------------------
+    def pin_request(self, request, version, opened) -> str:
         with self._lock:
-            self._insert_ignore("INSERT OR IGNORE INTO tickets(ticket, version, opened) VALUES(?,?,?)", (ticket, version, opened))
-            return self._one("SELECT version FROM tickets WHERE ticket=?", (ticket,))["version"]
+            self._insert_ignore("INSERT OR IGNORE INTO pins(request, version, opened) VALUES(?,?,?)", (request, version, opened))
+            return self._one("SELECT version FROM pins WHERE request=?", (request,))["version"]
 
-    def set_ticket_version(self, ticket, version):
+    def set_pin_version(self, request, version):
         with self._lock:
-            self.db.execute("UPDATE tickets SET version=? WHERE ticket=?", (version, ticket))
+            self.db.execute("UPDATE pins SET version=? WHERE request=?", (version, request))
 
-    def get_ticket(self, ticket):
+    def get_pin(self, request):
         with self._lock:
-            r = self._one("SELECT * FROM tickets WHERE ticket=?", (ticket,))
+            r = self._one("SELECT * FROM pins WHERE request=?", (request,))
             if not r:
                 return None
             d = dict(r); d["data"] = json.loads(d["data"]); return d
 
-    def update_ticket(self, ticket, state=None, data=None):
+    def update_pin(self, request, state=None, data=None):
         with self._lock:
             if state is not None:
-                self.db.execute("UPDATE tickets SET state=? WHERE ticket=?", (state, ticket))
+                self.db.execute("UPDATE pins SET state=? WHERE request=?", (state, request))
             if data is not None:
-                self.db.execute("UPDATE tickets SET data=? WHERE ticket=?", (json.dumps(data), ticket))
+                self.db.execute("UPDATE pins SET data=? WHERE request=?", (json.dumps(data), request))
 
     # -- approvals ------------------------------------------------------------------------
-    def record_approval(self, approval_id, ticket, line, action, amount, version, extra=None):
+    def record_approval(self, approval_id, request, target, action, value, version, extra=None):
         with self._lock:
-            self._insert_ignore("INSERT OR IGNORE INTO approvals(approval_id,ticket,line,action,amount,version,extra) VALUES(?,?,?,?,?,?,?)",
-                                (approval_id, ticket, line, action, amount, version, json.dumps(extra or {})))
+            self._insert_ignore("INSERT OR IGNORE INTO approvals(approval_id,request,target,action,value,version,extra) VALUES(?,?,?,?,?,?,?)",
+                                (approval_id, request, target, action, value, version, json.dumps(extra or {})))
 
     def get_approval(self, approval_id):
         with self._lock:
@@ -273,46 +292,46 @@ class Store:
                 return None
             d = dict(r); d["extra"] = json.loads(d["extra"] or "{}"); return d
 
-    def approvals_for_ticket(self, ticket):
+    def approvals_for_request(self, request):
         with self._lock:
-            rows = self.db.execute("SELECT approval_id, line, action, decision FROM approvals WHERE ticket=?", (ticket,)).fetchall()
+            rows = self.db.execute("SELECT approval_id, target, action, decision FROM approvals WHERE request=?", (request,)).fetchall()
             return [dict(r) for r in rows]
 
     def approvals_undecided(self, prefix):
         frag, params = prefix_match("approval_id", prefix)
         with self._lock:
-            rows = self.db.execute(f"SELECT approval_id, ticket, amount, extra FROM approvals WHERE {frag} AND decision IS NULL", params).fetchall()
+            rows = self.db.execute(f"SELECT approval_id, request, value, extra FROM approvals WHERE {frag} AND decision IS NULL", params).fetchall()
             return [{**dict(r), "extra": json.loads(r["extra"] or "{}")} for r in rows]
 
     def approvals_with_decision(self, prefix):
         frag, params = prefix_match("approval_id", prefix)
         with self._lock:
-            rows = self.db.execute(f"SELECT approval_id, ticket, decision, decided_amount FROM approvals WHERE {frag} "
+            rows = self.db.execute(f"SELECT approval_id, request, decision, decided_value FROM approvals WHERE {frag} "
                                    "AND decision IS NOT NULL", params).fetchall()
             return [dict(r) for r in rows]
 
-    def claim_approval_decision(self, approval_id, decision, amount=None) -> str:
+    def claim_approval_decision(self, approval_id, decision, value=None) -> str:
         with self._lock:
             a = self._one("SELECT * FROM approvals WHERE approval_id=?", (approval_id,))
             if a is None:
-                first = self._one("SELECT decision, amount FROM orphans WHERE approval_id=?", (approval_id,))
-                if first and (first["decision"], first["amount"]) != (decision, amount):    # first decision wins
-                    self.diag("approval.orphan_conflict", {"approval": approval_id, "kept": [first["decision"], first["amount"]],
-                                                           "ignored": [decision, amount]})
-                self.db.execute("INSERT OR IGNORE INTO orphans(approval_id, decision, amount) VALUES(?,?,?)", (approval_id, decision, amount))
+                first = self._one("SELECT decision, value FROM orphans WHERE approval_id=?", (approval_id,))
+                if first and (first["decision"], first["value"]) != (decision, value):    # first decision wins
+                    self.diag("approval.orphan_conflict", {"approval": approval_id, "kept": [first["decision"], first["value"]],
+                                                           "ignored": [decision, value]})
+                self.db.execute("INSERT OR IGNORE INTO orphans(approval_id, decision, value) VALUES(?,?,?)", (approval_id, decision, value))
                 return "orphan"
             if a["decision"] is None:
-                self.db.execute("UPDATE approvals SET decision=?, decided_amount=? WHERE approval_id=?", (decision, amount, approval_id))
+                self.db.execute("UPDATE approvals SET decision=?, decided_value=? WHERE approval_id=?", (decision, value, approval_id))
                 return "execute"
             return "duplicate" if a["decision"] == decision else "conflict"
 
     def pop_orphan_decision(self, approval_id):
-        """(decision, amount) of a decision that arrived before we recorded the approval, or None."""
+        """(decision, value) of a decision that arrived before we recorded the approval, or None."""
         with self._lock:
-            r = self._one("SELECT decision, amount FROM orphans WHERE approval_id=?", (approval_id,))
+            r = self._one("SELECT decision, value FROM orphans WHERE approval_id=?", (approval_id,))
             if r:
                 self.db.execute("DELETE FROM orphans WHERE approval_id=?", (approval_id,))
-            return (r["decision"], r["amount"]) if r else None
+            return (r["decision"], r["value"]) if r else None
 
     def claim_event(self, kind, event_id) -> bool:
         with self._lock:
