@@ -15,7 +15,7 @@ from mcp.server.fastmcp import FastMCP
 import harness.relay as relay
 from harness.config import Config
 from harness.core import Core
-from harness.halden.product import HaldenProduct
+from tests.support import ChargeProduct
 from harness.relay import RelayError, RelayRunner
 from harness.store import Store
 from tests.test_relay import KEY, FakeRelay, Rig
@@ -171,7 +171,7 @@ def run_against_stub(tmp_path, url):
     cfg = Config(db_path=str(tmp_path / "c.db"), evidence_dir=str(tmp_path / "ev"), repo_url="https://github.com/x/y",
                  relay_key=KEY, relay_url=url, relay_pollers=1, relay_wait_s=1)
     store = Store(cfg.db_path)
-    runner = RelayRunner(Core(cfg, store, HaldenProduct(), commit_fn=lambda: "abc"), store, cfg)
+    runner = RelayRunner(Core(cfg, store, ChargeProduct(), commit_fn=lambda: "abc"), store, cfg)
     runner.start()
     try:
         ev = threading.Event()

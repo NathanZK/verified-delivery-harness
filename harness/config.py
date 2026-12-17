@@ -21,7 +21,7 @@ class Config:
     evidence_dir: str = "."             # deliveries/, conversations/, mold/, RELEASES.md are written under here
     repo_dir: str = "."                 # git repository whose HEAD is reported as commit_sha
     repo_url: str = ""
-    name: str = "halden-delivery-harness"
+    name: str = "verified-delivery-harness"
     version: str = "1.0.0"
     deliver_budget_s: float = 45.0
     webhook_wait_s: float = 8.0
@@ -46,7 +46,7 @@ class Config:
         return cls(
             signing_secret=e.get("HARNESS_SIGNING_SECRET", ""), public_base_url=e.get("PUBLIC_BASE_URL", "").rstrip("/"),
             db_path=e.get("HARNESS_DB", "data/harness.db"), evidence_dir=e.get("EVIDENCE_DIR", "."),
-            repo_dir=e.get("REPO_DIR", "."), repo_url=e.get("REPO_URL", ""), port=int(e.get("PORT", "8000")),
+            repo_dir=e.get("REPO_DIR", "."), name=e.get("HARNESS_NAME") or "verified-delivery-harness", repo_url=e.get("REPO_URL", ""), port=int(e.get("PORT", "8000")),
             allow_dirty=e.get("ALLOW_DIRTY") == "1", build_refusal_retries=_clamp(e.get("BUILD_REFUSAL_RETRIES"), 3, 0, 10), build_deadline_s=float(e.get("BUILD_DEADLINE_S") or 1800),
             transport=e.get("TRANSPORT", "relay").strip().lower() or "relay", relay_url=e.get("SIMHOURS_RELAY_URL", "").strip(),
             relay_key=e.get("SIMHOURS_RELAY_KEY", "").strip(), relay_pollers=_clamp(e.get("RELAY_POLLERS"), 2, 1, 4),

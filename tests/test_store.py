@@ -161,3 +161,27 @@ def test_run_scope_helper_separates_runs():
     from harness.store import scope
     assert scope("run1", "T1") != scope("run2", "T1")
     assert scope("run1", "T1") == scope("run1", "T1")
+
+
+def test_a_database_made_before_the_baseline_column_rename_is_migrated(tmp_path):
+    import sqlite3
+    path = str(tmp_path / "old.db")
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE steps(key TEXT PRIMARY KEY, ticket TEXT, line TEXT, action TEXT, amount TEXT, version TEXT, state TEXT, "
+                "response TEXT, refunded_before TEXT, at REAL, updated REAL)")
+    con.execute("INSERT INTO steps(key,ticket,line,action,amount,version,state,refunded_before) VALUES('k0','T','L','a','1','1','DONE','5')")
+    con.commit(); con.close()
+    db = Store(path)
+    assert db.get_step("k0")["baseline"] == "5"                       # existing rows keep their value
+    row, created = db.begin_step("k1", ticket="T", line="L", action="a", amount="1", version="1", baseline="7")
+    assert created and row["baseline"] == "7"
+    Store(path)                                                       # opening an already-migrated database is harmless
+
+
+def test_claim_op_is_exclusive_but_idempotent_for_the_holder(tmp_path):
+    st = Store(str(tmp_path / "s.db"))
+    assert st.claim_op("k", "run1", "O", "L", "money", "T1") == ("T1", "active")
+    assert st.claim_op("k", "run1", "O", "L", "money", "T1") == ("T1", "active")
+    assert st.claim_op("k", "run1", "O", "L", "money", "T2")[0] == "T1"
+    st.finish_op("k")
+    assert st.claim_op("k", "run1", "O", "L", "money", "T2") == ("T1", "done")

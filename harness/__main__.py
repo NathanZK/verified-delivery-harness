@@ -2,7 +2,9 @@
 
 TRANSPORT=relay (default): connect out to the Sim Hours relay and work its inbox; no inbound port.
 TRANSPORT=https: serve the signed MCP front door with uvicorn.
+HARNESS_PRODUCT=package.module:Class selects the client product (default harness.product:NullProduct).
 """
+import importlib
 import os
 import signal
 import sys
@@ -10,8 +12,13 @@ import threading
 
 from harness.config import Config
 from harness.core import Core
-from harness.halden.product import HaldenProduct
 from harness.store import Store
+
+
+def load_product(spec: str):
+    """HARNESS_PRODUCT=package.module:Class -> an instance. Default is the product-neutral NullProduct."""
+    module, _, attr = (spec or "harness.product:NullProduct").partition(":")
+    return getattr(importlib.import_module(module), attr or "Product")()
 
 
 def main():
@@ -22,7 +29,7 @@ def main():
         sys.exit("TRANSPORT=relay needs SIMHOURS_RELAY_URL and SIMHOURS_RELAY_KEY in the environment")
     os.makedirs(os.path.dirname(cfg.db_path) or ".", exist_ok=True)
     store = Store(cfg.db_path)
-    core = Core(cfg, store, HaldenProduct())
+    core = Core(cfg, store, load_product(os.environ.get("HARNESS_PRODUCT", "")))
     if cfg.transport == "https":
         import uvicorn
         from harness.frontdoor import create_app

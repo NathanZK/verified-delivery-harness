@@ -1,6 +1,6 @@
 """Generic harness core: order pipeline, request cache, delivery routing, webhook processing.
 
-Reusable: it talks to a "product" object (see harness.halden.product) and never imports Halden rules.
+Reusable: it talks to a "product" object (see harness/product.py) and never imports client code.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from harness.evidence import Evidence
 from harness.release import served_commit
 from harness.store import Store, scope
 from harness.shape import signature
-from harness.world import FACTORY_ONLY, OBSERVED, Transient, Uncertain, WorldPair, _scrub
+from harness.world import FACTORY_ONLY, Tools, Transient, Uncertain, WorldPair, _scrub
 
 ACTIVE = "active_run"
 INTERVIEW_NOTE = ("\n\n---\n## Interview result\nThe hand-written sections above predate the interview and are NOT updated by it (including any 'nothing confirmed' line). "
@@ -55,11 +55,12 @@ class RunWorld:
 class Core:
     def __init__(self, cfg: Config, store: Store, product, world_factory=None, commit_fn=None, evidence: Evidence | None = None, model=None):
         self.cfg, self.s, self.product = cfg, store, product
+        self.tools = getattr(product, "tools", Tools())          # which world tools mutate, move money, or are shape-recorded
         self.discovery_sleep = time.sleep                 # waits between model retries; tests replace it
         self.model = model                              # discovery's text model; None -> built from the environment when DISCOVERY=1
         self._shapes_seen: dict[str, set] = {}
         self._schemas_requested = False
-        self.world_factory = world_factory or (lambda w: WorldPair(w["mcp_url"], w["factory_token"], w["app_token"], observer=self._observe_world))
+        self.world_factory = world_factory or (lambda w: WorldPair(w["mcp_url"], w["factory_token"], w["app_token"], observer=self._observe_world, tools=self.tools))
         self.commit_fn = commit_fn or served_commit(cfg.repo_dir, cfg.allow_dirty, lambda snap: self.s.diag("release.served_code", snap))
         self.ev = evidence or Evidence(cfg.evidence_dir)
         self.started = time.time()
@@ -100,7 +101,7 @@ class Core:
             listed = self.world(run).list_tools("practice") if run else {}
             schemas = listed.get("output_schemas") or {}
             self.s.diag("world.output_schemas", {"tools_listed": len(listed.get("tools") or {}), "provided_for": sorted(schemas),
-                                                  "observed": {t: json.dumps(schemas[t], default=str)[:3000] for t in OBSERVED if t in schemas}})
+                                                  "observed": {t: json.dumps(schemas[t], default=str)[:3000] for t in self.tools.observed if t in schemas}})
         except Exception as e:
             self.s.diag("world.output_schemas", {"error": type(e).__name__})
 
@@ -297,7 +298,7 @@ class Core:
                 self.s.kv_set(f"serving:{run_id}", True)     # serve before the shift can start
             release = {"version": version, "product_id": product_id, "commit_sha": commit,
                        "repo_url": self.cfg.repo_url if re.match(r"^https://\S{1,492}$", self.cfg.repo_url or "") else None,   # the schema takes https or null, never ""
-                       "notes": "Purpose-built rule-based Halden handler; policy v1."}
+                       "notes": getattr(self.product, "notes", "")}
             if not relay:                                # over relay the release carries no webhook_url and no endpoints
                 release["webhook_url"] = f"{self.cfg.public_base_url}/webhooks/world"
             w = self.world(run_id)
@@ -479,16 +480,13 @@ class Core:
         clauses = ()
         try:
             desk = self.desk(run_id)
-            if kind == "ticket.created":
-                r = desk.handle_ticket(request_id, payload, vnow)
-                clauses = r.clauses
-                out = self._answer(request_id, r.status, r.summary, self.product.version_label(r.version))
-            elif kind == "approval.decided":      # tolerate either delivery route for approvals
-                res = desk.handle_approval(payload.get("data", payload))
-                out = self._answer(request_id, "handled", f"approval {res}", self._label(a, run_id))
-            else:
+            r = desk.handle_delivery(kind, request_id, payload, vnow)
+            if r is None:
                 self.s.diag("deliver.unknown_kind", {"kind": kind, "payload": payload})
                 out = self._answer(request_id, "handled", f"No action for kind {kind}.", self._label(a, run_id))
+            else:
+                clauses = r.clauses
+                out = self._answer(request_id, r.status, r.summary, self.product.version_label(r.version))
         except Exception as e:
             self.s.diag("deliver.error", {"request": request_id, "err": f"{type(e).__name__}: {e}"[:300]})
             out = self._answer(request_id, "deferred", "Temporary problem; the request is queued for review.", self._label(a, run_id))
@@ -537,10 +535,6 @@ class Core:
             return
         data, etype = event.get("data", {}), event.get("type", "")
         desk = self.desk(wrapper["run"])
-        if etype == "approval.decided":
-            desk.handle_approval(data)
-        elif etype == "refund.settled":
-            desk.handle_refund_settled(data)
-        else:
+        if not desk.handle_event(etype, data):
             self.s.diag("webhook.unknown_type", event)
         self.s.mark_event_processed(msg_id)

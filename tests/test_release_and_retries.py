@@ -1,9 +1,5 @@
-"""The Wednesday (interim) release: answer every delivery from the brief, nothing else on the critical path.
-
-Assignment, interim page: "What sits behind the front door is your choice this week ... a model that answers each delivery directly from the
-brief without building anything." The only world call the contract requires before the shift is mark_build_complete; the change order must
-end in report_change_live. These tests pin the lifecycle, order-id handling, retry of the build report, and the served-commit rule.
-"""
+"""Lifecycle, order-id handling, retry of the build report, and the served-commit rule. The only world call the contract requires before
+serving is mark_build_complete; a change order must end in report_change_live."""
 import subprocess
 import time
 
@@ -11,10 +7,11 @@ import pytest
 
 from harness.release import DirtyTree, served_commit, snapshot
 from tests.fakes import FakeWorld
-from tests.test_pipeline_interim import CHANGE, Env, REAL
+from tests.support import CHANGE
+from tests.test_core_lifecycle import Env, REAL
 from tests.test_relay import Rig as RelayRig  # noqa: F401  (fixture below)
 
-NOT_REQUIRED = ("view", "ask_person", "policy_list", "policy_read", "practice_reset", "__list_tools__")
+NOT_REQUIRED = ("view", "ask_person", "practice_reset", "__list_tools__")
 
 
 def world_tools(env):
@@ -33,7 +30,7 @@ def test_a_new_order_goes_live_on_mark_build_complete_alone(tmp_path):
     env.fw.on_factory = lambda tool, a: states.append((tool, env.core.order_status("o1")["state"]))
     st = env.live()
     assert st["state"] == "live" and st["release"] == "1.0.0"
-    assert [t for t in world_tools(env) if t in NOT_REQUIRED] == []                    # no interview, no policy pages, no practice check
+    assert [t for t in world_tools(env) if t in NOT_REQUIRED] == []                    # no interview, no practice check
     assert world_tools(env) == ["mark_build_complete"]
     assert states == [("mark_build_complete", "deploying")]                            # reported while still deploying, then live
     rel = env.calls("mark_build_complete")[0][2]
@@ -50,20 +47,14 @@ def test_the_world_s_view_and_tool_listing_are_not_needed_to_go_live(tmp_path):
     assert env.live()["state"] == "live"
 
 
-def test_the_mold_says_the_brief_is_the_only_source(tmp_path):
-    env = Env(tmp_path)
-    env.live()
-    text = (tmp_path / "ev" / "mold" / "halden.md").read_text()
-    assert "beyond the brief" in text and "Confirmed by discovery" in text
 
 
-def test_the_change_order_is_scheduled_reported_and_strict_by_default(tmp_path):
+def test_the_change_order_is_scheduled_and_reported(tmp_path):
     env = Env(tmp_path)
     env.live()
     st = change(env)
     assert st["state"] == "live" and st["release"] == "1.1.0"
-    assert env.store.policy_params("2", "run1") == {"year": 2025}                     # approval boundary strict: nothing asked, nothing inferred
-    assert not env.core.desk("run1").policy("2").approval_at_or_above
+    assert env.store.policy_params("2", "run1") == {}                                  # nothing asked, nothing inferred
     tools = world_tools(env)
     assert tools == ["mark_build_complete", "report_change_live"] and "ask_person" not in tools
     rep = env.calls("report_change_live")[0][2]
@@ -169,14 +160,14 @@ def test_the_same_order_twice_in_the_same_run_is_one_order(tmp_path):
 
 def test_a_second_run_reusing_an_order_id_is_a_new_order_not_ignored(tmp_path):
     env = Env(tmp_path)
-    env.live("halden-order-1", "run-A")
+    env.live("order-1", "run-A")
     assert len(env.calls("mark_build_complete")) == 1
-    res = env.order("halden-order-1", "run-B")
+    res = env.order("order-1", "run-B")
     assert res["accepted"] is True
-    env.wait("halden-order-1", "live")
+    env.wait("order-1", "live")
     assert len(env.calls("mark_build_complete")) == 2                                  # the second run was really built and reported
     rows = {r["order_id"]: (r["run_id"], r["state"]) for r in env.store.db.execute("SELECT order_id, run_id, state FROM orders")}
-    assert rows == {"halden-order-1@run-A": ("run-A", "live"), "halden-order-1": ("run-B", "live")}      # the earlier run is kept, not overwritten
+    assert rows == {"order-1@run-A": ("run-A", "live"), "order-1": ("run-B", "live")}      # the earlier run is kept, not overwritten
     d = env.store.diags("order.id_reused")
     assert len(d) == 1 and d[0]["earlier_run"] == "run-A" and d[0]["new_run"] == "run-B"
     assert env.store.kv_get("active_run") == "run-B" and env.store.kv_get("serving:run-B") is True and env.store.kv_get("serving:run-A") is False
@@ -186,12 +177,12 @@ def test_a_reused_order_id_that_had_failed_still_starts_the_new_run(tmp_path):
     env = Env(tmp_path)
     env.cfg.build_deadline_s = 0.2
     env.fw.fail["mark_build_complete"] = ["503"] * 10_000
-    env.order("halden-order-1", "run-A")
-    env.wait("halden-order-1", "failed")
+    env.order("order-1", "run-A")
+    env.wait("order-1", "failed")
     env.fw.fail["mark_build_complete"] = []
-    env.order("halden-order-1", "run-B")
-    assert env.wait("halden-order-1", "live")["state"] == "live"
-    assert env.store.get_order("halden-order-1@run-A")["state"] == "failed"
+    env.order("order-1", "run-B")
+    assert env.wait("order-1", "live")["state"] == "live"
+    assert env.store.get_order("order-1@run-A")["state"] == "failed"
 
 
 def test_a_change_order_id_reused_by_a_second_run_gets_its_own_schedule(tmp_path):
@@ -200,7 +191,7 @@ def test_a_change_order_id_reused_by_a_second_run_gets_its_own_schedule(tmp_path
     change(env, "c1", "run-A")
     env.live("o1", "run-B")
     change(env, "c1", "run-B", now="2025-12-14T11:00:00Z")
-    assert env.store.policy_params("2", "run-A") == {"year": 2025} and env.store.policy_params("2", "run-B") == {"year": 2025}
+    assert env.store.policy_params("2", "run-A") == {} and env.store.policy_params("2", "run-B") == {}
     assert len(env.calls("report_change_live")) == 2
     rows = env.store.db.execute("SELECT order_id, run_id FROM policy_schedule ORDER BY id").fetchall()
     assert [(r["order_id"], r["run_id"]) for r in rows] == [("c1@run-A", "run-A"), ("c1", "run-B")]
@@ -253,22 +244,22 @@ def row(env, order_id):
 @pytest.mark.parametrize("old_pipeline_ends", ["success", "failure"])
 def test_an_old_pipeline_that_finishes_late_cannot_write_to_the_order_that_replaced_it(tmp_path, old_pipeline_ends):
     env, ev, world = gated_env(tmp_path, fail_a=old_pipeline_ends == "failure")
-    env.order("halden-order-1", "run-A", world=world("tokA_0123456789"))
+    env.order("order-1", "run-A", world=world("tokA_0123456789"))
     assert ev["A"][1].wait(5)                                                           # run A is inside its world call
-    env.order("halden-order-1", "run-B", world=world("tokB_0123456789"))                 # Sim Hours reuses the id for a new run
+    env.order("order-1", "run-B", world=world("tokB_0123456789"))                 # Sim Hours reuses the id for a new run
     assert ev["B"][1].wait(5)                                                           # run B is inside its own call
-    before = row(env, "halden-order-1")
+    before = row(env, "order-1")
     assert before["run_id"] == "run-B" and before["state"] == "deploying"
     ev["A"][0].set()                                                                    # the OLD thread now finishes (or fails)
     deadline = time.time() + 5
     while time.time() < deadline and not env.store.diags("pipeline.superseded"):
         time.sleep(0.02)
     assert env.store.diags("pipeline.superseded"), "the old thread never noticed it was superseded"
-    assert row(env, "halden-order-1") == before                                         # B's row: untouched (not live, not failed)
-    assert row(env, "halden-order-1@run-A")["state"] == "deploying"                      # and A's own row was not rewritten either
+    assert row(env, "order-1") == before                                         # B's row: untouched (not live, not failed)
+    assert row(env, "order-1@run-A")["state"] == "deploying"                      # and A's own row was not rewritten either
     assert not env.store.diags("pipeline.failed") and env.store.kv_get("serving:run-A") is False and env.store.kv_get("serving:run-B") is True
     ev["B"][0].set()                                                                    # B finishes on its own
-    assert env.wait("halden-order-1", "live")["release"] == "1.0.0" and row(env, "halden-order-1")["run_id"] == "run-B"
+    assert env.wait("order-1", "live")["release"] == "1.0.0" and row(env, "order-1")["run_id"] == "run-B"
 
 
 def test_an_old_pipeline_that_is_superseded_before_its_world_call_makes_none_and_does_not_serve(tmp_path):
@@ -282,10 +273,10 @@ def test_an_old_pipeline_that_is_superseded_before_its_world_call_makes_none_and
             entered.set(); assert gate.wait(10)
         return "abc1234"
     env.core.commit_fn = commit
-    env.order("halden-order-1", "run-A")
+    env.order("order-1", "run-A")
     assert entered.wait(5)
-    env.order("halden-order-1", "run-B")
-    env.wait("halden-order-1", "live")
+    env.order("order-1", "run-B")
+    env.wait("order-1", "live")
     assert len(env.calls("mark_build_complete")) == 1                                    # run B's
     gate.set()
     deadline = time.time() + 5
@@ -293,7 +284,7 @@ def test_an_old_pipeline_that_is_superseded_before_its_world_call_makes_none_and
         time.sleep(0.02)
     assert env.store.diags("pipeline.superseded")
     assert len(env.calls("mark_build_complete")) == 1 and env.store.kv_get("serving:run-A") is False   # no further world call, no serving
-    assert row(env, "halden-order-1")["run_id"] == "run-B" and row(env, "halden-order-1")["state"] == "live"
+    assert row(env, "order-1")["run_id"] == "run-B" and row(env, "order-1")["state"] == "live"
 
 
 def test_a_superseded_change_order_thread_stops_without_a_report(tmp_path):
@@ -407,11 +398,11 @@ def test_a_checkout_that_is_not_the_imported_package_fails_visibly_even_when_cle
     """The identity check: REPO_DIR names a clean repository, but this process imported `harness` from somewhere else."""
     from harness.config import Config
     from harness.core import Core
-    from harness.halden.product import HaldenProduct
+    from tests.support import ChargeProduct
     from harness.release import ServedCodeMismatch
     from harness.store import Store
     cfg = Config(db_path=str(tmp_path / "h.db"), evidence_dir=str(tmp_path / "ev"), repo_dir=str(repo))
-    core = Core(cfg, Store(cfg.db_path), HaldenProduct())                               # the real harness package is NOT inside `repo`
+    core = Core(cfg, Store(cfg.db_path), ChargeProduct())                               # the real harness package is NOT inside `repo`
     snap = core.s.diags("release.served_code")[0]
     assert snap["sha"] == head(repo) and snap["dirty"] == [] and "not inside the repository" in snap["mismatch"]
     with pytest.raises(ServedCodeMismatch, match="not inside the repository"):

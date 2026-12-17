@@ -3,17 +3,18 @@ import threading
 import time
 
 from tests.conftest import REG_SECRET, WORLD_SECRET
-from tests.fakes import ticket
+from tests.support import CHANGE
 
 T1 = "2025-12-14T09:00:00Z"
-CHANGE = ("Our holiday returns policy starts now. Orders delivered from November 15 to December 31 get 45 days for a full "
-          "refund; other orders keep 30. Store credit for late returns gets a 10% bonus on the credit amount, after the "
-          "label fee. And finance wants to see more of the refunds: the approval limit drops to $150. Everything else stays the same.")
 
 
-def deliver(rig, rid, t, vnow=T1, product="o1", **kw):
-    return rig.tool("deliver", {"product_id": product, "request_id": rid, "kind": "ticket.created", "virtual_now": vnow,
-                                "payload": t}, **kw)
+def work(account="acct1", amount=100):
+    return {"account": account, "amount": amount}
+
+
+def deliver(rig, rid, payload, vnow=T1, product="o1", **kw):
+    return rig.tool("deliver", {"product_id": product, "request_id": rid, "kind": "work.created", "virtual_now": vnow,
+                                "payload": payload}, **kw)
 
 
 # ---- auth ---------------------------------------------------------------------------------
@@ -36,7 +37,7 @@ def test_mcp_handshake_and_four_tools(rig):
 
 def test_webhook_id_replay_returns_first_response_without_new_effects(rig):
     rig.go_live()
-    t = ticket("T1", "Order A-1001. Tags on, too big, wants money back.")
+    t = work()
     first = deliver(rig, "rq1", t, msg_id="same-wh")
     n = len(rig.fw.effects)
     again = deliver(rig, "rq-other", t, msg_id="same-wh")      # same webhook-id, different request id
@@ -55,11 +56,11 @@ def test_submit_order_acks_fast_even_when_world_is_slow_and_is_idempotent(rig):
     assert len(rig.fw.effects_of("mark_build_complete")) == 1
 
 
-def test_the_wednesday_pipeline_asks_nothing_and_records_the_real_release(rig, tmp_path):
+def test_the_pipeline_asks_nothing_and_records_the_real_release(rig, tmp_path):
     seen = {}
     rig.fw.on_factory = lambda tool, a: seen.update({tool: rig.store.kv_get("serving:run1")})
     rig.go_live()
-    assert [c[1] for c in rig.fw.calls if c[1] in ("view", "ask_person", "policy_list", "policy_read", "practice_reset", "__list_tools__")] == []
+    assert [c[1] for c in rig.fw.calls if c[1] in ("view", "ask_person", "practice_reset", "__list_tools__")] == []
     mark = rig.fw.effects_of("mark_build_complete")[0][2]
     rel = mark["release"]
     assert rel["commit_sha"] == "abc123def456" and rel["product_id"] == "o1" and rel["version"] == "1.0.0"
@@ -67,7 +68,7 @@ def test_the_wednesday_pipeline_asks_nothing_and_records_the_real_release(rig, t
     assert seen["mark_build_complete"] is True                  # serving was enabled before the shift could start
     ev = tmp_path / "ev"
     assert "abc123def456" in (ev / "RELEASES.md").read_text()
-    assert "beyond the brief" in (ev / "mold" / "halden.md").read_text()
+    assert (ev / "mold" / "charge.md").exists()
     assert rig.tool("order_status", {"order_id": "o1"})["release"] == "1.0.0"
 
 
@@ -78,38 +79,38 @@ def test_unknown_order_status_is_failed_not_an_error(rig):
 # ---- deliver --------------------------------------------------------------------------------------
 def test_deliver_same_request_id_returns_first_result_and_changes_nothing(rig):
     rig.go_live()
-    t = ticket("T1", "Order A-1001. Tags on, too big, wants money back.")
+    t = work()
     a = deliver(rig, "rq1", t)
     n = len(rig.fw.effects)
     b = deliver(rig, "rq1", t)
     assert a == b and len(rig.fw.effects) == n
-    assert a["status"] == "handled" and a["served_by_version"] == "1.0.0" and "R1" in a["summary"]
-    assert len(rig.fw.effects_of("payments_refund")) == 1
+    assert a["status"] == "handled" and a["served_by_version"] == "1.0.0" and "charge done" in a["summary"]
+    assert len(rig.fw.effects_of("ledger_charge")) == 1
 
 
 def test_concurrent_duplicate_request_waits_for_first(rig):
     rig.go_live()
     orig = rig.fw.transport
     def slow(token, tool, args):
-        if tool == "payments_refund":
+        if tool == "ledger_charge":
             time.sleep(0.8)
         return orig(token, tool, args)
     rig.fw.transport = slow
-    t = ticket("T1", "Order A-1001. Tags on, too big, wants money back.")
+    t = work()
     out = []
     ths = [threading.Thread(target=lambda: out.append(deliver(rig, "rqC", t))) for _ in range(2)]
     [x.start() for x in ths]; [x.join() for x in ths]
-    assert out[0] == out[1] and len(rig.fw.effects_of("payments_refund")) == 1
+    assert out[0] == out[1] and len(rig.fw.effects_of("ledger_charge")) == 1
 
 
 def test_deliver_before_any_product_is_rejected_with_reason(rig):
-    r = deliver(rig, "rq0", ticket("T1", "x"), product="nobody")
+    r = deliver(rig, "rq0", work(), product="nobody")
     assert r["status"] == "rejected" and r["summary"]
 
 
 def test_product_id_mismatch_with_one_live_run_is_served_with_diagnostic(rig):
     rig.go_live()
-    r = deliver(rig, "rqM", ticket("T1", "Order A-1001. Tags on, too big, wants money back."), product="something-else")
+    r = deliver(rig, "rqM", work(), product="something-else")
     assert r["status"] == "handled"
     assert rig.store.diags("deliver.product_id_mismatch")
 
@@ -121,9 +122,8 @@ def test_unknown_kind_and_schedule_kinds_are_harmless(rig):
 
 
 # ---- world webhooks -------------------------------------------------------------------------------
-def approval_event(aid, decision="approved", amount=41200):
-    return json.dumps({"type": "approval.decided", "timestamp": "t", "data": {"approval_id": aid, "decision": decision,
-                                                                           "amount": amount, "by": "tomas"}}).encode()
+def settled_event(eid):
+    return json.dumps({"type": "charge.settled", "timestamp": "t", "data": {"id": eid, "status": "settled"}}).encode()
 
 
 def wait_for(cond, timeout=5):
@@ -135,17 +135,15 @@ def wait_for(cond, timeout=5):
     return False
 
 
-def test_approval_webhook_pays_once_and_duplicates_are_harmless(rig):
+def test_event_webhook_is_handled_once_and_duplicates_are_harmless(rig):
     rig.go_live()
-    r = deliver(rig, "rq2", ticket("T2", "Order A-1002. Unused."))
-    assert r["status"] == "deferred"
-    body = approval_event("AP1")
+    body = settled_event("E1")
     assert rig.post("/webhooks/world", body, secret=WORLD_SECRET, msg_id="wh1").status_code == 200
     assert rig.post("/webhooks/world", body, secret=WORLD_SECRET, msg_id="wh1").status_code == 200      # retry, same id
     assert rig.post("/webhooks/world", body, secret=WORLD_SECRET, msg_id="wh2").status_code == 200      # new id, same event
-    assert wait_for(lambda: len(rig.fw.effects_of("payments_refund")) == 1)
+    assert wait_for(lambda: len(rig.store.diags("charge.settled")) == 1)
     time.sleep(0.4)
-    assert len(rig.fw.effects_of("payments_refund")) == 1
+    assert len(rig.store.diags("charge.settled")) == 1
 
 
 def test_webhook_route_rejects_registration_secret_and_bad_signatures(rig):
@@ -157,27 +155,23 @@ def test_webhook_route_rejects_registration_secret_and_bad_signatures(rig):
 
 def test_event_accepted_but_unprocessed_is_replayed_after_restart(rig):
     rig.go_live()
-    deliver(rig, "rq2", ticket("T2", "Order A-1002. Unused."))
     # simulate a crash after the 2xx but before processing: store the event, never process it
-    rig.core.accept_webhook  # (exists)
-    rig.store.accept_webhook_event("whX", json.dumps({"run": "run1", "raw": approval_event("AP1").decode()}))
+    rig.store.accept_webhook_event("whX", json.dumps({"run": "run1", "raw": settled_event("E9").decode()}))
     rig.stop(); rig.start()
-    assert wait_for(lambda: len(rig.fw.effects_of("payments_refund")) == 1)
+    assert wait_for(lambda: len(rig.store.diags("charge.settled")) == 1)
 
 
-def test_refund_settled_and_unknown_events_do_not_break_anything(rig):
+def test_unknown_events_are_recorded_and_break_nothing(rig):
     rig.go_live()
-    ev = json.dumps({"type": "refund.settled", "timestamp": "t", "data": {"refund_id": "R1", "order_id": "A-1001", "amount": 17200, "status": "settled"}}).encode()
-    assert rig.post("/webhooks/world", ev, secret=WORLD_SECRET).status_code == 200
     odd = json.dumps({"type": "something.new", "data": {}}).encode()
     assert rig.post("/webhooks/world", odd, secret=WORLD_SECRET).status_code == 200
-    assert wait_for(lambda: rig.store.diags("refund.settled"))
+    assert wait_for(lambda: rig.store.diags("webhook.unknown_type"))
 
 
 # ---- change order -----------------------------------------------------------------------------------
-def test_change_order_acks_fast_activates_v2_by_time_and_reports_live(rig):
+def test_change_order_acks_fast_activates_the_new_version_by_time_and_reports_live(rig):
     rig.go_live()
-    before = deliver(rig, "pre", ticket("T1", "Order A-1001. Tags on, too big, wants money back."), vnow="2025-12-14T09:00:00Z")
+    before = deliver(rig, "pre", work(), vnow="2025-12-14T09:00:00Z")
     assert before["served_by_version"] == "1.0.0" and before["status"] == "handled"
     t0 = time.time()
     rig.order("c1", "run1", kind="change", product_id="o1", request_text=CHANGE, virtual_now="2025-12-14T10:00:00Z")
@@ -185,9 +179,9 @@ def test_change_order_acks_fast_activates_v2_by_time_and_reports_live(rig):
     rig.wait_state("c1", "live")
     rep = rig.fw.effects_of("report_change_live")
     assert len(rep) == 1 and rep[0][2]["order_id"] == "c1" and rep[0][2]["version"] == "1.1.0"
-    rig.fw.add_order("A-2000", "z@x.com", "2025-12-01", [{"line_id": "L1", "name": "Jacket", "price_paid": 18000, "final_sale": False, "amount_refunded": 0}])
-    after = deliver(rig, "post", ticket("T9", "Order A-2000. Unused."), vnow="2025-12-14T10:05:00Z")
-    assert after["status"] == "deferred" and after["served_by_version"] == "1.1.0"      # v2: $172 now needs approval
+    after = deliver(rig, "post", work(), vnow="2025-12-14T10:05:00Z")
+    assert after["status"] == "handled" and after["served_by_version"] == "1.1.0"      # the schedule switched versions by virtual time
+    assert rig.fw.effects_of("notes_post")                                              # version 2 behaviour
 
 
 def test_unrecognised_change_text_keeps_v1_and_does_not_report_live(rig):
@@ -200,12 +194,11 @@ def test_unrecognised_change_text_keeps_v1_and_does_not_report_live(rig):
 
 def test_second_run_starts_fresh_and_is_never_refused(rig):
     rig.go_live("o1", "run1")
-    deliver(rig, "rq1", ticket("T1", "Order A-1001. Tags on, too big, wants money back."))
-    rig.fw.orders["A-1001"]["lines"][0]["amount_refunded"] = 0
+    deliver(rig, "rq1", work())
     rig.order("o2", "run2")
     rig.wait_state("o2", "live")
-    deliver(rig, "rq1", ticket("T1", "Order A-1001. Tags on, too big, wants money back."), product="o2")
-    assert len(rig.fw.effects_of("payments_refund")) == 2
+    deliver(rig, "rq1", work(), product="o2")
+    assert len(rig.fw.effects_of("ledger_charge")) == 2
 
 
 def test_no_secrets_in_diagnostics_or_status(rig):

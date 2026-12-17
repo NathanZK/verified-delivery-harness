@@ -1,12 +1,13 @@
-"""Structure-only diagnostics of world reads: the real shape of helpdesk_get_ticket is unknown, so we record its STRUCTURE (never a value)."""
+"""Structure-only diagnostics of world reads: the real shape of a read is unknown, so we record its STRUCTURE (never a value)."""
 import json
 from types import SimpleNamespace as NS
 
 import pytest
 
 from harness.shape import describe_mcp_result, signature, structure, text_paths
-from harness.world import OBSERVED, Refused, WorldPair, _from_mcp, unwrap
-from tests.test_pipeline_interim import Env, REAL
+from harness.world import Refused, WorldPair, _from_mcp, unwrap
+from tests.support import TOOLS
+from tests.test_core_lifecycle import Env, REAL
 
 # synthetic ticket: every value below is something that must never reach a diagnostic
 SECRETS = ["jane.doe@example.com", "Dear shop, my parcel arrived cracked. Please refund order A-1001.", "4111 1111 1111 1111",
@@ -98,20 +99,20 @@ def test_a_tool_that_returns_a_json_text_and_different_structured_content_shows_
 ])
 def test_the_mcp_conversion_is_identical_with_and_without_a_tap(res, expected):
     seen = []
-    assert _from_mcp(res, "helpdesk_get_ticket", "tok") == expected
-    assert _from_mcp(res, "helpdesk_get_ticket", "tok", tap=lambda t, d: seen.append((t, d))) == expected
-    assert len(seen) == 1 and seen[0][0] == "helpdesk_get_ticket"
+    assert _from_mcp(res, "ledger_get", "tok") == expected
+    assert _from_mcp(res, "ledger_get", "tok", tap=lambda t, d: seen.append((t, d))) == expected
+    assert len(seen) == 1 and seen[0][0] == "ledger_get"
 
 
 def test_an_mcp_error_still_raises_and_a_broken_tap_changes_nothing():
     with pytest.raises(Refused):
-        _from_mcp(mcp(["bad"], is_error=True), "helpdesk_get_ticket", "tok")
+        _from_mcp(mcp(["bad"], is_error=True), "ledger_get", "tok")
     seen = []
     with pytest.raises(Refused):
-        _from_mcp(mcp(["bad TK-777"], is_error=True), "helpdesk_get_ticket", "tok", tap=lambda t, d: seen.append(d))
+        _from_mcp(mcp(["bad TK-777"], is_error=True), "ledger_get", "tok", tap=lambda t, d: seen.append(d))
     assert seen and seen[0]["is_error"] is True and "TK-777" not in dumped(seen)
     boom = lambda t, d: (_ for _ in ()).throw(RuntimeError("tap failed"))
-    assert _from_mcp(mcp(structured={"x": 1}), "helpdesk_get_ticket", "tok", tap=boom) == {"x": 1}
+    assert _from_mcp(mcp(structured={"x": 1}), "ledger_get", "tok", tap=boom) == {"x": 1}
 
 
 # ---- WorldPair: envelope before unwrap, data after ------------------------------------------------------------------------
@@ -121,16 +122,16 @@ def pair(response, observer=None, tool_calls=None):
         if isinstance(response, Exception):
             raise response
         return response
-    return WorldPair("https://w", "F", "A", transport=transport, sleep=lambda s: None, observer=observer)
+    return WorldPair("https://w", "F", "A", transport=transport, sleep=lambda s: None, tools=TOOLS, observer=observer)
 
 
 def test_the_envelope_and_the_unwrapped_data_are_both_recorded_and_the_result_is_unchanged():
     reps = []
-    plain = pair(TICKET).call("helpdesk_get_ticket", {"ticket_id": "TK-777"})
-    observed = pair(TICKET, observer=lambda t, r: reps.append((t, r))).call("helpdesk_get_ticket", {"ticket_id": "TK-777"})
+    plain = pair(TICKET).call("ledger_get", {"ticket_id": "TK-777"})
+    observed = pair(TICKET, observer=lambda t, r: reps.append((t, r))).call("ledger_get", {"ticket_id": "TK-777"})
     assert observed == plain == TICKET["data"]
     (tool, rep), = reps
-    assert tool == "helpdesk_get_ticket" and rep["copy"] == "live"
+    assert tool == "ledger_get" and rep["copy"] == "live"
     assert set(rep["envelope"]) == {"ok", "grade", "error", "data"} and rep["envelope"]["ok"] == "bool"
     assert rep["unwrapped"]["ticket_id"] == "str:1-20" and "ok" not in rep["unwrapped"]
     assert {"path": "text", "len": "str:21-200"} in rep["unwrapped_text_paths"] and {"path": "data.text", "len": "str:21-200"} in rep["envelope_text_paths"]
@@ -140,7 +141,7 @@ def test_the_envelope_and_the_unwrapped_data_are_both_recorded_and_the_result_is
 def test_a_string_or_list_data_is_shown_as_wrapped_by_unwrap():
     for data, shape in (("a message long enough to count", "str:21-200"), (["x"], {"list": 1, "item": "str:1-20"})):
         reps = []
-        out = pair({"ok": True, "data": data, "error": None, "grade": None}, observer=lambda t, r: reps.append(r)).call("helpdesk_get_ticket", {"ticket_id": "T"})
+        out = pair({"ok": True, "data": data, "error": None, "grade": None}, observer=lambda t, r: reps.append(r)).call("ledger_get", {"ticket_id": "T"})
         assert out == {"result": data} and reps[0]["envelope"]["data"] == shape and reps[0]["unwrapped"] == {"result": shape}
 
 
@@ -148,25 +149,24 @@ def test_a_refusal_records_only_the_class_and_a_short_code():
     reps = []
     resp = {"ok": False, "data": None, "error": {"code": "not_found", "message": "no ticket TK-777 for jane.doe@example.com"}, "grade": None}
     with pytest.raises(Refused):
-        pair(resp, observer=lambda t, r: reps.append(r)).call("helpdesk_get_ticket", {"ticket_id": "TK-777"})
+        pair(resp, observer=lambda t, r: reps.append(r)).call("ledger_get", {"ticket_id": "TK-777"})
     assert reps[0]["error"] == {"class": "Refused", "code": "not_found"} and "unwrapped" not in reps[0]
     assert_no_secret(reps)
     resp["error"]["code"] = "Bad Code For jane.doe@example.com"
     reps.clear()
     with pytest.raises(Refused):
-        pair(resp, observer=lambda t, r: reps.append(r)).call("helpdesk_get_ticket", {"ticket_id": "T"})
+        pair(resp, observer=lambda t, r: reps.append(r)).call("ledger_get", {"ticket_id": "T"})
     assert reps[0]["error"]["code"] == "<none>"
 
 
 def test_only_the_observed_tools_are_observed_and_a_failing_observer_is_harmless():
-    assert OBSERVED == {"helpdesk_get_ticket", "helpdesk_customer_returns", "payments_get_order", "payments_find_orders",
-                        "teamchat_get_approval", "teamchat_request_approval"}
+    assert TOOLS.observed == {"ledger_get", "ledger_list"}
     reps = []
     p = pair({"ok": True, "data": {"x": 1}}, observer=lambda t, r: reps.append(t))
-    p.call("payments_label", {"order_id": "A"}, key="k"); p.call("helpdesk_get_ticket", {"ticket_id": "T"}); p.call("payments_get_order", {"order_id": "A"})
-    assert reps == ["helpdesk_get_ticket", "payments_get_order"]
+    p.call("ledger_charge", {"order_id": "A"}, key="k"); p.call("ledger_get", {"ticket_id": "T"}); p.call("ledger_list", {"order_id": "A"})
+    assert reps == ["ledger_get", "ledger_list"]
     boom = pair({"ok": True, "data": {"x": 1}}, observer=lambda t, r: 1 / 0)
-    assert boom.call("helpdesk_get_ticket", {"ticket_id": "T"}) == {"x": 1}
+    assert boom.call("ledger_get", {"ticket_id": "T"}) == {"x": 1}
 
 
 def test_retries_and_idempotency_behaviour_are_unchanged_by_the_observer():
@@ -179,8 +179,8 @@ def test_retries_and_idempotency_behaviour_are_unchanged_by_the_observer():
         if n["c"] < 3:
             raise Unavailable("503")
         return {"ok": True, "data": {"x": 1}}
-    p = WorldPair("https://w", "F", "A", transport=transport, sleep=lambda s: None, observer=lambda t, r: reps.append(r))
-    assert p.call("helpdesk_get_ticket", {"ticket_id": "T"}) == {"x": 1} and n["c"] == 3 and len(reps) == 1      # recorded once, for the final answer
+    p = WorldPair("https://w", "F", "A", transport=transport, sleep=lambda s: None, tools=TOOLS, observer=lambda t, r: reps.append(r))
+    assert p.call("ledger_get", {"ticket_id": "T"}) == {"x": 1} and n["c"] == 3 and len(reps) == 1      # recorded once, for the final answer
 
 
 # ---- Core: dedupe, cap, the output-schema capture -------------------------------------------------------------------------
@@ -189,7 +189,7 @@ def observing_env(tmp_path, list_tools_result=None, response=None):
     calls = []
 
     def factory(w):
-        p = WorldPair("https://w", "F", "A", sleep=lambda s: None, observer=env.core._observe_world,
+        p = WorldPair("https://w", "F", "A", sleep=lambda s: None, tools=TOOLS, observer=env.core._observe_world,
                       transport=lambda token, tool, args: (calls.append(tool), list_tools_result if tool == "__list_tools__" else (response or TICKET))[1])
         return p
     env.core.world_factory = factory
@@ -213,50 +213,50 @@ def test_core_logs_each_distinct_structure_once_and_never_more_than_five_per_too
     env.wait("o1", "live")
     w = env.core.world("run1")
     for _ in range(3):
-        w.call("helpdesk_get_ticket", {"ticket_id": "TK-777"})
+        w.call("ledger_get", {"ticket_id": "TK-777"})
     assert len(env.store.diags("world.shape")) == 1
     for i in range(10):
-        env.core.world_factory = lambda wd, i=i: WorldPair("https://w", "F", "A", sleep=lambda s: None, observer=env.core._observe_world,
+        env.core.world_factory = lambda wd, i=i: WorldPair("https://w", "F", "A", sleep=lambda s: None, tools=TOOLS, observer=env.core._observe_world,
                                                             transport=lambda t, tool, a, i=i: {"ok": True, "data": {f"field{'x' * i}"[:1] + "_" + "a" * (i + 1): 1}})
-        env.core.world("run1").call("helpdesk_get_ticket", {"ticket_id": "T"})
+        env.core.world("run1").call("ledger_get", {"ticket_id": "T"})
     assert len(env.store.diags("world.shape")) == 5
     assert_no_secret(env.store.diags("world.shape"))
 
 
 def test_the_output_schema_is_recorded_when_the_server_provides_it_and_not_assumed_when_it_does_not(tmp_path):
     schema = {"type": "object", "properties": {"text": {"type": "string"}, "ticket": {"type": "object"}}}
-    env, calls = observing_env(tmp_path, list_tools_result={"tools": {"helpdesk_get_ticket": {}, "payments_get_order": {}, "payments_refund": {}},
-                                                            "output_schemas": {"helpdesk_get_ticket": schema, "payments_get_order": {"type": "object"}, "payments_refund": {"type": "object"}}})
+    env, calls = observing_env(tmp_path, list_tools_result={"tools": {"ledger_get": {}, "ledger_list": {}, "ledger_charge": {}},
+                                                            "output_schemas": {"ledger_get": schema, "ledger_list": {"type": "object"}, "ledger_charge": {"type": "object"}}})
     env.order("o1", "run1"); env.wait("o1", "live")
-    env.core.world("run1").call("helpdesk_get_ticket", {"ticket_id": "T"})
+    env.core.world("run1").call("ledger_get", {"ticket_id": "T"})
     d = wait_for(lambda: env.store.diags("world.output_schemas"))
-    assert d and d[0]["provided_for"] == ["helpdesk_get_ticket", "payments_get_order", "payments_refund"] and d[0]["tools_listed"] == 3
-    assert json.loads(d[0]["observed"]["helpdesk_get_ticket"]) == schema and "payments_get_order" in d[0]["observed"]
-    assert "payments_refund" not in d[0]["observed"]                                  # only the observed tools' schemas are stored
+    assert d and d[0]["provided_for"] == ["ledger_charge", "ledger_get", "ledger_list"] and d[0]["tools_listed"] == 3
+    assert json.loads(d[0]["observed"]["ledger_get"]) == schema and "ledger_list" in d[0]["observed"]
+    assert "ledger_charge" not in d[0]["observed"]                                  # only the observed tools' schemas are stored
     assert calls.count("__list_tools__") == 1                                                    # once per process, however many reads follow
-    env.core.world("run1").call("helpdesk_get_ticket", {"ticket_id": "T"})
+    env.core.world("run1").call("ledger_get", {"ticket_id": "T"})
     assert calls.count("__list_tools__") == 1
 
     (tmp_path / "b").mkdir()
-    env2, _ = observing_env(tmp_path / "b", list_tools_result={"tools": {"helpdesk_get_ticket": {}}})                 # a server without output schemas
+    env2, _ = observing_env(tmp_path / "b", list_tools_result={"tools": {"ledger_get": {}}})                 # a server without output schemas
     env2.order("o1", "run1"); env2.wait("o1", "live")
-    env2.core.world("run1").call("helpdesk_get_ticket", {"ticket_id": "T"})
+    env2.core.world("run1").call("ledger_get", {"ticket_id": "T"})
     d2 = wait_for(lambda: env2.store.diags("world.output_schemas"))
     assert d2[0]["provided_for"] == [] and d2[0]["observed"] == {}
 
 
 def test_a_failing_tool_listing_is_recorded_as_an_error_class_only(tmp_path):
     env, _ = observing_env(tmp_path)
-    env.core.world_factory = lambda w: WorldPair("https://w", "F", "A", sleep=lambda s: None, observer=env.core._observe_world,
+    env.core.world_factory = lambda w: WorldPair("https://w", "F", "A", sleep=lambda s: None, tools=TOOLS, observer=env.core._observe_world,
                                                  transport=lambda t, tool, a: (_ for _ in ()).throw(Refused("secret jane.doe@example.com")) if tool == "__list_tools__"
                                                  else {"ok": True, "data": {"x": 1}})
     env.order("o1", "run1"); env.wait("o1", "live")
-    env.core.world("run1").call("helpdesk_get_ticket", {"ticket_id": "T"})
+    env.core.world("run1").call("ledger_get", {"ticket_id": "T"})
     d = wait_for(lambda: env.store.diags("world.output_schemas"))
     assert d == [{"error": "Refused"}] and "jane" not in dumped(d)
 
 
-def test_ticket_processing_is_identical_with_and_without_the_observer(tmp_path):
+def test_delivery_processing_is_identical_with_and_without_the_observer(tmp_path):
     """A delivery handled through an observing WorldPair gives the same result and the same world effects as through a plain one."""
     from tests.fakes import FakeWorld
     results = []
@@ -265,11 +265,11 @@ def test_ticket_processing_is_identical_with_and_without_the_observer(tmp_path):
         (tmp_path / str(observed)).mkdir()
         env = Env(tmp_path / str(observed), fw=fw)
         if observed:
-            env.core.world_factory = lambda w, fw=fw: WorldPair("https://w", "F", "A", transport=fw.transport, sleep=lambda s: None,
+            env.core.world_factory = lambda w, fw=fw: WorldPair("https://w", "F", "A", transport=fw.transport, sleep=lambda s: None, tools=TOOLS,
                                                                 observer=env.core._observe_world)
         env.live()
-        r = env.core.deliver({"request_id": "T1", "kind": "ticket.created", "product_id": "P-run1", "virtual_now": "2025-12-14T10:00:00Z",
-                              "payload": {"ticket_id": "T1", "order_id": "A-1001"}})
+        r = env.core.deliver({"request_id": "T1", "kind": "work.created", "product_id": "P-run1", "virtual_now": "2025-12-14T10:00:00Z",
+                              "payload": {"account": "acct1"}})
         results.append((r, [(c[1], json.dumps(c[2], sort_keys=True, default=str)) for c in fw.calls if c[1] != "__list_tools__"]))      # the one-off tool listing is the schema capture
     assert results[0] == results[1]
     assert env.store.diags("world.shape")                                                       # and the observed run did record the shape

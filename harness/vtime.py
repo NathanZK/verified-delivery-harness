@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import os
-from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 
 def parse_virtual(v) -> datetime:
@@ -28,20 +28,13 @@ def to_date(dt: datetime) -> date:
     return dt.date()
 
 
-# The Halden Trail shift runs on US Eastern time (brief: "Monday 14 December 08:00 to Tuesday 15 December 20:00 US Eastern") and the
-# world's `delivered_on` is "the local delivery date, day 0". virtual_now is an instant (UTC, offset or Z); day counts therefore use the
-# LOCAL calendar date of that instant. [Assumed: the scenario's local zone is America/New_York; override with HALDEN_TZ.]
-DEFAULT_TZ = "America/New_York"
+# A scenario's dates are LOCAL dates of its own zone, while virtual_now is an instant (UTC, offset or Z). Date rules should use local_date().
+# The zone is client knowledge: set SCENARIO_TZ (an IANA name, e.g. America/New_York). Default UTC.
+DEFAULT_TZ = "UTC"
 
 
 def scenario_tz():
-    name = os.environ.get("HALDEN_TZ", DEFAULT_TZ)
-    try:
-        return ZoneInfo(name)
-    except ZoneInfoNotFoundError:
-        if name == DEFAULT_TZ:
-            return timezone(timedelta(hours=-5))      # shortcut: EST, correct for the Dec-Jan scenario; upgrade if tzdata is missing
-        raise
+    return ZoneInfo(os.environ.get("SCENARIO_TZ", DEFAULT_TZ))
 
 
 def local_date(v) -> date:
@@ -50,11 +43,3 @@ def local_date(v) -> date:
     if isinstance(v, str) and len(s) == 10 and s[4] == "-" and s[7] == "-":
         return date.fromisoformat(s)
     return parse_virtual(v).astimezone(scenario_tz()).date()
-
-
-def delivered_date(v) -> date:
-    """`delivered_on` is already a local date; a full timestamp is converted to the local date."""
-    s = str(v).strip()
-    if len(s) == 10 and s[4] == "-" and s[7] == "-":
-        return date.fromisoformat(s)
-    return local_date(v)
