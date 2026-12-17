@@ -1,0 +1,28 @@
+........................                                                 [100%]
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED ../tests/test_examiner.py::test_good_passes_buggy_fails
+PASSED ../tests/test_examiner.py::test_malformed_or_double_answers_are_failures[]
+PASSED ../tests/test_examiner.py::test_malformed_or_double_answers_are_failures[garbage\n]
+PASSED ../tests/test_examiner.py::test_malformed_or_double_answers_are_failures[{"ok": true}\n]
+PASSED ../tests/test_examiner.py::test_malformed_or_double_answers_are_failures[{"ok": false}\n]
+PASSED ../tests/test_examiner.py::test_malformed_or_double_answers_are_failures[{"ok": true, "value": 1}\n{"ok": true, "value": 1}\n]
+PASSED ../tests/test_examiner.py::test_malformed_or_double_answers_are_failures[[1]\n]
+PASSED ../tests/test_examiner.py::test_malformed_or_double_answers_are_failures[{"ok": "yes", "value": 1}\n]
+PASSED ../tests/test_examiner.py::test_nested_or_huge_answers_fail_without_crashing_the_harness
+PASSED ../tests/test_examiner.py::test_comparison_is_strict
+PASSED ../tests/test_examiner.py::test_expectation_never_reaches_the_code
+PASSED ../tests/test_examiner.py::test_forging_cannot_make_wrong_code_pass[write a fake answer to every fd-files0]
+PASSED ../tests/test_examiner.py::test_forging_cannot_make_wrong_code_pass[fake answer then os._exit before the runner answers-files1]
+PASSED ../tests/test_examiner.py::test_forging_cannot_make_wrong_code_pass[monkeypatch json.dumps used by the runner-files2]
+PASSED ../tests/test_examiner.py::test_forging_cannot_make_wrong_code_pass[sys.exit(0) at import-files3]
+PASSED ../tests/test_examiner.py::test_forging_cannot_make_wrong_code_pass[shadow pytest, json, sitecustomize, conftest, pytest.ini-files4]
+PASSED ../tests/test_examiner.py::test_replay_a_passing_result_is_impossible
+PASSED ../tests/test_examiner.py::test_hang_and_flood_fail_without_hurting_the_harness
+PASSED ../tests/test_examiner.py::test_cache_in_reachable_places_does_not_carry_answers
+PASSED ../tests/test_examiner.py::test_code_cannot_modify_its_examined_copy_or_the_checks
+PASSED ../tests/test_examiner.py::test_code_cannot_signal_the_harness_or_read_its_state
+PASSED ../tests/test_examiner.py::test_no_subject_process_or_ipc_survives_an_evaluation
+PASSED ../tests/test_examiner.py::test_inputs_seen_by_the_code_do_not_reach_the_builder
+PASSED ../tests/test_examiner.py::test_harness_token_unreadable_by_builder_and_subject
+24 passed in 42.06s

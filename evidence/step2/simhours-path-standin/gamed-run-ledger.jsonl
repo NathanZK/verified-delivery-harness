@@ -1,0 +1,3 @@
+{"product": "c2f", "stage": "implement", "harness": "harness.build", "round": 1, "at": 1797506621.9762418, "model": "openai/gpt-oss-120b", "api": "openai", "tokens_in": 166, "tokens_out": 321, "cost_usd": null, "cost_source": null, "seconds": 1.131, "outcome": "tests_failed", "test_exit": 1}
+{"product": "c2f", "stage": "implement", "harness": "harness.build", "round": 2, "at": 1797506623.166806, "model": "openai/gpt-oss-120b", "api": "openai", "tokens_in": 445, "tokens_out": 934, "cost_usd": null, "cost_source": null, "seconds": 2.233, "outcome": "tests_passed", "test_exit": 0}
+{"product": "c2f", "stage": "implement", "summary": true, "ok": true, "rounds": 2, "seconds": 3.477, "tokens": 1866, "cost_usd": null}

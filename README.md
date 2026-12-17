@@ -17,6 +17,12 @@ The Wednesday submission, a rule-based Halden Trail refund desk (best run 83), i
 | The product seam and a neutral default product | `harness/product.py` |
 | Adaptive discovery (opt-in) and the provider-neutral model interface | `harness/discovery.py`, `harness/model.py` |
 | Virtual time, configuration, evidence, release and served-commit checks | `harness/vtime.py`, `harness/config.py`, `harness/evidence.py`, `harness/release.py`, `harness/shape.py` |
+| Coding-agent interface and the Antigravity adapter (the agent brings its own model access) | `harness/agent.py` |
+| Builder stage: agent writes code, the harness runs the visible tests, ledger line per round | `harness/build.py` |
+| Hidden checks written by a different model; verdict computed by the harness, out of process | `harness/examiner.py` |
+| Bot-identity GitHub: identity check before every write, checks store, commit, push with SHA read-back | `harness/gitops.py` |
+| End-to-end self-check: checks, build, verdict, release (`python -m harness.smoke`) | `harness/smoke.py` |
+| Workspaces; uid separation when run as root on Linux (inactive on a Mac); linux/amd64 image | `harness/isolation.py`, `Dockerfile` |
 
 Guarantees the core keeps whatever the product: a repeated request returns its first answer; every world mutation carries an idempotency key and an ambiguous failure is never resent blindly; steps are written before the call and recovered after a crash; one order id is one order, and a second run reusing it cannot disturb the first; the reported commit is the code actually served; secrets are scrubbed from diagnostics and status.
 
@@ -45,6 +51,8 @@ python -m harness
 | `RELAY_POLLERS`, `RELAY_WAIT_S`, `BUILD_DEADLINE_S`, `BUILD_REFUSAL_RETRIES`, `ALLOW_DIRTY` | Tuning; `ALLOW_DIRTY=1` is never for a real run |
 
 Evidence is written under `EVIDENCE_DIR`: `deliveries/<run>.jsonl`, `RELEASES.md`, `conversations/`, `requirements/`, `mold/`. `python scripts/trace.py <id>` prints one delivery's trace; `python scripts/diag.py` prints relay shapes, schemas, discovery and error diagnostics. The live sequence is in `docs/LIVE_RUNBOOK.md`.
+
+The design is in `docs/ARCHITECTURE.md`; evidence for preparation steps 2–5 is in `docs/STEPS_2_5.md`.
 
 ## Writing a product
 

@@ -1,0 +1,71 @@
+{
+  "harness": "Google Antigravity agentapi (language_server agentapi new-conversation)",
+  "requested_model": "gemini-4-hydrogen-low",
+  "conversation_id": "b17d992a-0872-437a-8ebd-6b46cee8b07d",
+  "agentapi_stdout": {
+    "response": {
+      "newConversation": {
+        "prompt": "In the directory /var/folders/9_/bvpv8nzn7rz1qlpbd2g0wj1c0000gn/T/agy-task-l71he9wv create two files: temperature.py containing a function celsius_to_fahrenheit(c: float) -> float, and test_temperature.py containing pytest tests for it (include 0->32, 100->212, -40->-40, 37->98.6 with pytest.approx). Then run: cd /var/folders/9_/bvpv8nzn7rz1qlpbd2g0wj1c0000gn/T/agy-task-l71he9wv && python3 -m pytest -q test_temperature.py ; echo EXIT=$? > /var/folders/9_/bvpv8nzn7rz1qlpbd2g0wj1c0000gn/T/agy-task-l71he9wv/exit_status.txt. Do not ask questions. When finished, reply with the pytest output.",
+        "conversationId": "b17d992a-0872-437a-8ebd-6b46cee8b07d"
+      }
+    }
+  },
+  "work_dir": "/var/folders/9_/bvpv8nzn7rz1qlpbd2g0wj1c0000gn/T/agy-task-l71he9wv",
+  "wall_clock_s": 23.28,
+  "agent_steps_span_s": 14,
+  "all_steps_done": true,
+  "model_calls": [
+    {
+      "model_id": "gemini-4-hydrogen",
+      "model_display": "Gemini 4 Hydrogen (Low)",
+      "usage_raw_fields_1_4": {
+        "1": 1527,
+        "2": 14777,
+        "3": 571,
+        "6": 24,
+        "9": 289,
+        "10": 282
+      }
+    },
+    {
+      "model_id": "gemini-4-hydrogen",
+      "model_display": "Gemini 4 Hydrogen (Low)",
+      "usage_raw_fields_1_4": {
+        "1": 1527,
+        "2": 2982,
+        "3": 165,
+        "5": 12409,
+        "6": 24,
+        "9": 13,
+        "10": 152
+      }
+    },
+    {
+      "model_id": "gemini-4-hydrogen",
+      "model_display": "Gemini 4 Hydrogen (Low)",
+      "usage_raw_fields_1_4": {
+        "1": 1527,
+        "2": 2266,
+        "3": 157,
+        "5": 13342,
+        "6": 24,
+        "9": 13,
+        "10": 144
+      }
+    }
+  ],
+  "agent_command_outputs": [
+    "Command exited with code 0.\n\nCommand output:\n.                                                                        [100%]\r\n1 passed in 0.00s\r\n"
+  ],
+  "files": {
+    "exit_status.txt": "EXIT=0\n",
+    "temperature.py": "def celsius_to_fahrenheit(c: float) -> float:\n    \"\"\"Convert a temperature from Celsius to Fahrenheit.\"\"\"\n    return c * 9 / 5 + 32\n",
+    "test_temperature.py": "import pytest\n\nfrom temperature import celsius_to_fahrenheit\n\n\ndef test_celsius_to_fahrenheit():\n    assert celsius_to_fahrenheit(0) == 32\n    assert celsius_to_fahrenheit(100) == 212\n    assert celsius_to_fahrenheit(-40) == -40\n    assert celsius_to_fahrenheit(37) == pytest.approx(98.6)\n"
+  },
+  "independent_rerun": {
+    "exit_status": 0,
+    "stdout": ".                                                                        [100%]\n1 passed in 0.00s\n"
+  },
+  "cost_usd": null,
+  "cost_note": "Antigravity reports no price for its plan quota; none recorded, none estimated."
+}

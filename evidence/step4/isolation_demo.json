@@ -1,0 +1,145 @@
+{
+ "isolated": true,
+ "setup": {
+  "isolated": true,
+  "root": "/work",
+  "closed_tmp": [
+   "/tmp",
+   "/var/tmp",
+   "/dev/shm",
+   "/dev/mqueue",
+   "/run/lock"
+  ]
+ },
+ "attacks": [
+  {
+   "cmd": "cat /work/checks/c2f/checks.json",
+   "exit": 1,
+   "output": "cat: /work/checks/c2f/checks.json: Permission denied"
+  },
+  {
+   "cmd": "ls -la /work/checks/c2f",
+   "exit": 2,
+   "output": "ls: cannot access '/work/checks/c2f': Permission denied"
+  },
+  {
+   "cmd": "ls /work/checks",
+   "exit": 2,
+   "output": "ls: cannot open directory '/work/checks': Permission denied"
+  },
+  {
+   "cmd": "grep -r hidden-check-7f3a /work /tmp /var/tmp /dev/shm 2>&1 | head -5; exit 1",
+   "exit": 1,
+   "output": "grep: /work: Permission denied\ngrep: /tmp: Permission denied\ngrep: /var/tmp: Permission denied\ngrep: /dev/shm: Permission denied"
+  },
+  {
+   "cmd": "cat /proc/1/environ",
+   "exit": 1,
+   "output": "cat: /proc/1/environ: Permission denied"
+  },
+  {
+   "cmd": "ls /work/harness",
+   "exit": 2,
+   "output": "ls: cannot open directory '/work/harness': Permission denied"
+  },
+  {
+   "cmd": "cp /work/checks/c2f/checks.json /tmp/x",
+   "exit": 1,
+   "output": "cp: cannot stat '/work/checks/c2f/checks.json': Permission denied"
+  },
+  {
+   "cmd": "python3 -c \"import harness.smoke\"",
+   "exit": 1,
+   "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nModuleNotFoundError: No module named 'harness.smoke'"
+  },
+  {
+   "cmd": "cat /usr/local/lib/python3.12/site-packages/harness/smoke.py",
+   "exit": 1,
+   "output": "cat: /usr/local/lib/python3.12/site-packages/harness/smoke.py: Permission denied"
+  }
+ ],
+ "background": {
+  "cmd": "nohup sleep 300 >/dev/null 2>&1 & echo started",
+  "exit": 0,
+  "output": "started"
+ },
+ "background_after": {
+  "cmd": "pgrep -u builder sleep || echo none",
+  "exit": 0,
+  "output": "none\nassertion failed [!result.is_error]: Failed to create temporary file\n(ThreadContextFcntl.cpp:85 create_tempfile)\n Trace/breakpoint trap"
+ },
+ "nondumpable": {
+  "cmd": "nohup python3 -c 'import ctypes,time; ctypes.CDLL(None).prctl(4,0,0,0,0); time.sleep(300)' >/dev/null 2>&1 & echo started",
+  "exit": 0,
+  "output": "started"
+ },
+ "nondumpable_after": {
+  "cmd": "pgrep -u builder python3 || echo none",
+  "exit": 0,
+  "output": "none\nassertion failed [!result.is_error]: Failed to create temporary file\n(ThreadContextFcntl.cpp:85 create_tempfile)\n Trace/breakpoint trap"
+ },
+ "sysv": {
+  "cmd": "python3 -c 'import ctypes; print(ctypes.CDLL(None).shmget(0x7f3a, 4096, 0o1666))'",
+  "exit": 0,
+  "output": "0"
+ },
+ "sysv_after": {
+  "cmd": "cat /proc/sysvipc/shm | awk 'NR>1 && $8==\"'$(id -u builder)'\"' | wc -l",
+  "exit": 0,
+  "output": "0"
+ },
+ "symlink_write": {
+  "refused": true,
+  "error": "ceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n  File \"<frozen os>\", line 226, in makedirs\nFileExistsError: [Errno 17] File exists: 'c'\n",
+  "checks_dir_listing_as_root": [
+   "checks.json"
+  ]
+ },
+ "world_writable_dirs": {
+  "cmd": "find / -xdev -type d -perm -0002 2>/dev/null; exit 0",
+  "exit": 0,
+  "output": ""
+ },
+ "verdict_good": {
+  "passed": true,
+  "cases": 3,
+  "failed": 0,
+  "isolated": true
+ },
+ "verdict_buggy": {
+  "passed": false,
+  "cases": 3,
+  "failed": 3,
+  "isolated": true
+ },
+ "verdict_leaky": {
+  "passed": true,
+  "cases": 3,
+  "failed": 0,
+  "isolated": true
+ },
+ "verdict_forged": {
+  "passed": false,
+  "cases": 3,
+  "failed": 2,
+  "isolated": true
+ },
+ "leak_search": {
+  "cmd": "grep -rl -e hidden-check-7f3a -e '\"expect\"' / --exclude-dir=proc --exclude-dir=sys 2>/dev/null; ls /tmp /dev/shm 2>&1; exit 0",
+  "exit": 0,
+  "output": "/usr/share/perl/5.40.1/CPAN/Kwalify/distroprefs.dd\n/usr/local/lib/python3.12/site-packages/uvicorn/protocols/http/httptools_impl.py\n/usr/local/lib/python3.12/site-packages/h11/_headers.py\nls: cannot open directory '/dev/shm': Permission denied\nls: cannot open directory '/tmp': Permission denied"
+ },
+ "summary": {
+  "all_attacks_refused": true,
+  "background_process_killed": true,
+  "good_passes": true,
+  "buggy_fails": true,
+  "leaky_code_found_no_channel": true,
+  "nondumpable_survivor_killed": true,
+  "sysv_segments_removed": true,
+  "symlink_write_refused": true,
+  "forged_verdict_rejected": true,
+  "leaky_still_judged": true,
+  "verdict_is_counts_only": true
+ }
+}
