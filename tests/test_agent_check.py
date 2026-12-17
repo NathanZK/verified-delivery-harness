@@ -187,3 +187,26 @@ def test_a_harness_secret_in_the_child_environment_fails_the_access_check(tmp_pa
         return make
     agent_check.main(["smoke", "--agent", "claude-code", "--model", "haiku", "--out", str(tmp_path)], factory_for=leaky)
     assert json.load(open(next(tmp_path.glob("*.json"))))["checks"]["access"] is False
+
+
+def test_bridge_capability_check_reports_each_thing_the_bridge_relies_on(tmp_path):
+    from harness.bridge import BridgeAgent, BridgeConfig
+    from harness import bridge_spool as bs
+    from tests.bridge_support import FakeApp, FakeOrchestrator
+    t = [1_800_000_000.0]
+    app = FakeApp(tmp_path, lambda: t[0])
+    cfg = BridgeConfig(spool=str(tmp_path / "spool"), projects_dir=app.projects, sessions_dir=app.sessions, settle_s=1, poll_s=1)
+    spool = bs.Spool(cfg.spool, clock=lambda: t[0])
+    def behaviour(order, sid):
+        open(os.path.join(order["cwd"], "smoke.txt"), "w").write(agent_check.SMOKE_TEXT)
+        app.finish(sid, marker_dir=order["cwd"])
+    orch = FakeOrchestrator(spool, app, "builder", "local_o", behaviour)
+    def sleep(s):
+        t[0] += s; orch.step()
+    agent = BridgeAgent("haiku", config=cfg, clock=lambda: t[0], sleep=sleep, verifier=lambda *a: [])
+    res = agent_check.bridge(agent, agent_check._bridge_ctx_factory(lambda: t[0]))
+    assert res["ok"] and all(res["checks"].values()) and res["actual_models"] == ["claude-haiku-5-5"] and res["checks"]["tokens_present"]
+    lost = BridgeAgent("haiku", config=BridgeConfig(spool=str(tmp_path / "s2"), projects_dir=app.projects, sessions_dir=app.sessions, start_grace_s=5, poll_s=1), clock=lambda: t[0],
+                       sleep=lambda s: t.__setitem__(0, t[0] + s), verifier=lambda *a: [])
+    res2 = agent_check.bridge(lost, agent_check._bridge_ctx_factory(lambda: t[0]))
+    assert res2["ok"] is False and "orchestrator_lost" in res2["error"] and not any(res2["checks"].values())      # no orchestrator running: nothing is reported as verified

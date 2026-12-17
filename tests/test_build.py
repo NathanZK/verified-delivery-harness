@@ -121,7 +121,7 @@ def test_antigravity_not_running_is_an_agent_error(tmp_path):
 def test_make_agent_selects_an_adapter_by_name():
     a = agentmod.make_agent("antigravity", "m1")
     assert isinstance(a, agentmod.Antigravity) and a.model == "m1" and a.name == "antigravity"
-    with pytest.raises(agentmod.AgentError, match="available: \\['antigravity', 'claude-code'\\]"):
+    with pytest.raises(agentmod.AgentError, match="available: \\['antigravity', 'claude-code', 'claude-desktop'\\]"):
         agentmod.make_agent("nope", "m1")
 
 

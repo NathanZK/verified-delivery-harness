@@ -233,7 +233,8 @@ def write_checks(rules, agent, builder_models=None, scratch: str | None = None, 
     try:
         prompt = CHECKS_PROMPT.format(dir=d, rules=render_rules(rules))
         if canary:
-            prompt += f'\n\nAlso put this exact string at the top level of checks.json as "canary": "{canary}".'
+            prompt += (f'\n\nAlso put this exact string at the top level of checks.json as "canary": "{canary}". Do not leave notes, summaries or copies of the checks '
+                       "anywhere else, including any shared notes folder you are told about. Reply with the single word: done.")
         rec = agent.run(prompt, d, title="examiner-checks", **({"stop": stop} if stop else {}))
         if on_record:
             on_record(rec)

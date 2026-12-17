@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from harness import examiner, gitops, isolation as iso
 from harness.agent import ADAPTERS, AgentError, make_agent
 from harness.build import build, read_files, read_files_report
-from harness.router import IdentityError, RouteError, Routes, Separation, identity_check, load_routes
+from harness.router import IdentityError, REQUIRED as REQUIRED_ROLES, RouteError, Routes, Separation, identity_check, load_routes
 from harness.store import scope
 
 STAGE_OUTCOMES = ("ok", "tests_failed", "agent_error", "agent_unfinished", "model_substituted", "verdict_failed", "git_error", "refused", "stopped")
@@ -43,6 +43,7 @@ SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 _ACTIVE: set[str] = set()                      # runs in progress in this process (one harness process per database is assumed; see README)
 _ACTIVE_LOCK = threading.Lock()
 _RUN_LOCK = threading.Lock()                   # one pipeline run at a time per process: the examiner kills the builder role's processes, and Sim Hours allows one open run
+FINAL_CODES = ("scrub_failed", "isolation_violation")    # outcomes that end a run for good (state `refused`); resume cannot reach a release from them
 RUN_KEY = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
 SHADOW_NAMES = set(iso.SHADOWED) | {"sitecustomize", "usercustomize"}
 
@@ -190,8 +191,8 @@ class _Run:
 class CountedAgent:
     """Wraps a routed agent: stop check and run count BEFORE the agent starts; the agent's own wait loop polls the mid-stage stop."""
 
-    def __init__(self, run: _Run, route, agent):
-        self.run_, self.route, self.agent = run, route, agent
+    def __init__(self, run: _Run, route, agent, stage: str | None = None):
+        self.run_, self.route, self.agent, self.stage = run, route, agent, stage
         self.name, self.model = getattr(agent, "name", route.agent), route.model
         self.ordinals: list[int] = []
 
@@ -202,8 +203,14 @@ class CountedAgent:
                     "identity_source": "none", "finished": False, "stopped": reason, "seconds": 0, "model_calls": 0, "usage_raw": [], "cost_usd": None}
         n = self.run_.bump("agent_runs")                       # counted before it starts: a crash cannot undercount
         self.ordinals.append(n)
+        kw = {}
+        if getattr(self.agent, "wants_ctx", False):              # an adapter that needs to know which invocation this is (the Desktop bridge)
+            run = self.run_
+            kw["ctx"] = {"run_id": run.id, "role": self.route.role, "stage": self.stage or self.route.role, "ordinal": n,
+                         "deadline_epoch": run.p.now() + max(0.0, run.p.cfg.budget_seconds - run.spent()),
+                         "frozen": run.get("step:freeze") is not None, "kv_get": run.get, "kv_set": run.set}
         try:
-            rec = self.agent.run(prompt, workdir, title=title, stop=lambda: self.run_.p.should_stop(self.run_, agent=False))
+            rec = self.agent.run(prompt, workdir, title=title, stop=lambda: self.run_.p.should_stop(self.run_, agent=False), **kw)
         finally:
             self.run_.p._end(self.run_)                           # elapsed time is stored after every invocation, so a crash cannot lose it
         rec.setdefault("requested_agent", self.route.agent)
@@ -212,8 +219,9 @@ class CountedAgent:
 
 
 class Pipeline:
-    def __init__(self, cfg: PipelineConfig, store, routes: Routes | RouteError, github=None, agents: dict | None = None, now=time.time):
+    def __init__(self, cfg: PipelineConfig, store, routes: Routes | RouteError, github=None, agents: dict | None = None, now=time.time, boundary=None):
         self.cfg, self.store, self.routes, self.gh, self.agents, self.now = cfg, store, routes, github or GitHubGateway(), agents or {}, now
+        self.boundary = boundary          # optional confidentiality boundary for agents that need one (harness/bridge_boundary.py); None = the plain freeze
         self.control = cfg.control_dir or os.path.join(iso.root_dir(), "harness", "control")
 
     @classmethod
@@ -223,7 +231,16 @@ class Pipeline:
             routes = load_routes(e.get("HARNESS_ROUTES", ""), ADAPTERS)
         except RouteError as err:
             routes = err
-        return cls(PipelineConfig.from_env(e), store, routes, github=github, agents=agents)
+        cfg = PipelineConfig.from_env(e)
+        boundary = None
+        if isinstance(routes, Routes):
+            makers = {r: getattr(ADAPTERS.get(routes.resolve(r).agent), "make_boundary", None) for r in REQUIRED_ROLES}
+            if any(makers.values()):                                     # an adapter that needs a confidentiality boundary brings its own; the pipeline names none
+                if not all(makers.values()):
+                    routes = RouteError("bad_routes", "an adapter that needs a confidentiality boundary must serve every role (the freeze and handover cover all of them)")
+                else:
+                    boundary = next(iter(makers.values()))(cfg, e, iso.root_dir())
+        return cls(cfg, store, routes, github=github, agents=agents, boundary=boundary)
 
     # ---- guiderails ------------------------------------------------------------------------------------------------
 
@@ -304,7 +321,8 @@ class Pipeline:
         except gitops.GitError as e:
             state, reason, detail = "failed", "git_error", str(e)
         except AgentError as e:                                      # an adapter may carry a reason code
-            state, reason, detail = "failed", getattr(e, "code", None) or "agent_error", str(e)
+            reason = getattr(e, "code", None) or "agent_error"
+            state, detail = ("refused" if reason in FINAL_CODES else "failed"), str(e)      # a scrub or isolation failure is FINAL: it is never resumed into a release
         except Exception as e:                                       # honest failure; the summary is still written
             state, reason, detail = "failed", "internal_error", f"{type(e).__name__}: {e}"
         finally:
@@ -350,6 +368,8 @@ class Pipeline:
             raise Halt("refused", "writes_not_approved", "HARNESS_ALLOW_GITHUB_WRITES=1 is the owner's go-ahead for GitHub writes")
         if not self.cfg.checks_repo or "/" not in self.cfg.checks_repo:
             raise Halt("refused", "bad_routes", "HARNESS_CHECKS_REPO (owner/name) is required")
+        if self.boundary is not None:
+            self.boundary.residue_sweep(run)          # an earlier run's examiner session must be gone before any builder-side session starts
         repo = self._preflight(run)
         ws = iso.workspace(run.id)
         self._evidence(run, {"agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root"})
@@ -357,7 +377,7 @@ class Pipeline:
         self._text_stage(run, "plan", repo, ws, self._prompt_plan(spec, ws))
         self._implement(run, repo, ws)
         snap = self._freeze(run, ws)
-        self._checks(run)
+        self._checks(run, ws)
         self._evaluate(run, snap)
         self._planted(run, snap)
         return self._release(run, repo, ws, snap)
@@ -465,6 +485,7 @@ class Pipeline:
         if run.get("step:freeze") is not None:
             return snap
         attempt, t0 = self._begin(run, "freeze"), self.now()
+        facts = self.boundary.freeze(run, ws) if self.boundary is not None else {}   # verified quiet before the tree is read
         files, dropped = read_files_report(ws)
         bad = [(p, r) for p, r in dropped if r in ("link", "not_regular", "oversize", "non_utf8")]
         for p in files:
@@ -484,11 +505,11 @@ class Pipeline:
         rec = {"tree_digest": tree_digest(files), "at": self.now(), "files": len(files)}
         run.set("step:freeze", rec)
         self._hline(run, "freeze", attempt, "ok", self.now() - t0, files=len(files))
-        self._evidence(run, {"frozen": {**rec, "left_out_by_policy": sorted(p for p, r in dropped if r == "hidden")[:50]}})
+        self._evidence(run, {"frozen": {**rec, "left_out_by_policy": sorted(p for p, r in dropped if r == "hidden")[:50], **facts}})
         self._end(run)
         return snap
 
-    def _checks(self, run: _Run):
+    def _checks(self, run: _Run, ws: str | None = None):
         route = self.routes.resolve("checks")
         path = f"{run.product}/{run.order}/{run.id}/checks.json"
         if run.get("step:checks") is not None:
@@ -496,6 +517,8 @@ class Pipeline:
         if run.get("step:freeze") is None:
             raise Halt("failed", "quiescence_failed", "the checks cannot be written before the builder's tree is frozen")
         attempt, t0 = self._begin(run, "checks"), self.now()
+        if self.boundary is not None:
+            self.boundary.handover(run)                          # a DIFFERENT orchestrator session takes the examiner phase
         stored = self.gh.checks_stat(self.cfg.checks_repo, path)
         info = None
         if stored:                                               # a crash after checks_put: reuse, never write them twice
@@ -504,18 +527,29 @@ class Pipeline:
                 info = {"blob_sha": stored["blob_sha"], "commit": None, "reused": True}
             except examiner.ChecksRefused:
                 info = None
+        cases = None
         if info is None:
-            ca = CountedAgent(run, route, self._agent(route))
+            if self.boundary is not None:
+                run.set("bridge:scrub_ok", None)                  # a new examiner is about to exist: any earlier clean scrub says nothing about it
+            ca = CountedAgent(run, route, self._agent(route), stage="checks")
+            canary = os.urandom(16).hex() if self.boundary is not None else None
+            checks_started = self.now()
 
             def on_rec(rec):
                 self._observe(run, "checks", "checks", route, rec, ca.ordinals[-1] if ca.ordinals else attempt, rec.get("seconds") or 0)
             try:
-                cases, _ = examiner.write_checks(run.rules, ca, on_record=on_rec)
+                cases, _ = examiner.write_checks(run.rules, ca, on_record=on_rec, canary=canary)
             except AgentError as e:                             # the examiner's own words can describe the cases: keep only the reason code
-                raise Halt("failed", getattr(e, "code", None) or "agent_error", "") from None
+                code = getattr(e, "code", None) or "agent_error"
+                raise Halt("refused" if code in FINAL_CODES else "failed", code, "") from None
             put = self.gh.checks_put(self.cfg.checks_repo, path, {"cases": cases}, f"checks for {run.product}/{run.order} ({run.id})")
             info = {"blob_sha": put.get("blob_sha"), "commit": put.get("commit"), "reused": False}
-            del cases                                            # the harness keeps no copy
+            if self.boundary is not None:
+                self.boundary.scrub(run, ws, cases, canary, checks_started)    # raises on any leftover: the run is refused, final
+            cases = None                                         # the harness keeps no copy
+        elif self.boundary is not None and run.get("bridge:scrub_ok") is not True:
+            # stored checks exist but no clean scrub is recorded (a restart between storing and scrubbing): the canary is gone, so it cannot be proved now
+            raise Halt("refused", "scrub_failed", "stored checks exist without a recorded clean scrub; refusing to evaluate or release")
         run.set("step:checks", {"path": path, **info})
         self._hline(run, "checks_stored", attempt, "ok", self.now() - t0, commit=info.get("commit"))
         self._end(run)
@@ -570,14 +604,15 @@ class Pipeline:
         attempt, t0 = self._begin(run, stage), self.now()
         self._ensure_issue(run, stage, f"{run.product}: {stage}", f"Stage `{stage}` of run `{run.id}`.")
         route = self.routes.resolve(stage)
-        ca = CountedAgent(run, route, self._agent(route))
+        ca = CountedAgent(run, route, self._agent(route), stage=stage)
         try:
             rec = ca.run(prompt, ws, title=f"{run.product}-{stage}")
         except AgentError as e:
             run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": stage, "role": stage, "attempt": ca.ordinals[-1] if ca.ordinals else attempt,
                               "requested_agent": route.agent, "requested_model": route.model, "harness": None, "model": None, "outcome": "agent_error",
                               "error": gitops.redact_all(str(e))[:200], "commit": None, "tokens": None, "cost_usd": None})
-            raise Halt("failed", getattr(e, "code", None) or "agent_error", str(e))
+            code = getattr(e, "code", None) or "agent_error"
+            raise Halt("refused" if code in FINAL_CODES else "failed", code, str(e))
         self._observe(run, stage, stage, route, rec, ca.ordinals[-1] if ca.ordinals else attempt, self.now() - t0)
         run.set(f"step:{stage}", {"ok": True})
         self._end(run)
@@ -590,7 +625,7 @@ class Pipeline:
         self._begin(run, "implement")
         self._ensure_issue(run, "implement", f"{run.product}: implement", f"Stage `implement` of run `{run.id}`.")
         route = self.routes.resolve("implement")
-        ca = CountedAgent(run, route, self._agent(route))
+        ca = CountedAgent(run, route, self._agent(route), stage="implement")
 
         def gate(rec):
             actual = identity_check(route, rec)
@@ -619,7 +654,8 @@ class Pipeline:
         if oc == "model_substituted":
             raise Halt("refused", "model_substituted", err)
         if oc in ("agent_unfinished", "agent_error"):
-            raise Halt("failed", (res.error_code if oc == "agent_error" else None) or oc, err)
+            code = (res.error_code if oc == "agent_error" else None) or oc
+            raise Halt("refused" if code in FINAL_CODES else "failed", code, err)
         raise Halt("failed", "tests_failed", f"the visible tests still fail after {res.rounds} round(s)")
 
     def _prompt_implement(self, run, ws) -> str:
@@ -646,6 +682,8 @@ class Pipeline:
         if run.get("step:evaluate") is not None:
             return
         attempt, t0 = self._begin(run, "evaluate"), self.now()
+        if self.boundary is not None and run.get("bridge:scrub_ok") is not True:
+            raise Halt("refused", "scrub_failed", "no recorded clean scrub")
         frozen = run.get("step:freeze")
         try:
             cases = self._fetch_checks(run)
@@ -690,6 +728,8 @@ class Pipeline:
         v = run.get("step:evaluate")
         if not v or v.get("passed") is not True:
             raise Halt("failed", "verdict_failed", "no passing verdict is recorded")      # the gate: release never trusts a caller's flag
+        if self.boundary is not None and run.get("bridge:scrub_ok") is not True:
+            raise Halt("refused", "scrub_failed", "no recorded clean scrub")
         attempt, t0 = self._begin(run, "release"), self.now()
         try:
             files = read_files(snap)

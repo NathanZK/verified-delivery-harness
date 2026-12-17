@@ -100,9 +100,41 @@ def smoke(factory, bad_model_factory) -> dict:
     return {"ok": all(checks.values()), "checks": checks, **detail}
 
 
+def bridge(agent, ctx_factory) -> dict:
+    """Capability check for the Claude Desktop bridge: one ordered invocation end to end through a LIVE orchestrator the owner started (a model call), judged from
+    the app's own files. Tests pass fakes; nothing here runs against the real app by itself."""
+    checks, detail = {}, {}
+    ws = os.path.join(tempfile.mkdtemp(prefix="vdh-bridge-"), "ws")
+    os.makedirs(ws)
+    rec, err = None, None
+    try:
+        rec = agent.run(SMOKE_PROMPT, ws, title="bridge-check", ctx=ctx_factory())
+    except AgentError as e:
+        err = f"{getattr(e, 'code', None) or 'agent_error'}: {str(e)[:200]}"
+    p = os.path.join(ws, "smoke.txt")
+    got = open(p).read().strip() if os.path.isfile(p) else None
+    checks["session_found_by_title_and_cwd"] = bool(rec) and bool(rec.get("session_id"))
+    checks["prompt_and_nonce_matched"] = bool(rec) and bool(rec.get("conversation_id"))     # an altered prompt raises evidence_mismatch instead of returning
+    checks["completion_rule"] = bool(rec) and bool(rec.get("finished"))
+    checks["identity_from_transcript"] = bool(rec) and rec.get("identity_source") == "execution_record" and bool(rec.get("models_used"))
+    checks["tokens_present"] = bool(rec) and bool((rec.get("tokens") or {}).get("output"))
+    checks["workspace_write"] = got == SMOKE_TEXT
+    detail.update(requested_model=getattr(agent, "model", None), actual_models=(rec or {}).get("models_used"), error=err, write_read_back=got,
+                  seconds=(rec or {}).get("seconds"), evidence=(rec or {}).get("evidence"))
+    return {"ok": all(checks.values()), "checks": checks, **detail}
+
+
+def _bridge_ctx_factory(now=time.time):
+    import hashlib
+    kv = {}
+    run_id = f"run-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{hashlib.sha256(os.urandom(8)).hexdigest()[:6]}"
+    return lambda: {"run_id": run_id, "role": "implement", "stage": "bridge-check", "ordinal": 1, "deadline_epoch": now() + 600, "frozen": False,
+                    "kv_get": lambda k, d=None: kv.get(k, d), "kv_set": kv.__setitem__}
+
+
 def main(argv=None, factory_for=None, out_dir=OUT) -> int:
     ap = argparse.ArgumentParser(prog="harness.agent_check")
-    ap.add_argument("cmd", choices=["ping", "smoke"])
+    ap.add_argument("cmd", choices=["ping", "smoke", "bridge"])
     ap.add_argument("--agent", required=True)
     ap.add_argument("--model", required=True)
     ap.add_argument("--effort")
@@ -120,14 +152,25 @@ def main(argv=None, factory_for=None, out_dir=OUT) -> int:
         print("refused: a smoke record for this costly model already exists (use --force to repeat)")
         return 2
     kw = {"effort": a.effort} if a.effort else {}
+    if a.cmd == "bridge":
+        if a.agent != "claude-desktop":
+            print("refused: `bridge` checks the claude-desktop agent")
+            return 2
+        make_b = factory_for or (lambda model: (lambda: make_agent(a.agent, model, **kw)))
+        res = bridge(make_b(a.model)(), _bridge_ctx_factory())
+        return _save(res, a, out_dir=a.out)
     make = factory_for or (lambda model: (lambda: make_agent(a.agent, model, **kw)))
     if a.cmd == "ping":
         res = ping(make(a.model))
     else:
         res = smoke(make(a.model), make("vdh-no-such-model"))
+    return _save(res, a, out_dir=a.out)
+
+
+def _save(res, a, out_dir) -> int:
     res.update(agent=a.agent, model=a.model, effort=a.effort, at=time.time())
-    os.makedirs(a.out, exist_ok=True)
-    path = record_path(a.out, a.agent, a.model, a.effort)
+    os.makedirs(out_dir, exist_ok=True)
+    path = record_path(out_dir, a.agent, a.model, a.effort)
     with open(path, "w") as fh:
         json.dump(res, fh, indent=1)
     print(json.dumps(res, indent=1)); print("record:", path)
