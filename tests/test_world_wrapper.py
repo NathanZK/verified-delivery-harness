@@ -141,7 +141,8 @@ def test_exhausted_retries_raise_unavailable_and_never_a_success():
 
 
 @pytest.mark.parametrize("answer", [env(wrapper("ledger_charge", "refused", {"error": {"code": "over_limit"}})),
-                                    {"ok": False, "data": None, "error": {"code": "over_limit", "message": "no"}, "grade": None}])
+                                    {"ok": False, "data": None, "error": {"code": "over_limit", "message": "no"}, "grade": None},
+                                    {"ok": False, "data": None, "error": {"code": "account_on_hold", "message": "account temporarily frozen"}, "grade": None}])
 def test_permanent_refusals_are_not_retried(answer):
     pair, calls, _ = pair_for([answer])
     with pytest.raises(Refused):
@@ -180,3 +181,9 @@ def test_consequential_tools_are_always_mutating_and_undeclared_tools_are_reads(
     with pytest.raises(ValueError):
         w.call("pay", {})                                  # a declared consequential tool without a key never reaches the world
     w.call("undeclared", {})                               # anything not declared is a read: no key needed
+
+
+def test_an_envelope_error_whose_code_says_unavailable_is_still_an_outage():
+    from harness.world import unwrap
+    with pytest.raises(Unavailable):
+        unwrap({"ok": False, "data": None, "error": {"code": "service_unavailable", "message": "try later"}, "grade": None})
