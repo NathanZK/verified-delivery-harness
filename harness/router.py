@@ -14,10 +14,13 @@ on another required role, whichever alias asked for it.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 
 REQUIRED = ("checks", "analyse", "plan", "implement")
 CHECKS = "checks"
+ESCALATE = "implement.escalate"       # optional: ONE more implement attempt on an explicitly named stronger model (harness/build.py)
+TIERS = ("free", "lowcost", "premium")
 
 
 class RouteError(ValueError):
@@ -38,6 +41,8 @@ class Route:
     model: str
     effort: str | None
     accepts: tuple
+    tier: str | None = None            # escalation route only: which spending budget it draws on
+    max_price: dict | None = None      # escalation route only: {"in", "out"} USD per million tokens, the most it may cost
 
 
 class Routes:
@@ -48,6 +53,9 @@ class Routes:
         if role not in self._r:
             raise RouteError("bad_routes", f"no route for role {role!r}")
         return self._r[role]
+
+    def optional(self, role: str) -> Route | None:
+        return self._r.get(role)
 
     def roles(self) -> list[str]:
         return sorted(self._r)
@@ -77,11 +85,20 @@ def load_routes(raw, adapters) -> Routes:
             raise RouteError("bad_routes", f"route {role!r} needs a non-empty `accepts` list (from a capability check)")
         if c.get("effort") is not None and not isinstance(c["effort"], str):
             raise RouteError("bad_routes", f"route {role!r}: `effort` must be a string")
-        routes[role] = Route(role, c["agent"], c["model"], c.get("effort"), tuple(acc))
+        tier, price = c.get("tier"), c.get("max_price")
+        if role == ESCALATE:
+            if tier not in TIERS:
+                raise RouteError("bad_routes", f"route {role!r} needs `tier`, one of {list(TIERS)}")
+            if price is not None and not (isinstance(price, dict) and set(price) == {"in", "out"} and all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 <= v < 1000 for v in price.values())):
+                raise RouteError("bad_routes", f"route {role!r}: `max_price` must be {{\"in\": <usd/Mtok>, \"out\": <usd/Mtok>}}")
+        elif tier is not None or price is not None:
+            raise RouteError("bad_routes", f"route {role!r}: only {ESCALATE!r} takes `tier` and `max_price`")
+        routes[role] = Route(role, c["agent"], c["model"], c.get("effort"), tuple(acc), tier, price)
     missing = [r for r in REQUIRED if r not in routes]
     if missing:
         raise RouteError("bad_routes", f"missing route(s): {', '.join(missing)}")
-    builder = {_norm(x) for r in REQUIRED if r != CHECKS for x in (routes[r].model, *routes[r].accepts)}
+    builder = {_norm(x) for r in (*REQUIRED, ESCALATE) if r != CHECKS and r in routes for x in (routes[r].model, *routes[r].accepts)}
     mine = {_norm(x) for x in (routes[CHECKS].model, *routes[CHECKS].accepts)}
     if builder & mine:
         raise RouteError("model_overlap_config", "the checks route shares a model with another required role")

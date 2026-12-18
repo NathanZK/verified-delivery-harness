@@ -7,7 +7,13 @@ import subprocess
 
 
 class AgentError(Exception):
-    pass
+    """`code` (optional) is the machine-readable reason. `bad_answer`: the model's own output could not be used (a task failure);
+    `provider_<kind>` (quota, auth, timeout, unavailable, invalid): the provider failed; `budget_calls` / `budget_usd`: a limit stopped it."""
+
+    def __init__(self, *args, code: str = ""):
+        super().__init__(*args)
+        if code:
+            self.code = code
 
 
 # The only two places a coding-agent process is started. Tests replace both (tests/conftest.py) so no test can run a real agent.

@@ -33,6 +33,7 @@ class StageResult:
     outcome: str = ""
     stopped: str = ""
     error_code: str = ""
+    escalation: dict | None = None     # set when an escalation was considered: {"escalated", "reason", "refused"?}
 
 
 def read_files_report(workspace: str) -> tuple[dict[str, str], list[tuple[str, str]]]:
@@ -74,26 +75,53 @@ def read_files(workspace: str) -> dict[str, str]:
     return read_files_report(workspace)[0]
 
 
+TASK_FAILURES = ("tests_failed", "bad_answer")   # the model could not do the task; every other outcome (provider, identity, stop) is never escalated
+
+
 def build(task: str, workspace: str, agent, run_tests, product: str = "smoke", max_rounds: int = 3,
-          ledger_path: str | None = None, stop=None, after_round=None, on_line=None) -> StageResult:
-    """agent.run(prompt, workspace) -> record; run_tests(workspace) -> (exit, output)."""
+          ledger_path: str | None = None, stop=None, after_round=None, on_line=None, escalate=None) -> StageResult:
+    """agent.run(prompt, workspace) -> record; run_tests(workspace) -> (exit, output).
+    `escalate` (optional): (agent, after_round, reason_fn). Only then an unusable answer (AgentError code `bad_answer`) counts as a failed round
+    instead of ending the stage, and when EVERY one of the max_rounds rounds ended in a task failure, ONE more round runs on that agent with
+    the task, the current files and the last visible failure. reason_fn(evidence) -> None to allow it, or a reason it may not run (a
+    budget). Without `escalate` the stage behaves exactly as before."""
     res, prompt, t0 = StageResult(ok=False), task, time.time()
-    for rnd in range(1, max_rounds + 1):
+    plan = [(agent, after_round, False)] * max_rounds + ([(escalate[0], escalate[1], True)] if escalate else [])
+    failures: list = []
+    for rnd, (ag, gate, escalated) in enumerate(plan, 1):
+        if escalated:
+            if len(failures) < max_rounds or any(f not in TASK_FAILURES for f in failures):
+                break
         reason = stop() if stop else None
-        if reason:                                        # stopped between rounds: no agent run, no line
+        if reason:                                        # stopped between rounds: no agent run, no escalation claim, no line
             res.outcome, res.stopped = "stopped", reason
             break
+        if escalated:
+            evidence = res.test_output[-3000:] if res.outcome == "tests_failed" else res.error[:500]
+            refused = escalate[2](res.outcome)
+            if refused:
+                res.escalation = {"escalated": False, "reason": res.outcome, "refused": refused}
+                break
+            res.escalation = {"escalated": True, "reason": res.outcome}
+            prompt = (f"{task}\n\nAnother model could not complete this in {max_rounds} rounds; its files are in {workspace}. "
+                      f"Its last result ({res.outcome}):\n{evidence}\nFix the code or the tests.")
         res.rounds = rnd
-        line = {"product": product, "stage": "implement", "round": rnd, "at": time.time(), "harness": getattr(agent, "name", "agent")}
+        line = {"product": product, "stage": "implement", "round": rnd, "at": time.time(), "harness": getattr(ag, "name", "agent"),
+                **({"escalated": True} if escalated else {})}
         try:
-            rec = agent.run(prompt, workspace, title=f"{product}-implement-{rnd}", **({"stop": stop} if stop else {}))
+            rec = ag.run(prompt, workspace, title=f"{product}-implement-{rnd}", **({"stop": stop} if stop else {}))
         except Exception as e:                            # the agent failing is a stage outcome, not a crash
-            line.update(outcome="agent_error", error=f"{type(e).__name__}: {str(e)[:300]}")
-            res.ledger.append(line); res.error, res.outcome = line["error"], "agent_error"
-            res.error_code = getattr(e, "code", None) or ""
+            code = getattr(e, "code", None) or ""
+            bad = bool(escalate) and code == "bad_answer"
+            line.update(outcome="bad_answer" if bad else "agent_error", error=f"{type(e).__name__}: {str(e)[:300]}", error_code=code or None)
+            res.ledger.append(line); res.error, res.outcome, res.error_code = line["error"], line["outcome"], code
             if on_line:
                 on_line(line)
-            break
+            if not bad:
+                break
+            failures.append("bad_answer")
+            prompt = f"{task}\n\nYour previous answer could not be used ({res.error[:300]}). Answer again, completely."
+            continue
         line.update(requested_agent=rec.get("requested_agent"), requested_model=rec.get("requested_model"), model=rec.get("models_used"),
                     identity_source=rec.get("identity_source"), conversation_id=rec.get("conversation_id"),
                     model_calls=rec.get("model_calls"), usage_raw=rec.get("usage_raw"), tokens=rec.get("tokens"), cost_usd=rec.get("cost_usd"), evidence=rec.get("evidence"),
@@ -103,9 +131,9 @@ def build(task: str, workspace: str, agent, run_tests, product: str = "smoke", m
             if on_line:
                 on_line(line)
             break
-        if after_round:
+        if gate:
             try:
-                after_round(rec)
+                gate(rec)
             except Exception as e:
                 oc = getattr(e, "code", "agent_error")
                 line.update(outcome=oc, error=f"{type(e).__name__}: {str(e)[:300]}"); res.ledger.append(line)
@@ -129,6 +157,7 @@ def build(task: str, workspace: str, agent, run_tests, product: str = "smoke", m
         if res.test_exit == 0:
             res.ok = True
             break
+        failures.append("tests_failed")
         prompt = f"{task}\n\nThe tests in {workspace} fail when the harness runs them:\n{res.test_output[-3000:]}\nFix the code or the tests."
     if ledger_path:
         os.makedirs(os.path.dirname(ledger_path) or ".", exist_ok=True)

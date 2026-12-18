@@ -13,6 +13,7 @@ which is the provider's execution record (`identity_source: execution_record`).
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import threading
@@ -57,7 +58,7 @@ def _read_dir(workdir: str) -> dict:
                 continue
             total += len(text)
             if total > MAX_IN_BYTES:
-                raise AgentError(f"api_agent: the directory holds more than {MAX_IN_BYTES} bytes of text")
+                raise AgentError(f"api_agent: the directory holds more than {MAX_IN_BYTES} bytes of text", code="workspace_too_large")
             files[os.path.relpath(p, workdir)] = text
     return files
 
@@ -65,10 +66,10 @@ def _read_dir(workdir: str) -> dict:
 def _safe_target(workdir: str, rel: str) -> str:
     root = os.path.realpath(workdir)
     if not isinstance(rel, str) or not rel or os.path.isabs(rel) or ".git" in rel.replace("\\", "/").split("/"):
-        raise AgentError(f"api_agent: refused path {rel!r}")
+        raise AgentError(f"api_agent: refused path {rel!r}", code="bad_answer")
     target = os.path.realpath(os.path.join(root, rel))
     if not target.startswith(root + os.sep):
-        raise AgentError(f"api_agent: refused path outside the directory {rel!r}")
+        raise AgentError(f"api_agent: refused path outside the directory {rel!r}", code="bad_answer")
     return target
 
 
@@ -78,13 +79,13 @@ def write_files(workdir: str, files) -> list:
         try:
             files = {f["path"]: f["content"] for f in files}
         except (TypeError, KeyError):
-            raise AgentError("api_agent: an entry in `files` lacks path or content") from None
+            raise AgentError("api_agent: an entry in `files` lacks path or content", code="bad_answer") from None
     if not isinstance(files, dict) or not files or len(files) > MAX_FILES:
-        raise AgentError(f"api_agent: the answer has no usable `files` list (got {type(files).__name__})")
+        raise AgentError(f"api_agent: the answer has no usable `files` list (got {type(files).__name__})", code="bad_answer")
     plan = []
     for rel, content in files.items():
         if not isinstance(content, str) or len(content) > MAX_FILE_BYTES:
-            raise AgentError(f"api_agent: bad content for {rel!r}")
+            raise AgentError(f"api_agent: bad content for {rel!r}", code="bad_answer")
         plan.append((_safe_target(workdir, rel), content))
     for target, content in plan:
         os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -95,6 +96,25 @@ def write_files(workdir: str, files) -> list:
 
 class ApiAgent:
     name = "api"
+    spend = None          # set by the pipeline for paid escalation: reserve(usd) before EVERY request, settle(reserved, reported) after
+    max_price = None      # {"in", "out"} USD per million tokens; sent to OpenRouter as provider.max_price, so no dearer endpoint is used
+
+    @staticmethod
+    def paid(model: str) -> bool:
+        """Can a call to `model` cost money? Only an OpenRouter `:free` model is known not to; anything else counts as paid."""
+        provider, _, mid = (model or "").partition(":")
+        return not (provider == "openrouter" and mid.endswith(":free"))
+
+    def cost_bound(self, prompt_full: str, max_out: int):
+        """The most one request can cost in USD, or None when that cannot be bounded. Only OpenRouter with max_price: reasoning counts toward
+        max_tokens there, and the provider refuses endpoints dearer than max_price. Input tokens are bounded by bytes (a token is at least one)."""
+        if self.provider != "openrouter" or not isinstance(self.max_price, dict):
+            return None
+        p_in, p_out = self.max_price.get("in"), self.max_price.get("out")
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in (p_in, p_out)):
+            return None
+        bound = (len((SYSTEM + prompt_full).encode()) * p_in + max_out * p_out) / 1e6
+        return bound if math.isfinite(bound) and bound >= 0 else None
 
     def __init__(self, model: str, post=None, env=None):
         provider, _, mid = (model or "").partition(":")
@@ -120,18 +140,21 @@ class ApiAgent:
         if self.provider == "openrouter":                      # the named model only, never a silent substitute, and only if it honours JSON mode
             body["provider"] = {"allow_fallbacks": False, "require_parameters": True}
             body["reasoning"] = {"max_tokens": min(_limit("API_AGENT_THINKING_BUDGET", 4096), max_out // 2)}   # reasoning counts toward max_tokens
+            if self.max_price:                                 # paid escalation only: a provider-enforced price cap, and the provider's own cost in the answer
+                body["provider"]["max_price"] = {"prompt": self.max_price["in"], "completion": self.max_price["out"]}
+                body["usage"] = {"include": True}
         return key, url, body, {"Authorization": f"Bearer {key}"}
 
     def _parse(self, data: dict):
         if self.provider == "gemini":
             cand = data["candidates"][0]
             if cand.get("finishReason") not in (None, "STOP"):
-                raise AgentError(f"api_agent: finishReason {cand.get('finishReason')}")
+                raise AgentError(f"api_agent: finishReason {cand.get('finishReason')}", code="bad_answer")
             text = "".join(p["text"] for p in cand["content"]["parts"] if not p.get("thought"))
             return text, data.get("modelVersion"), data.get("usageMetadata") or {}
         ch = data["choices"][0]
         if ch.get("finish_reason") not in (None, "stop"):
-            raise AgentError(f"api_agent: finish_reason {ch.get('finish_reason')}")
+            raise AgentError(f"api_agent: finish_reason {ch.get('finish_reason')}", code="bad_answer")
         return ch["message"]["content"], data.get("model"), data.get("usage") or {}
 
     def run(self, prompt: str, workdir: str, title: str = "harness", stop=None) -> dict:
@@ -141,12 +164,17 @@ class ApiAgent:
                     "conversation_id": None, "finished": False, "stopped": stop(), "seconds": 0.0, "model_calls": 0, "usage_raw": [], "cost_usd": None}
         files = _read_dir(workdir)
         prompt_full = f"TASK:\n{prompt}\n\nFILES IN YOUR WORKING DIRECTORY (JSON, path -> content):\n{json.dumps(files)}"
-        key, url, body, headers = self._request(prompt_full, _limit("API_AGENT_MAX_OUTPUT_TOKENS", 16000))
+        max_out = _limit("API_AGENT_MAX_OUTPUT_TOKENS", 16000)
+        bound = self.cost_bound(prompt_full, max_out) if self.spend else None
+        if self.spend and bound is None:
+            raise AgentError("api_agent: the cost of this request cannot be bounded; paid use refused", code="budget_usd")
+        key, url, body, headers = self._request(prompt_full, max_out)
+        reported = []
         if not key:
-            raise AgentError(f"api_agent: no {PROVIDERS[self.provider][1]} in the environment")
+            raise AgentError(f"api_agent: no {PROVIDERS[self.provider][1]} in the environment", code="provider_auth")
         with _lock:
             if _calls["n"] >= _limit("API_AGENT_MAX_CALLS", 12):
-                raise AgentError("api_agent: API_AGENT_MAX_CALLS reached; no further calls this process")
+                raise AgentError("api_agent: API_AGENT_MAX_CALLS reached; no further calls this process", code="budget_calls")
             _calls["n"] += 1
         try:
             retries = min(2, max(0, int(self.env.get("API_AGENT_RETRIES", 1))))
@@ -158,13 +186,17 @@ class ApiAgent:
                 end = self._clock() + backoff(attempt - 1, _limit("API_AGENT_RETRY_WAIT_S", 30), 120, self._rand)
                 while self._clock() < end:
                     if stop and (why := stop()):
-                        raise AgentError(f"api_agent: {err}; not retried: {why}") from None
+                        raise AgentError(f"api_agent: {err}; not retried: {why}", code=f"provider_{err.kind}") from None
                     self._sleep(min(1.0, max(0.0, end - self._clock())))
                 with _lock:
                     if _calls["n"] >= _limit("API_AGENT_MAX_CALLS", 12):
-                        raise AgentError(f"api_agent: {err}; API_AGENT_MAX_CALLS reached, not retried") from None
+                        raise AgentError(f"api_agent: {err}; API_AGENT_MAX_CALLS reached, not retried", code="budget_calls") from None
                     _calls["n"] += 1
             calls += 1
+            res_id = None
+            if self.spend:
+                res_id = self.spend.reserve(bound)         # raises AgentError BEFORE the request when unaffordable, blocked, or lock fails
+            r, cost = None, None
             try:
                 r = self._post(url, json=body, headers=headers, timeout=_limit("API_AGENT_TIMEOUT_S", 180))
                 err = _status_error(r, key)
@@ -172,23 +204,34 @@ class ApiAgent:
                 err = ModelError("timeout")
             except httpx.HTTPError as e:
                 err = ModelError("unavailable", type(e).__name__)
+            finally:
+                if self.spend:                             # the provider's own figure when it gives one; otherwise the whole reservation stays spent
+                    try:
+                        cost = (r.json().get("usage") or {}).get("cost") if r is not None and r.status_code == 200 else None
+                    except Exception:
+                        cost = None
+                    if isinstance(res_id, str):
+                        reported.append(self.spend.settle(bound, cost, reservation_id=res_id))
+                    else:
+                        valid_cost = cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) and math.isfinite(cost) and cost >= 0 else None
+                        reported.append(self.spend.settle(bound, valid_cost))
             if err is None or err.kind not in TRANSIENT:
                 break
         if err is not None:
-            raise AgentError(f"api_agent: {err} (after {calls} call(s))") from None
+            raise AgentError(f"api_agent: {err} (after {calls} call(s))", code=f"provider_{err.kind}") from None
         try:
             text, actual, usage = self._parse(r.json())
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            raise AgentError("api_agent: the provider's response had no answer text") from None
+            raise AgentError("api_agent: the provider's response had no answer text", code="bad_answer") from None
         text = text.strip()
         if text.startswith("```"):                         # some models fence their JSON despite the instruction
             text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
         try:
             answer = json.loads(text)
         except ValueError:
-            raise AgentError(f"api_agent: the answer is not JSON ({len(text)} chars)") from None   # no excerpt: an examiner's answer is the hidden checks
+            raise AgentError(f"api_agent: the answer is not JSON ({len(text)} chars)", code="bad_answer") from None   # no excerpt: an examiner's answer is the hidden checks
         written = write_files(workdir, answer.get("files") if isinstance(answer, dict) else None)
         return {"harness": self.name, "requested_agent": self.name, "requested_model": self.model,
                 "models_used": [actual] if actual else [], "identity_source": "execution_record" if actual else "none",
                 "conversation_id": None, "finished": True, "seconds": round(time.time() - t0, 2), "model_calls": calls,
-                "usage_raw": [usage], "cost_usd": None, "files_written": written}
+                "usage_raw": [usage], "cost_usd": round(sum(reported), 6) if reported else None, "files_written": written}
