@@ -57,3 +57,29 @@ It also needs a working agent path (see "Why no real agent completed a stage"). 
 - Discovery in these runs used `DISCOVERY_MODEL_SOURCE=api` (Gemini) because the CLI was not logged in. That is a deviation from the planned Haiku-through-CLI discovery.
 - **Same-user exposure, observed.** The Antigravity analyse agent's shell started in `/`, and it listed the harness checkout before its own workspace. Coding agents run as the harness's user and can read what that user can read (README, "Isolation"). These runs also put `HARNESS_WORKDIR` inside the checkout, which the bridge needed. Minimal mitigation: keep `HARNESS_WORKDIR` outside any checkout (its default is `~/.vdh-harness/work`), and run agents under a separate OS user where possible (the Linux image's `builder` user). Neither closes the same-user channel on a single-user Mac.
 - The `Sim Hours run` column in the generated `RELEASES.md` files names the stand-in world's run, not a Sim Hours run.
+
+## Live run with real models through the `api` agent (2026-12-18)
+
+The same stand-in world and client, with every pipeline role on a real model: builders `openrouter:z-ai/glm-5.3:free` (analyse, plan,
+implement), examiner `groq:openai/gpt-oss-120b` (a different model, never shown the code). Limits: `BUDGET_AGENT_RUNS=8`,
+`BUDGET_SECONDS=3600`, `API_AGENT_MAX_CALLS=12`, `API_AGENT_MAX_OUTPUT_TOKENS=6000`, one bounded retry for transient errors only.
+Evidence: `evidence/e2e-api/`.
+
+| Run | What happened | Decision |
+|---|---|---|
+| `run-…3823fa` (build) | analyse, plan, implement (visible tests passed), freeze, 6 hidden checks written blind, all passed | **released**, commit pushed to the product repo |
+| client deliveries on the released app | R1 basic and at the limit, R2 above the limit, R3 frozen and unknown, R4 503 recovered, duplicate request id, R1 3000: all as expected | — |
+| | uncertain response lost (`req-008`): the app deferred, but did not name R4 and never retried the credit | **client check failed** (a real defect the pure-function checks cannot see) |
+| `run-…df028e` (change order) | the first implement round failed the visible tests, the corrective round passed; the examiner's `checks.json` was not valid JSON | **refused** (`bad_checks`) |
+| `run-…2f3bd2` (earlier) | the rules did not name the module and functions, so the blind examiner guessed `delivery:handle`; 4 of 4 checks failed | **refused** (`verdict_failed`) |
+
+The last row found a defect: the demo product's rules now name `app.decide(...)` and `app.idempotency_key(request_id)`, as the
+temperature example's rules name its function, so an examiner that never sees the code knows what to call. Earlier attempts in the same
+session failed honestly and wrote nothing: Groq's free tier refused a large request (HTTP 429, 8000 tokens a minute), Gemini timed out,
+answered 503 (overloaded), returned non-JSON, and ran out of output room while thinking (`MAX_TOKENS`); GLM did the same
+(`finish_reason length`). Each led to one fix in the adapter (a response schema, JSON mode, a thinking or reasoning cap), never to a
+silent switch of provider.
+
+Usage, all attempts that day: GLM 5.3 free 24 calls (84k in, 35k out, cost 0 as OpenRouter reports it); gpt-oss-120b on Groq's free tier
+5 calls (5k in, 8k out); Gemini Flash 3 calls and Flash Lite 1 (9k in, 14k out). Antigravity was not run (its quota is kept); the
+Claude Desktop bridge is parked (see the README).

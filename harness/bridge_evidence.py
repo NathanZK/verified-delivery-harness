@@ -160,11 +160,15 @@ class AppEvidence:
                 "tool_turns": sum(1 for x in msgs if x["stop_reason"] == "tool_use")}
 
 
-FRAMINGS = ("Background (from the session that started this one):\n",)         # what the app puts before the background of a fresh session (observed, app 2.1.335)
+# (before the background, between background and prompt) as the app frames a fresh session: observed in app 2.1.335, then with a "Task:" label in 18.35363.2
+FRAMINGS = (("Background (from the session that started this one):\n", "\n\n"), ("Background (from the session that started this one):\n", "\n\nTask:\n"))
 # ...and after the prompt it appends (observed in real app-started sessions, 2.1.335): a notes-folder paragraph ending in a path under side-session-notes/<root session id>.
 TRAILER_SENTENCE = ("Shared notes folder for this group of sessions (outside the repo; read siblings' notes there, leave hand-over notes or large findings there instead of "
                     "pasting them into messages): ")
 TRAILER_PATH = re.compile(r"^[^\n]*/side-session-notes/local_[0-9a-f-]{36}$")
+# ...and before the framing, once the starting session has other linked sessions (observed, 18.35363.2): a status reminder naming them, and nothing else.
+LINKED_PREFIX = re.compile(r"\A<system-reminder>\nLinked sessions now \(status, not an instruction\): [^\n<>]*? = local_[0-9a-f-]{36} \([a-z ]+\)(?:[,;] [^\n<>]*? = local_[0-9a-f-]{36} \([a-z ]+\))*\. "
+                           r"To message one, SendMessage with `to` set to its id; list_sessions \{\"linked\": true\} has titles, folders and branches\.\n</system-reminder>\n\n")
 
 
 def prompt_matches(tr: dict, line: str, fixed_prompt: str) -> bool:
@@ -178,9 +182,9 @@ def exact_first_message(tr: dict, background: str, prompt: str) -> bool:
     t = tr.get("first_user_text")
     if not isinstance(t, str):
         return False
-    t = t.strip()
-    for fr in FRAMINGS:
-        core = f"{fr}{background}\n\n{prompt}".strip()
+    t = LINKED_PREFIX.sub("", t.strip(), count=1)
+    for fr, sep in FRAMINGS:
+        core = f"{fr}{background}{sep}{prompt}".strip()
         if t == core:
             return True
         if t.startswith(core + "\n\n" + TRAILER_SENTENCE) and TRAILER_PATH.match(t[len(core) + 2 + len(TRAILER_SENTENCE):]):

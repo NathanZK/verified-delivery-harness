@@ -36,7 +36,7 @@ def snapshot(repo_dir: str, module_file: str | None = None) -> dict:
     top = os.path.realpath(_git(repo_dir, "rev-parse", "--show-toplevel"))
     served = os.path.realpath(module_file)
     mismatch = None if served.startswith(os.path.join(top, "harness") + os.sep) else \
-        f"the imported harness package ({served}) is not inside the repository whose commit would be reported ({top})"
+        f"the imported harness package is not inside the repository whose commit would be reported (package: {served}; repository: {top})"
     dirty = [ln for ln in _git(repo_dir, "status", "--porcelain", "--untracked-files=normal", "--", *SERVED_PATHS).splitlines() if ln.strip()]
     try:
         pushed = bool(_git(repo_dir, "branch", "-r", "--contains", sha))

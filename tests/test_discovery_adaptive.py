@@ -265,7 +265,9 @@ def test_quota_exhaustion_stops_at_once_keeps_what_was_learned_and_does_not_rais
     assert r["transcript"][0]["answer"] and r["items"][0]["kind"] == "unresolved"     # the recorded answer and ledger survive
 
 
-def test_timeouts_are_retried_with_backoff_then_degraded():
+def test_timeouts_are_retried_with_backoff_then_degraded(monkeypatch):
+    import harness.backoff
+    monkeypatch.setattr(harness.backoff.random, "random", lambda: 1.0)          # jitter at its maximum: the full 2, 4, 8, 16 s
     naps = []
     d, m, _ = make(lambda p: ModelError("timeout"), sleep=naps.append)
     r = d.run()
@@ -782,7 +784,9 @@ def test_the_provider_detail_reaches_the_result_and_the_document():
     assert r["stop_reason"] == "model_invalid" and "no longer available to new users" in r["detail"] and "no longer available to new users" in render(r)
 
 
-def test_transient_failures_back_off_2_4_8_16_but_never_past_the_deadline():
+def test_transient_failures_back_off_2_4_8_16_but_never_past_the_deadline(monkeypatch):
+    import harness.backoff
+    monkeypatch.setattr(harness.backoff.random, "random", lambda: 1.0)          # jitter at its maximum: the full 2, 4, 8, 16 s
     naps, t = [], [0.0]
     def nap(x):
         naps.append(x); t[0] += x

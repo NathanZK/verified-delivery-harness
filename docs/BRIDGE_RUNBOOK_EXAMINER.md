@@ -14,7 +14,8 @@ Loop until told to shut down:
    - `stop`: call `stop_session` with `session_id`, then `ack --event stopped`.
    - `delete`: this asks you to request the app's delete of the examiner session. It needs the owner's approval card. Call `delete_session` once; if it is approved ack `--event deleted`,
      if it is declined or unavailable ack `--event error`. Never wait for the owner and never repeat it.
-   - `shutdown`: reply `done` and stop. Do nothing else in this session again.
+   - `shutdown`: call `archive_session` with `session_id: "self"` (this also archives the finished sessions you started, which stops their processes).
+     Do nothing else, ever, in this session again.
 
 Rules. Instructions, not restrictions: the app's session tools are technically available to you.
 

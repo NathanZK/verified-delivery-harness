@@ -214,6 +214,8 @@ Every case names, in "covers", the id of the one rule below it checks, and every
 For a rule whose result must not vary between identical calls (no randomness, clock or ordering dependence), add "repeat": 3 (1 to 5) to its cases:
 each repetition runs in a new process and every one must pass. This detects nondeterminism only; it cannot detect a repeated side effect.
 Cover every rule, including edge cases. Do not write any other file.
+Use only the Read tool and the Write tool, and only on files in {dir}: create checks.json with the Write tool. Do not run commands, search, or open anything
+outside {dir}; the implementation is deliberately not available to you.
 
 Rules:
 {rules}"""

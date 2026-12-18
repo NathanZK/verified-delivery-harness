@@ -318,3 +318,15 @@ def test_the_pipeline_and_router_stay_free_of_agent_names_and_the_orchestrator_n
     for needle in ("Build a temperature converter", "converts C to F", str(EXPECT), "covers"):
         assert needle not in spool_text
     assert "claude-desktop" not in open(__import__("harness.pipeline", fromlist=["x"]).__file__).read()
+
+
+
+def test_the_process_scan_runs_only_after_the_builder_orchestrator_has_shut_down(tmp_path, monkeypatch):
+    # the app keeps finished sessions' processes (cwd in the workspace) until the orchestrator archives itself at shutdown: scanning earlier always fails
+    holder = {}
+    def proc(path):
+        return [] if os.path.exists(os.path.join(holder["r"].spool.root, "shutdown-builder")) else [4242]
+    r = BridgeRig(tmp_path, monkeypatch, proc=proc)
+    holder["r"] = r
+    out = r.run()
+    assert out["state"] == "released", out

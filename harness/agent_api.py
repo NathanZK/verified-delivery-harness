@@ -1,0 +1,194 @@
+"""A coding agent that is one bounded API call: the model reads the files in its directory and answers with the files to write.
+
+`model` is "<provider>:<model id>", provider gemini (GEMINI_API_KEY), groq (GROQ_API_KEY) or openrouter (OPENROUTER_API_KEY; the named
+model only, provider fallbacks off). One run = one request. Hard limits, all from the
+environment: API_AGENT_MAX_CALLS calls per process (default 12), API_AGENT_MAX_OUTPUT_TOKENS per call (default 16000), API_AGENT_TIMEOUT_S per call
+(default 180), API_AGENT_THINKING_BUDGET for Gemini and OpenRouter (default 4096, at most half the output). Only a transient failure (overloaded, unavailable, timed out) is tried again: at most API_AGENT_RETRIES more calls (default 1, max 2),
+each after a jittered exponential wait from API_AGENT_RETRY_WAIT_S (default 30), ended early by the run's stop (kill switch or budget)
+and each counted against the cap. Any other failure is an AgentError at once.
+The model has no tools: it sees only the text files of its own directory and can write only inside it, so it cannot reach another stage's
+files (the examiner's scratch directory holds only its task). The model id and usage come from the provider's response for that call,
+which is the provider's execution record (`identity_source: execution_record`).
+"""
+from __future__ import annotations
+
+import json
+import os
+import random
+import threading
+import time
+
+import httpx
+
+from harness.agentbase import AgentError
+from harness.backoff import backoff
+from harness.model import GEMINI_URL, GROQ_URL, TRANSIENT, ModelError, _status_error
+
+DONE = "AGENT_DONE"
+SYSTEM = ("You are a coding agent with no tools. You are given the text files of your working directory and a task. Answer with one JSON "
+          'object only: {"files": [{"path": "<relative path>", "content": "<complete new file content>"}, ...]}. List only files you create or change; paths are '
+          "relative to the working directory. Do not include any other text.")
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+PROVIDERS = {"gemini": (GEMINI_URL, "GEMINI_API_KEY"), "groq": (GROQ_URL, "GROQ_API_KEY"), "openrouter": (OPENROUTER_URL, "OPENROUTER_API_KEY")}
+SCHEMA = {"type": "OBJECT", "required": ["files"], "properties": {"files": {"type": "ARRAY", "items": {
+    "type": "OBJECT", "required": ["path", "content"], "properties": {"path": {"type": "STRING"}, "content": {"type": "STRING"}}}}}}
+MAX_IN_BYTES, MAX_FILES, MAX_FILE_BYTES = 300_000, 40, 200_000
+_calls, _lock = {"n": 0}, threading.Lock()
+
+
+def _limit(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ.get(name, default)))
+    except ValueError:
+        return default
+
+
+def _read_dir(workdir: str) -> dict:
+    files, total = {}, 0
+    for dp, dns, fns in os.walk(workdir):
+        dns[:] = sorted(d for d in dns if d != ".git" and not os.path.islink(os.path.join(dp, d)))
+        for fn in sorted(fns):
+            p = os.path.join(dp, fn)
+            if fn == DONE or os.path.islink(p):
+                continue
+            try:
+                text = open(p, encoding="utf-8").read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            total += len(text)
+            if total > MAX_IN_BYTES:
+                raise AgentError(f"api_agent: the directory holds more than {MAX_IN_BYTES} bytes of text")
+            files[os.path.relpath(p, workdir)] = text
+    return files
+
+
+def _safe_target(workdir: str, rel: str) -> str:
+    root = os.path.realpath(workdir)
+    if not isinstance(rel, str) or not rel or os.path.isabs(rel) or ".git" in rel.replace("\\", "/").split("/"):
+        raise AgentError(f"api_agent: refused path {rel!r}")
+    target = os.path.realpath(os.path.join(root, rel))
+    if not target.startswith(root + os.sep):
+        raise AgentError(f"api_agent: refused path outside the directory {rel!r}")
+    return target
+
+
+def write_files(workdir: str, files) -> list:
+    """Validate every path and size first, then write: a bad answer writes nothing."""
+    if isinstance(files, list):                         # the asked-for shape: [{"path", "content"}]
+        try:
+            files = {f["path"]: f["content"] for f in files}
+        except (TypeError, KeyError):
+            raise AgentError("api_agent: an entry in `files` lacks path or content") from None
+    if not isinstance(files, dict) or not files or len(files) > MAX_FILES:
+        raise AgentError(f"api_agent: the answer has no usable `files` list (got {type(files).__name__})")
+    plan = []
+    for rel, content in files.items():
+        if not isinstance(content, str) or len(content) > MAX_FILE_BYTES:
+            raise AgentError(f"api_agent: bad content for {rel!r}")
+        plan.append((_safe_target(workdir, rel), content))
+    for target, content in plan:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as fh:
+            fh.write(content)
+    return sorted(files)
+
+
+class ApiAgent:
+    name = "api"
+
+    def __init__(self, model: str, post=None, env=None):
+        provider, _, mid = (model or "").partition(":")
+        if provider not in PROVIDERS or not mid:
+            raise AgentError(f"api_agent: model must be <provider>:<id> with provider one of {sorted(PROVIDERS)}, got {model!r}")
+        self.model, self.provider, self.mid = model, provider, mid
+        self._post, self.env = post or httpx.post, os.environ if env is None else env
+        self._sleep, self._rand, self._clock = time.sleep, random.random, time.time       # injectable for deterministic tests
+
+    def _request(self, prompt: str, max_out: int):
+        if self.provider == "gemini":
+            key = (self.env.get("GEMINI_API_KEY") or "").strip()
+            body = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": {"responseMimeType": "application/json", "responseSchema": SCHEMA, "temperature": 0.2, "maxOutputTokens": max_out,
+                                         # thinking counts toward maxOutputTokens: cap it so the answer always has room
+                                         "thinkingConfig": {"thinkingBudget": min(_limit("API_AGENT_THINKING_BUDGET", 4096), max_out // 2)}}}
+            return key, GEMINI_URL.format(model=self.mid), body, {"x-goog-api-key": key}
+        url, key_env = PROVIDERS[self.provider]                # OpenAI-compatible chat completions (Groq, OpenRouter)
+        key = (self.env.get(key_env) or "").strip()
+        body = {"model": self.mid, "temperature": 0.2, "max_tokens": max_out,
+                "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]}
+        body["response_format"] = {"type": "json_object"}
+        if self.provider == "openrouter":                      # the named model only, never a silent substitute, and only if it honours JSON mode
+            body["provider"] = {"allow_fallbacks": False, "require_parameters": True}
+            body["reasoning"] = {"max_tokens": min(_limit("API_AGENT_THINKING_BUDGET", 4096), max_out // 2)}   # reasoning counts toward max_tokens
+        return key, url, body, {"Authorization": f"Bearer {key}"}
+
+    def _parse(self, data: dict):
+        if self.provider == "gemini":
+            cand = data["candidates"][0]
+            if cand.get("finishReason") not in (None, "STOP"):
+                raise AgentError(f"api_agent: finishReason {cand.get('finishReason')}")
+            text = "".join(p["text"] for p in cand["content"]["parts"] if not p.get("thought"))
+            return text, data.get("modelVersion"), data.get("usageMetadata") or {}
+        ch = data["choices"][0]
+        if ch.get("finish_reason") not in (None, "stop"):
+            raise AgentError(f"api_agent: finish_reason {ch.get('finish_reason')}")
+        return ch["message"]["content"], data.get("model"), data.get("usage") or {}
+
+    def run(self, prompt: str, workdir: str, title: str = "harness", stop=None) -> dict:
+        t0 = time.time()
+        if stop and stop():
+            return {"harness": self.name, "requested_agent": self.name, "requested_model": self.model, "models_used": [], "identity_source": "none",
+                    "conversation_id": None, "finished": False, "stopped": stop(), "seconds": 0.0, "model_calls": 0, "usage_raw": [], "cost_usd": None}
+        files = _read_dir(workdir)
+        prompt_full = f"TASK:\n{prompt}\n\nFILES IN YOUR WORKING DIRECTORY (JSON, path -> content):\n{json.dumps(files)}"
+        key, url, body, headers = self._request(prompt_full, _limit("API_AGENT_MAX_OUTPUT_TOKENS", 16000))
+        if not key:
+            raise AgentError(f"api_agent: no {PROVIDERS[self.provider][1]} in the environment")
+        with _lock:
+            if _calls["n"] >= _limit("API_AGENT_MAX_CALLS", 12):
+                raise AgentError("api_agent: API_AGENT_MAX_CALLS reached; no further calls this process")
+            _calls["n"] += 1
+        try:
+            retries = min(2, max(0, int(self.env.get("API_AGENT_RETRIES", 1))))
+        except ValueError:
+            retries = 1
+        calls = 0
+        for attempt in range(retries + 1):
+            if attempt:                                   # a TRANSIENT failure only: jittered exponential wait, cut short by a stop, counted against the cap
+                end = self._clock() + backoff(attempt - 1, _limit("API_AGENT_RETRY_WAIT_S", 30), 120, self._rand)
+                while self._clock() < end:
+                    if stop and (why := stop()):
+                        raise AgentError(f"api_agent: {err}; not retried: {why}") from None
+                    self._sleep(min(1.0, max(0.0, end - self._clock())))
+                with _lock:
+                    if _calls["n"] >= _limit("API_AGENT_MAX_CALLS", 12):
+                        raise AgentError(f"api_agent: {err}; API_AGENT_MAX_CALLS reached, not retried") from None
+                    _calls["n"] += 1
+            calls += 1
+            try:
+                r = self._post(url, json=body, headers=headers, timeout=_limit("API_AGENT_TIMEOUT_S", 180))
+                err = _status_error(r, key)
+            except httpx.TimeoutException:
+                err = ModelError("timeout")
+            except httpx.HTTPError as e:
+                err = ModelError("unavailable", type(e).__name__)
+            if err is None or err.kind not in TRANSIENT:
+                break
+        if err is not None:
+            raise AgentError(f"api_agent: {err} (after {calls} call(s))") from None
+        try:
+            text, actual, usage = self._parse(r.json())
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            raise AgentError("api_agent: the provider's response had no answer text") from None
+        text = text.strip()
+        if text.startswith("```"):                         # some models fence their JSON despite the instruction
+            text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            raise AgentError(f"api_agent: the answer is not JSON ({len(text)} chars)") from None   # no excerpt: an examiner's answer is the hidden checks
+        written = write_files(workdir, answer.get("files") if isinstance(answer, dict) else None)
+        return {"harness": self.name, "requested_agent": self.name, "requested_model": self.model,
+                "models_used": [actual] if actual else [], "identity_source": "execution_record" if actual else "none",
+                "conversation_id": None, "finished": True, "seconds": round(time.time() - t0, 2), "model_calls": calls,
+                "usage_raw": [usage], "cost_usd": None, "files_written": written}

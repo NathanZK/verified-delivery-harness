@@ -37,6 +37,7 @@ DONE = "AGENT_DONE"          # the agent creates this file in its directory when
 
 
 from harness.agentbase import ALLOW_COSTLY_ENV, COSTLY_ENV, AgentError, refuse_costly, run_cmd, spawn  # noqa: F401  (re-exported)
+from harness.agent_api import ApiAgent
 from harness.bridge import BridgeAgent
 from harness.credentials import agent_env
 from harness.claude_code import ClaudeCode
@@ -180,7 +181,7 @@ class Antigravity:
                 "all_steps_done": store["all_steps_done"], "command_outputs": store["command_outputs"][-5:]}
 
 
-ADAPTERS = {"antigravity": Antigravity, "claude-code": ClaudeCode, "claude-desktop": BridgeAgent}      # another agent = one class with `run` + one entry here
+ADAPTERS = {"antigravity": Antigravity, "claude-code": ClaudeCode, "claude-desktop": BridgeAgent, "api": ApiAgent}      # another agent = one class with `run` + one entry here
 
 
 def make_agent(kind: str, model: str, **kw) -> CodingAgent:
