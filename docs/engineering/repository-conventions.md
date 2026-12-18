@@ -10,13 +10,14 @@ invariants; a change that relaxes one must say so explicitly in its issue.
 - **Reusable harness:** the modules directly under `harness/` (transport,
   front door, store, world client, evidence, discovery). They talk to a
   product object and never import a product package.
-- **Product:** `harness/halden/` holds the Halden rules. Only the entry point,
-  `harness/__main__.py`, imports it. Product rules do not move into the
-  reusable modules, and reusable modules do not grow product-specific branches.
-- **External boundary:** world tool arguments, payload shapes, and amounts
-  (integer cents) are mapped in one place, `harness/halden/adapters.py`. What
-  the adapters are written against, and which source is authoritative, is
-  recorded in [WORLD_CONTRACT.md](../WORLD_CONTRACT.md).
+- **Product:** a product is loaded by name (`HARNESS_PRODUCT=module:Class`,
+  see `harness/product.py`); the harness never imports a product package
+  directly. Product rules do not move into the reusable modules, and reusable
+  modules do not grow product-specific branches. The stand-in demo product
+  lives under `demo/`, outside `harness/`.
+- **External boundary:** world tool calls, error classification and retries go
+  through one client, `harness/world.py`; the factory contract is described in
+  [TECHNICAL_SPEC.md](../../TECHNICAL_SPEC.md).
 - **Tests:** `tests/`, with the in-memory world in `tests/fakes.py` and
   captured real responses and tool schemas in `tests/fixtures/`.
 - **Local only, never committed:** secrets (`.env`; `.env.example` is the
@@ -122,8 +123,8 @@ Verification effort scales with the change's risk and failure modes:
 - Comments explain why, not what.
 - When a change closes or opens a known gap, update "Known gaps" in the
   [README](../../README.md).
-- When an adapter assumption about the world changes, update
-  [WORLD_CONTRACT.md](../WORLD_CONTRACT.md).
+- When an assumption about the world's tools or errors changes, update
+  [TECHNICAL_SPEC.md](../../TECHNICAL_SPEC.md).
 
 ## Git and commits
 
@@ -133,6 +134,6 @@ Verification effort scales with the change's risk and failure modes:
   keep it to one commit when updating it, so `main` gets one commit per
   pull request.
 - Prefer commit messages of the form `type(scope): summary`, for example
-  `fix(halden): ...`, `feat(discovery): ...`, `test: ...`, `docs: ...`.
+  `fix(world): ...`, `feat(discovery): ...`, `test: ...`, `docs: ...`.
 - Stage files explicitly. Never commit `.env`, `data/`, or local planning
   artifacts.

@@ -15,7 +15,7 @@ demonstrated with the plan's free model access. No adapter is required or defaul
 HARNESS_AGENT and names the models. Another agent (for example Claude Code's CLI, which is present on the development
 Mac but not yet verified headless) is added as one more class with the same `run`, and one entry in ADAPTERS.
 
-Antigravity specifics: a requested model that is unavailable silently runs on the flash tier, so the model is read back
+Antigravity specifics: a requested model that is unavailable silently runs on another model (observed: `claude-haiku-4-5` ran on `gemini-4-hydrogen-tiered-high`, not a cheaper tier), so the model is read back
 from Antigravity's own conversation store. Its usage counters are unlabeled protobuf fields, kept raw; it reports no
 cost, so cost is None, never estimated. Needs the desktop app running and signed in (local only).
 """

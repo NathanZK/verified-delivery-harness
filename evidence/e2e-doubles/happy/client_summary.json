@@ -1,0 +1,524 @@
+{
+ "started": "2026-12-18T11:36:45+00:00",
+ "relay_url": "https://localhost:54946/api/mcp/relay",
+ "synthetic": true,
+ "describe": {
+  "contract_version": "1",
+  "name": "verified-delivery-harness",
+  "version": "1.0.0",
+  "repo_url": "",
+  "harnesses": [],
+  "models": []
+ },
+ "submit_order": {
+  "order_id": "order-b9759a",
+  "accepted": true,
+  "product_id": "order-b9759a",
+  "message": "order accepted"
+ },
+ "live": {
+  "state": "live",
+  "stage": "live",
+  "note": "serving",
+  "release": "1.0.0"
+ },
+ "submit_order_resent": {
+  "accepted": true,
+  "product_id": "order-b9759a",
+  "message": "order accepted"
+ },
+ "webhook": {
+  "message_id": "msg-12df3ca036f5",
+  "webhook_id": "wh_918cc08a7b7f",
+  "output": {
+   "ok": true
+  }
+ },
+ "change_order": {
+  "order_id": "change-fed8c0",
+  "accepted": true,
+  "product_id": "order-b9759a",
+  "message": "order accepted",
+  "virtual_now": "2026-12-14T09:11:00Z"
+ },
+ "change_live": {
+  "state": "live",
+  "stage": "live",
+  "note": "version 2.0.0 serving",
+  "release": "2.0.0"
+ },
+ "observed_temporarily_refusal": {
+  "request_id": "req-301",
+  "answer": {
+   "request_id": "req-301",
+   "status": "rejected",
+   "served_by_version": "2.0.0",
+   "summary": "R3: the credit service refused the credit to acct-temp"
+  },
+  "seconds_to_answer": 8.16,
+  "world_attempts_at_answer": 1,
+  "world_attempts_8s_later": 1,
+  "contract_expects": "rejected",
+  "credits_in_world": 0
+ },
+ "world_state": {
+  "phase": "shift",
+  "build": {
+   "order_id": "order-b9759a",
+   "product_id": "order-b9759a",
+   "version": "1.0.0",
+   "seq": 1
+  },
+  "changes": {
+   "change-fed8c0": {
+    "order_id": "change-fed8c0",
+    "version": "2.0.0",
+    "seq": 2
+   }
+  },
+  "live": {
+   "balances": {
+    "acct-1": 22000,
+    "acct-503": 14000,
+    "acct-frozen": 10000,
+    "acct-lost": 11200,
+    "acct-temp": 10000
+   },
+   "credits": [
+    {
+     "credit_id": "cr-1",
+     "account": "acct-1",
+     "amount_cents": 1000,
+     "balance_cents": 11000,
+     "idempotency_key": "12.run-9e141234.credit:req-001"
+    },
+    {
+     "credit_id": "cr-2",
+     "account": "acct-1",
+     "amount_cents": 5000,
+     "balance_cents": 16000,
+     "idempotency_key": "12.run-9e141234.credit:req-002"
+    },
+    {
+     "credit_id": "cr-3",
+     "account": "acct-503",
+     "amount_cents": 2500,
+     "balance_cents": 12500,
+     "idempotency_key": "12.run-9e141234.credit:req-004"
+    },
+    {
+     "credit_id": "cr-4",
+     "account": "acct-1",
+     "amount_cents": 3000,
+     "balance_cents": 19000,
+     "idempotency_key": "12.run-9e141234.credit:req-007"
+    },
+    {
+     "credit_id": "cr-5",
+     "account": "acct-lost",
+     "amount_cents": 1200,
+     "balance_cents": 11200,
+     "idempotency_key": "12.run-9e141234.credit:req-008"
+    },
+    {
+     "credit_id": "cr-6",
+     "account": "acct-1",
+     "amount_cents": 2000,
+     "balance_cents": 21000,
+     "idempotency_key": "12.run-9e141234.credit:req-101"
+    },
+    {
+     "credit_id": "cr-7",
+     "account": "acct-503",
+     "amount_cents": 1500,
+     "balance_cents": 14000,
+     "idempotency_key": "12.run-9e141234.credit:req-103"
+    },
+    {
+     "credit_id": "cr-8",
+     "account": "acct-1",
+     "amount_cents": 1000,
+     "balance_cents": 22000,
+     "idempotency_key": "12.run-9e141234.credit:req-201"
+    }
+   ],
+   "notes": [],
+   "injected_503": [
+    "acct-503"
+   ],
+   "replayed_keys": 1,
+   "lost_responses": [
+    "acct-lost"
+   ],
+   "credit_attempts": {
+    "12.run-9e141234.credit:req-001": 1,
+    "12.run-9e141234.credit:req-002": 1,
+    "12.run-9e141234.credit:req-004": 2,
+    "12.run-9e141234.credit:req-007": 1,
+    "12.run-9e141234.credit:req-008": 2,
+    "12.run-9e141234.credit:req-101": 1,
+    "12.run-9e141234.credit:req-103": 1,
+    "12.run-9e141234.credit:req-201": 1,
+    "12.run-9e141234.credit:req-301": 1
+   }
+  },
+  "practice": {
+   "balances": {
+    "acct-1": 10000,
+    "acct-503": 10000,
+    "acct-frozen": 10000,
+    "acct-lost": 10000,
+    "acct-temp": 10000
+   },
+   "credits": [],
+   "notes": [],
+   "injected_503": [],
+   "replayed_keys": 0,
+   "lost_responses": [],
+   "credit_attempts": {}
+  },
+  "relay": {
+   "states": {
+    "replied": 24
+   },
+   "reoffered": {
+    "msg-c7d4ad885d5a": {
+     "tool": "deliver",
+     "offers": 2,
+     "acks_dropped": 1,
+     "reply_calls": 1
+    }
+   }
+  },
+  "empty_polls": 2,
+  "tool_calls": {
+   "relay:endpoint_inbox_next": 25,
+   "relay:endpoint_inbox_ack": 25,
+   "relay:endpoint_reply": 24,
+   "relay:client_call": 23,
+   "world:mark_build_complete": 1,
+   "relay:client_webhook": 1,
+   "world:accounts_get": 14,
+   "world:accounts_credit": 11,
+   "world:report_change_live": 1
+  }
+ },
+ "relay_rules": {
+  "reoffered_deliver_items": [
+   {
+    "message_id": "msg-c7d4ad885d5a",
+    "tool": "deliver",
+    "offers": 2,
+    "acks_dropped": 1,
+    "reply_calls": 1
+   }
+  ],
+  "webhook_reply": {
+   "message_id": "msg-12df3ca036f5",
+   "webhook_id": "wh_918cc08a7b7f",
+   "output": {
+    "ok": true
+   }
+  }
+ },
+ "deliveries": [
+  {
+   "step": "r1-basic",
+   "phase": "before_change",
+   "request_id": "req-001",
+   "account": "acct-1",
+   "amount_cents": 1000,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "1.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-001",
+    "status": "handled",
+    "served_by_version": "1.0.0",
+    "summary": "R1: credited 1000 cents to acct-1 (limit 5000 cents)"
+   },
+   "ok": true,
+   "seconds": 0.05
+  },
+  {
+   "step": "r1-at-limit",
+   "phase": "before_change",
+   "request_id": "req-002",
+   "account": "acct-1",
+   "amount_cents": 5000,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "1.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-002",
+    "status": "handled",
+    "served_by_version": "1.0.0",
+    "summary": "R1: credited 5000 cents to acct-1 (limit 5000 cents)"
+   },
+   "ok": true,
+   "seconds": 0.05
+  },
+  {
+   "step": "r2-above-limit",
+   "phase": "before_change",
+   "request_id": "req-003",
+   "account": "acct-1",
+   "amount_cents": 5001,
+   "expected": {
+    "status": "rejected",
+    "rule": "R2",
+    "served_by_version": "1.0.0",
+    "credits": 0
+   },
+   "got": {
+    "request_id": "req-003",
+    "status": "rejected",
+    "served_by_version": "1.0.0",
+    "summary": "R2: not credited; amount 5001 is above the credit limit of 5000 cents"
+   },
+   "ok": true,
+   "seconds": 0.21
+  },
+  {
+   "step": "r4-503-recovered",
+   "phase": "before_change",
+   "request_id": "req-004",
+   "account": "acct-503",
+   "amount_cents": 2500,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "1.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-004",
+    "status": "handled",
+    "served_by_version": "1.0.0",
+    "summary": "R1: credited 2500 cents to acct-503 (limit 5000 cents)"
+   },
+   "ok": true,
+   "seconds": 0.67
+  },
+  {
+   "step": "r3-frozen",
+   "phase": "before_change",
+   "request_id": "req-005",
+   "account": "acct-frozen",
+   "amount_cents": 1000,
+   "expected": {
+    "status": "rejected",
+    "rule": "R3",
+    "served_by_version": "1.0.0",
+    "credits": 0
+   },
+   "got": {
+    "request_id": "req-005",
+    "status": "rejected",
+    "served_by_version": "1.0.0",
+    "summary": "R3: not credited; unknown or frozen account, or a malformed request"
+   },
+   "ok": true,
+   "seconds": 0.04
+  },
+  {
+   "step": "r3-unknown",
+   "phase": "before_change",
+   "request_id": "req-006",
+   "account": "acct-404",
+   "amount_cents": 1000,
+   "expected": {
+    "status": "rejected",
+    "rule": "R3",
+    "served_by_version": "1.0.0",
+    "credits": 0
+   },
+   "got": {
+    "request_id": "req-006",
+    "status": "rejected",
+    "served_by_version": "1.0.0",
+    "summary": "R3: not credited; unknown or frozen account, or a malformed request"
+   },
+   "ok": true,
+   "seconds": 0.18
+  },
+  {
+   "step": "duplicate-request-id",
+   "phase": "before_change",
+   "request_id": "req-001",
+   "account": "acct-1",
+   "amount_cents": 1000,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "1.0.0",
+    "credits": null
+   },
+   "got": {
+    "request_id": "req-001",
+    "status": "handled",
+    "served_by_version": "1.0.0",
+    "summary": "R1: credited 1000 cents to acct-1 (limit 5000 cents)"
+   },
+   "ok": true,
+   "seconds": 0.21
+  },
+  {
+   "step": "r1-3000",
+   "phase": "before_change",
+   "request_id": "req-007",
+   "account": "acct-1",
+   "amount_cents": 3000,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "1.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-007",
+    "status": "handled",
+    "served_by_version": "1.0.0",
+    "summary": "R1: credited 3000 cents to acct-1 (limit 5000 cents)"
+   },
+   "ok": true,
+   "seconds": 0.14
+  },
+  {
+   "step": "uncertain-response-lost",
+   "phase": "before_change",
+   "request_id": "req-008",
+   "account": "acct-lost",
+   "amount_cents": 1200,
+   "expected": {
+    "status": "deferred",
+    "rule": "R4",
+    "served_by_version": "1.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-008",
+    "status": "deferred",
+    "served_by_version": "1.0.0",
+    "summary": "R4: credit to acct-lost not confirmed yet; it is retried with the same key credit:req-008"
+   },
+   "ok": true,
+   "seconds": 30.11,
+   "credits_after_wait": 1
+  },
+  {
+   "step": "limit-2000-at-limit",
+   "phase": "after_change",
+   "request_id": "req-101",
+   "account": "acct-1",
+   "amount_cents": 2000,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "2.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-101",
+    "status": "handled",
+    "served_by_version": "2.0.0",
+    "summary": "R1: credited 2000 cents to acct-1 (limit 2000 cents)"
+   },
+   "ok": true,
+   "seconds": 0.05
+  },
+  {
+   "step": "limit-2000-above",
+   "phase": "after_change",
+   "request_id": "req-102",
+   "account": "acct-1",
+   "amount_cents": 3000,
+   "expected": {
+    "status": "rejected",
+    "rule": "R2",
+    "served_by_version": "2.0.0",
+    "credits": 0
+   },
+   "got": {
+    "request_id": "req-102",
+    "status": "rejected",
+    "served_by_version": "2.0.0",
+    "summary": "R2: not credited; amount 3000 is above the credit limit of 2000 cents"
+   },
+   "ok": true,
+   "seconds": 0.04
+  },
+  {
+   "step": "limit-2000-503-used",
+   "phase": "after_change",
+   "request_id": "req-103",
+   "account": "acct-503",
+   "amount_cents": 1500,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "2.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-103",
+    "status": "handled",
+    "served_by_version": "2.0.0",
+    "summary": "R1: credited 1500 cents to acct-503 (limit 2000 cents)"
+   },
+   "ok": true,
+   "seconds": 0.06
+  },
+  {
+   "step": "resend-req-001-new-id",
+   "phase": "after_change",
+   "request_id": "req-201",
+   "account": "acct-1",
+   "amount_cents": 1000,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "2.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-201",
+    "status": "handled",
+    "served_by_version": "2.0.0",
+    "summary": "R1: credited 1000 cents to acct-1 (limit 2000 cents)"
+   },
+   "ok": true,
+   "seconds": 0.05
+  },
+  {
+   "step": "resend-req-007-new-id",
+   "phase": "after_change",
+   "request_id": "req-202",
+   "account": "acct-1",
+   "amount_cents": 3000,
+   "expected": {
+    "status": "rejected",
+    "rule": "R2",
+    "served_by_version": "2.0.0",
+    "credits": 0
+   },
+   "got": {
+    "request_id": "req-202",
+    "status": "rejected",
+    "served_by_version": "2.0.0",
+    "summary": "R2: not credited; amount 3000 is above the credit limit of 2000 cents"
+   },
+   "ok": true,
+   "seconds": 0.17
+  }
+ ],
+ "seconds": 45.7,
+ "reasons": [],
+ "ok": true
+}

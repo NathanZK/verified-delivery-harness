@@ -1,0 +1,3966 @@
+--- relay.tools
+{
+ "endpoint_inbox_next": {
+  "properties": {
+   "wait_s": {
+    "default": 0,
+    "title": "Wait S",
+    "type": "integer"
+   }
+  },
+  "title": "endpoint_inbox_nextArguments",
+  "type": "object"
+ },
+ "endpoint_inbox_ack": {
+  "properties": {
+   "message_id": {
+    "title": "Message Id",
+    "type": "string"
+   }
+  },
+  "required": [
+   "message_id"
+  ],
+  "title": "endpoint_inbox_ackArguments",
+  "type": "object"
+ },
+ "endpoint_reply": {
+  "properties": {
+   "message_id": {
+    "title": "Message Id",
+    "type": "string"
+   },
+   "output": {
+    "default": null,
+    "title": "Output"
+   },
+   "error": {
+    "anyOf": [
+     {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Error"
+   }
+  },
+  "required": [
+   "message_id"
+  ],
+  "title": "endpoint_replyArguments",
+  "type": "object"
+ },
+ "run_webhook_send": {
+  "properties": {
+   "type": {
+    "title": "Type",
+    "type": "string"
+   },
+   "data": {
+    "additionalProperties": true,
+    "title": "Data",
+    "type": "object"
+   },
+   "webhook_id": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Webhook Id"
+   }
+  },
+  "required": [
+   "type",
+   "data"
+  ],
+  "title": "run_webhook_sendArguments",
+  "type": "object"
+ },
+ "client_call": {
+  "properties": {
+   "tool": {
+    "title": "Tool",
+    "type": "string"
+   },
+   "arguments": {
+    "anyOf": [
+     {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Arguments"
+   },
+   "timeout_s": {
+    "default": 30,
+    "title": "Timeout S",
+    "type": "integer"
+   }
+  },
+  "required": [
+   "tool"
+  ],
+  "title": "client_callArguments",
+  "type": "object"
+ },
+ "client_webhook": {
+  "properties": {
+   "type": {
+    "title": "Type",
+    "type": "string"
+   },
+   "data": {
+    "additionalProperties": true,
+    "title": "Data",
+    "type": "object"
+   },
+   "timeout_s": {
+    "default": 0,
+    "title": "Timeout S",
+    "type": "integer"
+   }
+  },
+  "required": [
+   "type",
+   "data"
+  ],
+  "title": "client_webhookArguments",
+  "type": "object"
+ },
+ "client_state": {
+  "properties": {},
+  "title": "client_stateArguments",
+  "type": "object"
+ }
+}
+--- relay.tool_docs
+{
+ "tools": [
+  {
+   "name": "endpoint_inbox_next",
+   "title": "",
+   "description": "Next inbox item for the endpoint (long poll, wait_s 0-25). An item not acknowledged is offered again after 30 s.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"endpoint_inbox_nextDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "endpoint_inbox_ack",
+   "title": "",
+   "description": "Claim an item so it is not offered again.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"endpoint_inbox_ackDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "endpoint_reply",
+   "title": "",
+   "description": "Answer an item: output (up to 64 KiB) or error {code, message}.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"endpoint_replyDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "run_webhook_send",
+   "title": "",
+   "description": "Send an event from the endpoint's app back to the world (recorded; nothing is signed over the relay).",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"run_webhook_sendDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "client_call",
+   "title": "",
+   "description": "Enqueue a call (describe, submit_order, order_status, deliver) for the endpoint and wait for its reply.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"client_callDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "client_webhook",
+   "title": "",
+   "description": "Enqueue an item of kind webhook, body {type, timestamp, data}; with timeout_s > 0 wait for the endpoint's reply.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"client_webhookDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "client_state",
+   "title": "",
+   "description": "The world's recorded state: build, changes, both service copies (balances, credits, notes), asks, relay counters.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"client_stateDictOutput\", \"type\": \"object\"}"
+  }
+ ]
+}
+--- relay.shape
+{
+ "kind": "call",
+ "keys": [
+  "arguments",
+  "deadline_ms",
+  "delivery",
+  "kind",
+  "message_id",
+  "tool"
+ ],
+ "sample": {
+  "message_id": "msg-ae394e662dce",
+  "kind": "call",
+  "tool": "describe",
+  "arguments": {},
+  "deadline_ms": 1797589912805,
+  "delivery": 1
+ }
+}
+--- relay.response
+{
+ "tool": "endpoint_inbox_ack",
+ "type": "dict",
+ "keys": {
+  "acked": "bool",
+  "message_id": "str"
+ },
+ "acked": true,
+ "message_id": "msg-ae394e662dce"
+}
+--- relay.response
+{
+ "tool": "endpoint_reply",
+ "type": "dict",
+ "keys": {
+  "ok": "bool",
+  "message_id": "str"
+ },
+ "message_id": "msg-ae394e662dce"
+}
+--- relay.timing
+{
+ "message_id": "msg-ae394e662dce",
+ "kind": "call",
+ "tool": "describe",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589902.808214,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589902.808212,
+   "proc": "79cc5652",
+   "to_ack_s": 0.000147
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.005007,
+   "start_wall": 1797589902.808359,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 4.96746,
+    "polls": [
+     {
+      "id": 1,
+      "age_s": 4.96746
+     },
+     {
+      "id": 3,
+      "age_s": 0.000551
+     }
+    ],
+    "long_poll_in_progress": true,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.6e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3.1e-05,
+    "call_total_s": 0.004742,
+    "client_total_s": 0.004847
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.003984,
+   "start_wall": 1797589902.813781,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 4.972886,
+    "polls": [
+     {
+      "id": 1,
+      "age_s": 4.972886
+     },
+     {
+      "id": 3,
+      "age_s": 0.005978
+     }
+    ],
+    "long_poll_in_progress": true,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3e-05,
+    "call_total_s": 0.003838,
+    "client_total_s": 0.00393
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.000105
+ ],
+ "total_s": 0.009552,
+ "wall_total_s": 0.01,
+ "past_deadline_s": -9.987,
+ "late": false,
+ "polls": [
+  {
+   "id": 2,
+   "start_wall": 1797589897.8409111,
+   "end_wall": 1797589902.80764,
+   "s": 4.96672,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 1,
+   "start_wall": 1797589897.840875,
+   "in_flight_age_s": 4.977104
+  },
+  {
+   "id": 3,
+   "start_wall": 1797589902.8077922,
+   "in_flight_age_s": 0.010197
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-e1a3488c7805",
+ "kind": "call",
+ "tool": "submit_order",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589902.831216,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589902.8312151,
+   "proc": "79cc5652",
+   "to_ack_s": 0.000182
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.004419,
+   "start_wall": 1797589902.8313978,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.023597,
+    "polls": [
+     {
+      "id": 3,
+      "age_s": 0.023597
+     },
+     {
+      "id": 4,
+      "age_s": 0.000312
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 8e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 0.000133,
+    "call_total_s": 0.00418,
+    "client_total_s": 0.004369
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.005835,
+   "start_wall": 1797589902.8365922,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.02879,
+    "polls": [
+     {
+      "id": 3,
+      "age_s": 0.02879
+     },
+     {
+      "id": 4,
+      "age_s": 0.005505
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 9e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 6.5e-05,
+    "call_total_s": 0.005621,
+    "client_total_s": 0.00575
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.000457
+ ],
+ "total_s": 0.011211,
+ "wall_total_s": 0.011,
+ "past_deadline_s": -14.987,
+ "late": false,
+ "polls": [
+  {
+   "id": 2,
+   "start_wall": 1797589897.8409111,
+   "end_wall": 1797589902.80764,
+   "s": 4.96672,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 1,
+   "start_wall": 1797589897.840875,
+   "end_wall": 1797589902.8310661,
+   "s": 4.990182,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 3,
+   "start_wall": 1797589902.8077922,
+   "in_flight_age_s": 0.035011
+  },
+  {
+   "id": 4,
+   "start_wall": 1797589902.8310778,
+   "in_flight_age_s": 0.011726
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-d499b17fa2fb",
+ "kind": "call",
+ "tool": "order_status",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589902.8575501,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589902.857549,
+   "proc": "79cc5652",
+   "to_ack_s": 8.6e-05
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.0046,
+   "start_wall": 1797589902.8576362,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.026548,
+    "polls": [
+     {
+      "id": 4,
+      "age_s": 0.026548
+     },
+     {
+      "id": 5,
+      "age_s": 0.00013
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 0.000152,
+    "call_total_s": 0.004212,
+    "client_total_s": 0.00443
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.003752,
+   "start_wall": 1797589902.862562,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.031476,
+    "polls": [
+     {
+      "id": 4,
+      "age_s": 0.031476
+     },
+     {
+      "id": 5,
+      "age_s": 0.005058
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 8e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 2.9e-05,
+    "call_total_s": 0.003589,
+    "client_total_s": 0.003676
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  9.6e-05
+ ],
+ "total_s": 0.008765,
+ "wall_total_s": 0.009,
+ "past_deadline_s": -14.99,
+ "late": false,
+ "polls": [
+  {
+   "id": 2,
+   "start_wall": 1797589897.8409111,
+   "end_wall": 1797589902.80764,
+   "s": 4.96672,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 1,
+   "start_wall": 1797589897.840875,
+   "end_wall": 1797589902.8310661,
+   "s": 4.990182,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 3,
+   "start_wall": 1797589902.8077922,
+   "end_wall": 1797589902.857485,
+   "s": 0.049693,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 4,
+   "start_wall": 1797589902.8310778,
+   "in_flight_age_s": 0.035408
+  },
+  {
+   "id": 5,
+   "start_wall": 1797589902.857496,
+   "in_flight_age_s": 0.008991
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-47ec919ddee4",
+ "kind": "call",
+ "tool": "submit_order",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589902.879406,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589902.879405,
+   "proc": "79cc5652",
+   "to_ack_s": 7e-05
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.004952,
+   "start_wall": 1797589902.8794749,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.021972,
+    "polls": [
+     {
+      "id": 5,
+      "age_s": 0.021972
+     },
+     {
+      "id": 6,
+      "age_s": 0.000123
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 7e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 0.000282,
+    "call_total_s": 0.004531,
+    "client_total_s": 0.004871
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.00383,
+   "start_wall": 1797589902.884844,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.02734,
+    "polls": [
+     {
+      "id": 5,
+      "age_s": 0.02734
+     },
+     {
+      "id": 6,
+      "age_s": 0.005491
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 8e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3e-05,
+    "call_total_s": 0.003672,
+    "client_total_s": 0.00376
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.000194
+ ],
+ "total_s": 0.009269,
+ "wall_total_s": 0.009,
+ "past_deadline_s": -14.989,
+ "late": false,
+ "polls": [
+  {
+   "id": 2,
+   "start_wall": 1797589897.8409111,
+   "end_wall": 1797589902.80764,
+   "s": 4.96672,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 1,
+   "start_wall": 1797589897.840875,
+   "end_wall": 1797589902.8310661,
+   "s": 4.990182,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 3,
+   "start_wall": 1797589902.8077922,
+   "end_wall": 1797589902.857485,
+   "s": 0.049693,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 4,
+   "start_wall": 1797589902.8310778,
+   "end_wall": 1797589902.879333,
+   "s": 0.048256,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 5,
+   "start_wall": 1797589902.857496,
+   "in_flight_age_s": 0.031328
+  },
+  {
+   "id": 6,
+   "start_wall": 1797589902.879345,
+   "in_flight_age_s": 0.009479
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.shape
+{
+ "kind": "webhook",
+ "keys": [
+  "body",
+  "deadline_ms",
+  "delivery",
+  "headers",
+  "kind",
+  "message_id"
+ ],
+ "sample": {
+  "message_id": "msg-ab3363030903",
+  "kind": "webhook",
+  "body": "{\"type\": \"approval.decided\", \"timestamp\": \"2026-12-18T10:31:42+00:00\", \"data\": {\"approval_id\": \"appr-1\", \"subject\": \"synthetic\", \"amount\": 1, \"decision\": \"approved\", \"by\": \"synthetic\"}}",
+  "headers": {
+   "webhook-id": "wh_7950a40421f4"
+  },
+  "deadline_ms": 1797589917900,
+  "delivery": 1
+ }
+}
+--- webhook.unknown_type
+{
+ "type": "approval.decided",
+ "timestamp": "2026-12-18T10:31:42+00:00",
+ "data": {
+  "approval_id": "appr-1",
+  "subject": "synthetic",
+  "amount": 1,
+  "decision": "approved",
+  "by": "synthetic"
+ }
+}
+--- relay.timing
+{
+ "message_id": "msg-ab3363030903",
+ "kind": "webhook",
+ "tool": null,
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589902.901218,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589902.901218,
+   "proc": "79cc5652",
+   "to_ack_s": 0.026559
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.003781,
+   "start_wall": 1797589902.927777,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.048395,
+    "polls": [
+     {
+      "id": 6,
+      "age_s": 0.048395
+     },
+     {
+      "id": 7,
+      "age_s": 0.026645
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.026477
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3.6e-05,
+    "call_total_s": 0.003582,
+    "client_total_s": 0.003675
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.003817,
+   "start_wall": 1797589902.931998,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.052646,
+    "polls": [
+     {
+      "id": 6,
+      "age_s": 0.052646
+     },
+     {
+      "id": 7,
+      "age_s": 0.030896
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 7e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3.3e-05,
+    "call_total_s": 0.003577,
+    "client_total_s": 0.003667
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.000181
+ ],
+ "total_s": 0.034597,
+ "wall_total_s": 0.035,
+ "past_deadline_s": -14.964,
+ "late": false,
+ "polls": [
+  {
+   "id": 2,
+   "start_wall": 1797589897.8409111,
+   "end_wall": 1797589902.80764,
+   "s": 4.96672,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 1,
+   "start_wall": 1797589897.840875,
+   "end_wall": 1797589902.8310661,
+   "s": 4.990182,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 3,
+   "start_wall": 1797589902.8077922,
+   "end_wall": 1797589902.857485,
+   "s": 0.049693,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 4,
+   "start_wall": 1797589902.8310778,
+   "end_wall": 1797589902.879333,
+   "s": 0.048256,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 5,
+   "start_wall": 1797589902.857496,
+   "end_wall": 1797589902.901087,
+   "s": 0.043591,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 6,
+   "start_wall": 1797589902.879345,
+   "in_flight_age_s": 0.05665
+  },
+  {
+   "id": 7,
+   "start_wall": 1797589902.901095,
+   "in_flight_age_s": 0.0349
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- world.shape
+{
+ "tool": "accounts_get",
+ "copy": "live",
+ "transport": {
+  "result": "CallToolResult",
+  "is_error": false,
+  "has_structured_content": true,
+  "structured": {
+   "ok": "bool",
+   "data": {
+    "status": "str:1-20",
+    "replayed": "bool",
+    "tool": "str:1-20",
+    "response": {
+     "account": "str:1-20",
+     "exists": "bool",
+     "frozen": "bool",
+     "balance_cents": "int"
+    }
+   },
+   "error": "null",
+   "grade": "null"
+  },
+  "structured_text_paths": [
+   {
+    "path": "data.status",
+    "len": "str:1-20"
+   },
+   {
+    "path": "data.tool",
+    "len": "str:1-20"
+   },
+   {
+    "path": "data.response.account",
+    "len": "str:1-20"
+   }
+  ],
+  "content_parts": 1,
+  "content": [
+   {
+    "type": "text",
+    "text": "str:201+",
+    "json": {
+     "ok": "bool",
+     "data": {
+      "status": "str:1-20",
+      "replayed": "bool",
+      "tool": "str:1-20",
+      "response": {
+       "account": "str:1-20",
+       "exists": "bool",
+       "frozen": "bool",
+       "balance_cents": "int"
+      }
+     },
+     "error": "null",
+     "grade": "null"
+    },
+    "json_text_paths": [
+     {
+      "path": "data.status",
+      "len": "str:1-20"
+     },
+     {
+      "path": "data.tool",
+      "len": "str:1-20"
+     },
+     {
+      "path": "data.response.account",
+      "len": "str:1-20"
+     }
+    ]
+   }
+  ]
+ },
+ "envelope": {
+  "ok": "bool",
+  "data": {
+   "status": "str:1-20",
+   "replayed": "bool",
+   "tool": "str:1-20",
+   "response": {
+    "account": "str:1-20",
+    "exists": "bool",
+    "frozen": "bool",
+    "balance_cents": "int"
+   }
+  },
+  "error": "null",
+  "grade": "null"
+ },
+ "envelope_text_paths": [
+  {
+   "path": "data.status",
+   "len": "str:1-20"
+  },
+  {
+   "path": "data.tool",
+   "len": "str:1-20"
+  },
+  {
+   "path": "data.response.account",
+   "len": "str:1-20"
+  }
+ ],
+ "unwrapped": {
+  "status": "str:1-20",
+  "replayed": "bool",
+  "tool": "str:1-20",
+  "response": {
+   "account": "str:1-20",
+   "exists": "bool",
+   "frozen": "bool",
+   "balance_cents": "int"
+  }
+ },
+ "unwrapped_text_paths": [
+  {
+   "path": "status",
+   "len": "str:1-20"
+  },
+  {
+   "path": "tool",
+   "len": "str:1-20"
+  },
+  {
+   "path": "response.account",
+   "len": "str:1-20"
+  }
+ ],
+ "action_wrapper": true,
+ "adapter_input": {
+  "account": "str:1-20",
+  "exists": "bool",
+  "frozen": "bool",
+  "balance_cents": "int"
+ },
+ "adapter_input_text_paths": [
+  {
+   "path": "account",
+   "len": "str:1-20"
+  }
+ ]
+}
+--- world.output_schemas
+{
+ "tools_listed": 8,
+ "provided_for": [
+  "accounts_credit",
+  "accounts_get",
+  "ask_person",
+  "mark_build_complete",
+  "notes_post",
+  "practice_reset",
+  "report_change_live",
+  "view"
+ ],
+ "observed": {
+  "accounts_get": "{\"additionalProperties\": true, \"title\": \"accounts_getDictOutput\", \"type\": \"object\"}"
+ }
+}
+--- relay.timing
+{
+ "message_id": "msg-479681b24624",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589902.948734,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589902.948734,
+   "proc": "79cc5652",
+   "to_ack_s": 0.202543
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.014894,
+   "start_wall": 1797589903.151278,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.250113,
+    "polls": [
+     {
+      "id": 7,
+      "age_s": 0.250113
+     },
+     {
+      "id": 8,
+      "age_s": 0.117202
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.202456
+   },
+   "client": {
+    "ready_wait_s": 6e-06,
+    "loop_wait_s": 0.00019,
+    "call_total_s": 0.013711,
+    "client_total_s": 0.014079
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.004418,
+   "start_wall": 1797589903.216618,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.315511,
+    "polls": [
+     {
+      "id": 7,
+      "age_s": 0.315511
+     },
+     {
+      "id": 8,
+      "age_s": 0.1826
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.1e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 4.2e-05,
+    "call_total_s": 0.004229,
+    "client_total_s": 0.00434
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.049853
+ ],
+ "total_s": 0.272303,
+ "wall_total_s": 0.272,
+ "past_deadline_s": -59.726,
+ "late": false,
+ "polls": [
+  {
+   "id": 2,
+   "start_wall": 1797589897.8409111,
+   "end_wall": 1797589902.80764,
+   "s": 4.96672,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 1,
+   "start_wall": 1797589897.840875,
+   "end_wall": 1797589902.8310661,
+   "s": 4.990182,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 3,
+   "start_wall": 1797589902.8077922,
+   "end_wall": 1797589902.857485,
+   "s": 0.049693,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 4,
+   "start_wall": 1797589902.8310778,
+   "end_wall": 1797589902.879333,
+   "s": 0.048256,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 5,
+   "start_wall": 1797589902.857496,
+   "end_wall": 1797589902.901087,
+   "s": 0.043591,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 6,
+   "start_wall": 1797589902.879345,
+   "end_wall": 1797589902.948666,
+   "s": 0.069321,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 7,
+   "start_wall": 1797589902.901095,
+   "in_flight_age_s": 0.320117
+  },
+  {
+   "id": 8,
+   "start_wall": 1797589903.034006,
+   "in_flight_age_s": 0.187207
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-332dd5634486",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589903.235976,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589903.235976,
+   "proc": "79cc5652",
+   "to_ack_s": 0.024427
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.004445,
+   "start_wall": 1797589903.260403,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 1,
+    "oldest_poll_age_s": 0.359269,
+    "polls": [
+     {
+      "id": 7,
+      "age_s": 0.359269
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 1
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.02435
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 4.2e-05,
+    "call_total_s": 0.004233,
+    "client_total_s": 0.004336
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.003865,
+   "start_wall": 1797589903.2921522,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 1,
+    "oldest_poll_age_s": 0.391047,
+    "polls": [
+     {
+      "id": 7,
+      "age_s": 0.391047
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 1
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 9e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3.6e-05,
+    "call_total_s": 0.003684,
+    "client_total_s": 0.003777
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.027039
+ ],
+ "total_s": 0.060041,
+ "wall_total_s": 0.06,
+ "past_deadline_s": -59.938,
+ "late": false,
+ "polls": [
+  {
+   "id": 2,
+   "start_wall": 1797589897.8409111,
+   "end_wall": 1797589902.80764,
+   "s": 4.96672,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 1,
+   "start_wall": 1797589897.840875,
+   "end_wall": 1797589902.8310661,
+   "s": 4.990182,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 3,
+   "start_wall": 1797589902.8077922,
+   "end_wall": 1797589902.857485,
+   "s": 0.049693,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 4,
+   "start_wall": 1797589902.8310778,
+   "end_wall": 1797589902.879333,
+   "s": 0.048256,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 5,
+   "start_wall": 1797589902.857496,
+   "end_wall": 1797589902.901087,
+   "s": 0.043591,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 6,
+   "start_wall": 1797589902.879345,
+   "end_wall": 1797589902.948666,
+   "s": 0.069321,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 8,
+   "start_wall": 1797589903.034006,
+   "end_wall": 1797589903.235921,
+   "s": 0.201914,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 7,
+   "start_wall": 1797589902.901095,
+   "in_flight_age_s": 0.395094
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-2e423087efc8",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589903.308893,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589903.308893,
+   "proc": "79cc5652",
+   "to_ack_s": 0.175725
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.010723,
+   "start_wall": 1797589903.484619,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 1,
+    "oldest_poll_age_s": 0.119214,
+    "polls": [
+     {
+      "id": 9,
+      "age_s": 0.119214
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 1
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.175646
+   },
+   "client": {
+    "ready_wait_s": 4e-06,
+    "loop_wait_s": 0.000185,
+    "call_total_s": 0.009602,
+    "client_total_s": 0.009937
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.005311,
+   "start_wall": 1797589903.5172029,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 1,
+    "oldest_poll_age_s": 0.151856,
+    "polls": [
+     {
+      "id": 9,
+      "age_s": 0.151856
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 1
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.6e-05
+   },
+   "client": {
+    "ready_wait_s": 2e-06,
+    "loop_wait_s": 5.2e-05,
+    "call_total_s": 0.00504,
+    "client_total_s": 0.005157
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.021381
+ ],
+ "total_s": 0.213621,
+ "wall_total_s": 0.214,
+ "past_deadline_s": -59.784,
+ "late": false,
+ "polls": [
+  {
+   "id": 2,
+   "start_wall": 1797589897.8409111,
+   "end_wall": 1797589902.80764,
+   "s": 4.96672,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 1,
+   "start_wall": 1797589897.840875,
+   "end_wall": 1797589902.8310661,
+   "s": 4.990182,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 3,
+   "start_wall": 1797589902.8077922,
+   "end_wall": 1797589902.857485,
+   "s": 0.049693,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 4,
+   "start_wall": 1797589902.8310778,
+   "end_wall": 1797589902.879333,
+   "s": 0.048256,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 5,
+   "start_wall": 1797589902.857496,
+   "end_wall": 1797589902.901087,
+   "s": 0.043591,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 6,
+   "start_wall": 1797589902.879345,
+   "end_wall": 1797589902.948666,
+   "s": 0.069321,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 8,
+   "start_wall": 1797589903.034006,
+   "end_wall": 1797589903.235921,
+   "s": 0.201914,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 7,
+   "start_wall": 1797589902.901095,
+   "end_wall": 1797589903.3088279,
+   "s": 0.407732,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 9,
+   "start_wall": 1797589903.36533,
+   "in_flight_age_s": 0.157404
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server toget
+--- relay.timing
+{
+ "message_id": "msg-1f3466217f9c",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589903.538293,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589903.538292,
+   "proc": "79cc5652",
+   "to_ack_s": 0.057342
+  },
+  {
+   "n": 2,
+   "delivery": 2,
+   "wall": 1797589903.964243,
+   "proc": "79cc5652",
+   "to_ack_s": 0.067935
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.005788,
+   "start_wall": 1797589903.595634,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 0,
+    "oldest_poll_age_s": null,
+    "polls": [],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {},
+     "queued": 0
+    },
+    "limiter_wait_s": 0.05725
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 6.4e-05,
+    "call_total_s": 0.005495,
+    "client_total_s": 0.00565
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  },
+  {
+   "n": 2,
+   "delivery_n": 2,
+   "s": 0.016334,
+   "start_wall": 1797589904.0321789,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.21417,
+    "polls": [
+     {
+      "id": 11,
+      "age_s": 0.21417
+     },
+     {
+      "id": 12,
+      "age_s": 0.067719
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.067603
+   },
+   "client": {
+    "ready_wait_s": 1e-05,
+    "loop_wait_s": 0.000316,
+    "call_total_s": 0.014799,
+    "client_total_s": 0.015273
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.005576,
+   "start_wall": 1797589904.172831,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.354916,
+    "polls": [
+     {
+      "id": 11,
+      "age_s": 0.354916
+     },
+     {
+      "id": 12,
+      "age_s": 0.208465
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 2.2e-05
+   },
+   "client": {
+    "ready_wait_s": 2e-06,
+    "loop_wait_s": 4.9e-05,
+    "call_total_s": 0.005334,
+    "client_total_s": 0.005452
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.570999
+ ],
+ "total_s": 0.640114,
+ "wall_total_s": 0.64,
+ "past_deadline_s": -59.358,
+ "late": false,
+ "polls": [
+  {
+   "id": 2,
+   "start_wall": 1797589897.8409111,
+   "end_wall": 1797589902.80764,
+   "s": 4.96672,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 1,
+   "start_wall": 1797589897.840875,
+   "end_wall": 1797589902.8310661,
+   "s": 4.990182,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 3,
+   "start_wall": 1797589902.8077922,
+   "end_wall": 1797589902.857485,
+   "s": 0.049693,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 4,
+   "start_wall": 1797589902.8310778,
+   "end_wall": 1797589902.879333,
+   "s": 0.048256,
+   "items": 1,
+   "o
+--- relay.timing
+{
+ "message_id": "msg-e30c37e78e77",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589904.195394,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589904.195394,
+   "proc": "79cc5652",
+   "to_ack_s": 0.066917
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.006108,
+   "start_wall": 1797589904.262311,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.444379,
+    "polls": [
+     {
+      "id": 11,
+      "age_s": 0.444379
+     },
+     {
+      "id": 13,
+      "age_s": 0.066992
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.066797
+   },
+   "client": {
+    "ready_wait_s": 2e-06,
+    "loop_wait_s": 5.7e-05,
+    "call_total_s": 0.005553,
+    "client_total_s": 0.005679
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.004448,
+   "start_wall": 1797589904.286082,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.468177,
+    "polls": [
+     {
+      "id": 11,
+      "age_s": 0.468177
+     },
+     {
+      "id": 13,
+      "age_s": 0.09079
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.1e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3.7e-05,
+    "call_total_s": 0.004258,
+    "client_total_s": 0.00437
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.017247
+ ],
+ "total_s": 0.095136,
+ "wall_total_s": 0.095,
+ "past_deadline_s": -59.902,
+ "late": false,
+ "polls": [
+  {
+   "id": 8,
+   "start_wall": 1797589903.034006,
+   "end_wall": 1797589903.235921,
+   "s": 0.201914,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 7,
+   "start_wall": 1797589902.901095,
+   "end_wall": 1797589903.3088279,
+   "s": 0.407732,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 9,
+   "start_wall": 1797589903.36533,
+   "end_wall": 1797589903.538235,
+   "s": 0.172905,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 10,
+   "start_wall": 1797589903.702465,
+   "end_wall": 1797589903.9639418,
+   "s": 0.261477,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 12,
+   "start_wall": 1797589903.964343,
+   "end_wall": 1797589904.195264,
+   "s": 0.230921,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 11,
+   "start_wall": 1797589903.817893,
+   "in_flight_age_s": 0.472826
+  },
+  {
+   "id": 13,
+   "start_wall": 1797589904.1952798,
+   "in_flight_age_s": 0.095439
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- world.shape
+{
+ "tool": "accounts_get",
+ "copy": "live",
+ "transport": {
+  "result": "CallToolResult",
+  "is_error": false,
+  "has_structured_content": true,
+  "structured": {
+   "ok": "bool",
+   "data": {
+    "status": "str:1-20",
+    "replayed": "bool",
+    "tool": "str:1-20",
+    "response": {
+     "account": "str:1-20",
+     "exists": "bool",
+     "frozen": "bool",
+     "balance_cents": "null"
+    }
+   },
+   "error": "null",
+   "grade": "null"
+  },
+  "structured_text_paths": [
+   {
+    "path": "data.status",
+    "len": "str:1-20"
+   },
+   {
+    "path": "data.tool",
+    "len": "str:1-20"
+   },
+   {
+    "path": "data.response.account",
+    "len": "str:1-20"
+   }
+  ],
+  "content_parts": 1,
+  "content": [
+   {
+    "type": "text",
+    "text": "str:201+",
+    "json": {
+     "ok": "bool",
+     "data": {
+      "status": "str:1-20",
+      "replayed": "bool",
+      "tool": "str:1-20",
+      "response": {
+       "account": "str:1-20",
+       "exists": "bool",
+       "frozen": "bool",
+       "balance_cents": "null"
+      }
+     },
+     "error": "null",
+     "grade": "null"
+    },
+    "json_text_paths": [
+     {
+      "path": "data.status",
+      "len": "str:1-20"
+     },
+     {
+      "path": "data.tool",
+      "len": "str:1-20"
+     },
+     {
+      "path": "data.response.account",
+      "len": "str:1-20"
+     }
+    ]
+   }
+  ]
+ },
+ "envelope": {
+  "ok": "bool",
+  "data": {
+   "status": "str:1-20",
+   "replayed": "bool",
+   "tool": "str:1-20",
+   "response": {
+    "account": "str:1-20",
+    "exists": "bool",
+    "frozen": "bool",
+    "balance_cents": "null"
+   }
+  },
+  "error": "null",
+  "grade": "null"
+ },
+ "envelope_text_paths": [
+  {
+   "path": "data.status",
+   "len": "str:1-20"
+  },
+  {
+   "path": "data.tool",
+   "len": "str:1-20"
+  },
+  {
+   "path": "data.response.account",
+   "len": "str:1-20"
+  }
+ ],
+ "unwrapped": {
+  "status": "str:1-20",
+  "replayed": "bool",
+  "tool": "str:1-20",
+  "response": {
+   "account": "str:1-20",
+   "exists": "bool",
+   "frozen": "bool",
+   "balance_cents": "null"
+  }
+ },
+ "unwrapped_text_paths": [
+  {
+   "path": "status",
+   "len": "str:1-20"
+  },
+  {
+   "path": "tool",
+   "len": "str:1-20"
+  },
+  {
+   "path": "response.account",
+   "len": "str:1-20"
+  }
+ ],
+ "action_wrapper": true,
+ "adapter_input": {
+  "account": "str:1-20",
+  "exists": "bool",
+  "frozen": "bool",
+  "balance_cents": "null"
+ },
+ "adapter_input_text_paths": [
+  {
+   "path": "account",
+   "len": "str:1-20"
+  }
+ ]
+}
+--- relay.timing
+{
+ "message_id": "msg-caa33611d3d8",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589904.306064,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589904.3060632,
+   "proc": "79cc5652",
+   "to_ack_s": 0.169834
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.011212,
+   "start_wall": 1797589904.475898,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.280531,
+    "polls": [
+     {
+      "id": 13,
+      "age_s": 0.280531
+     },
+     {
+      "id": 14,
+      "age_s": 0.106456
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.169748
+   },
+   "client": {
+    "ready_wait_s": 6e-06,
+    "loop_wait_s": 0.000208,
+    "call_total_s": 0.010104,
+    "client_total_s": 0.010461
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.005093,
+   "start_wall": 1797589904.50992,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.314625,
+    "polls": [
+     {
+      "id": 13,
+      "age_s": 0.314625
+     },
+     {
+      "id": 14,
+      "age_s": 0.14055
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.4e-05
+   },
+   "client": {
+    "ready_wait_s": 2e-06,
+    "loop_wait_s": 4.5e-05,
+    "call_total_s": 0.004862,
+    "client_total_s": 0.004975
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.022304
+ ],
+ "total_s": 0.208949,
+ "wall_total_s": 0.209,
+ "past_deadline_s": -59.789,
+ "late": false,
+ "polls": [
+  {
+   "id": 7,
+   "start_wall": 1797589902.901095,
+   "end_wall": 1797589903.3088279,
+   "s": 0.407732,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 9,
+   "start_wall": 1797589903.36533,
+   "end_wall": 1797589903.538235,
+   "s": 0.172905,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 10,
+   "start_wall": 1797589903.702465,
+   "end_wall": 1797589903.9639418,
+   "s": 0.261477,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 12,
+   "start_wall": 1797589903.964343,
+   "end_wall": 1797589904.195264,
+   "s": 0.230921,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 11,
+   "start_wall": 1797589903.817893,
+   "end_wall": 1797589904.305999,
+   "s": 0.488106,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 13,
+   "start_wall": 1797589904.1952798,
+   "in_flight_age_s": 0.319916
+  },
+  {
+   "id": 14,
+   "start_wall": 1797589904.369356,
+   "in_flight_age_s": 0.145841
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-861e7216ce86",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589904.5302641,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589904.530263,
+   "proc": "79cc5652",
+   "to_ack_s": 0.065374
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.006248,
+   "start_wall": 1797589904.595638,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 1,
+    "oldest_poll_age_s": 0.226247,
+    "polls": [
+     {
+      "id": 14,
+      "age_s": 0.226247
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 1
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.065288
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 6.2e-05,
+    "call_total_s": 0.005703,
+    "client_total_s": 0.005834
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.005316,
+   "start_wall": 1797589904.602551,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 1,
+    "oldest_poll_age_s": 0.233183,
+    "polls": [
+     {
+      "id": 14,
+      "age_s": 0.233183
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 1
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.1e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 4.3e-05,
+    "call_total_s": 0.005086,
+    "client_total_s": 0.005202
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.000284
+ ],
+ "total_s": 0.077604,
+ "wall_total_s": 0.078,
+ "past_deadline_s": -59.921,
+ "late": false,
+ "polls": [
+  {
+   "id": 9,
+   "start_wall": 1797589903.36533,
+   "end_wall": 1797589903.538235,
+   "s": 0.172905,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 10,
+   "start_wall": 1797589903.702465,
+   "end_wall": 1797589903.9639418,
+   "s": 0.261477,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 12,
+   "start_wall": 1797589903.964343,
+   "end_wall": 1797589904.195264,
+   "s": 0.230921,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 11,
+   "start_wall": 1797589903.817893,
+   "end_wall": 1797589904.305999,
+   "s": 0.488106,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 13,
+   "start_wall": 1797589904.1952798,
+   "end_wall": 1797589904.5302038,
+   "s": 0.334923,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 14,
+   "start_wall": 1797589904.369356,
+   "in_flight_age_s": 0.238693
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-c67f9c1737c5",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589904.624316,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589904.6243148,
+   "proc": "79cc5652",
+   "to_ack_s": 0.193652
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.014257,
+   "start_wall": 1797589904.8179681,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 1,
+    "oldest_poll_age_s": 0.115002,
+    "polls": [
+     {
+      "id": 15,
+      "age_s": 0.115002
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 1
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.193557
+   },
+   "client": {
+    "ready_wait_s": 5e-06,
+    "loop_wait_s": 0.000236,
+    "call_total_s": 0.012933,
+    "client_total_s": 0.01335
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.004574,
+   "start_wall": 1797589904.876717,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 1,
+    "oldest_poll_age_s": 0.173831,
+    "polls": [
+     {
+      "id": 15,
+      "age_s": 0.173831
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 1
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.1e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 4.7e-05,
+    "call_total_s": 0.004356,
+    "client_total_s": 0.004481
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.043881
+ ],
+ "total_s": 0.256975,
+ "wall_total_s": 0.257,
+ "past_deadline_s": -59.741,
+ "late": false,
+ "polls": [
+  {
+   "id": 10,
+   "start_wall": 1797589903.702465,
+   "end_wall": 1797589903.9639418,
+   "s": 0.261477,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 12,
+   "start_wall": 1797589903.964343,
+   "end_wall": 1797589904.195264,
+   "s": 0.230921,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 11,
+   "start_wall": 1797589903.817893,
+   "end_wall": 1797589904.305999,
+   "s": 0.488106,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 13,
+   "start_wall": 1797589904.1952798,
+   "end_wall": 1797589904.5302038,
+   "s": 0.334923,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 14,
+   "start_wall": 1797589904.369356,
+   "end_wall": 1797589904.624251,
+   "s": 0.254896,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 15,
+   "start_wall": 1797589904.7028742,
+   "in_flight_age_s": 0.178644
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-32b8fb5bcf34",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589904.8962471,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589904.896246,
+   "proc": "79cc5652",
+   "to_ack_s": 0.255065
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.016335,
+   "start_wall": 1797589905.1513119,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.222286,
+    "polls": [
+     {
+      "id": 16,
+      "age_s": 0.222286
+     },
+     {
+      "id": 17,
+      "age_s": 0.120736
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.254967
+   },
+   "client": {
+    "ready_wait_s": 1e-05,
+    "loop_wait_s": 0.00026,
+    "call_total_s": 0.014954,
+    "client_total_s": 0.015451
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.01636,
+   "start_wall": 1797589935.2006028,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 10.260234,
+    "polls": [
+     {
+      "id": 18,
+      "age_s": 10.260234
+     },
+     {
+      "id": 19,
+      "age_s": 10.156623
+     }
+    ],
+    "long_poll_in_progress": true,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 4.1e-05
+   },
+   "client": {
+    "ready_wait_s": 3e-06,
+    "loop_wait_s": 0.000117,
+    "call_total_s": 0.015818,
+    "client_total_s": 0.016142
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  30.031938
+ ],
+ "total_s": 30.320669,
+ "wall_total_s": 30.321,
+ "past_deadline_s": -29.677,
+ "late": false,
+ "polls": [
+  {
+   "id": 10,
+   "start_wall": 1797589903.702465,
+   "end_wall": 1797589903.9639418,
+   "s": 0.261477,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 12,
+   "start_wall": 1797589903.964343,
+   "end_wall": 1797589904.195264,
+   "s": 0.230921,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 11,
+   "start_wall": 1797589903.817893,
+   "end_wall": 1797589904.305999,
+   "s": 0.488106,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 13,
+   "start_wall": 1797589904.1952798,
+   "end_wall": 1797589904.5302038,
+   "s": 0.334923,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 14,
+   "start_wall": 1797589904.369356,
+   "end_wall": 1797589904.624251,
+   "s": 0.254896,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 15,
+   "start_wall": 1797589904.7028742,
+   "end_wall": 1797589904.896182,
+   "s": 0.193308,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 16,
+   "start_wall": 1797589904.9289339,
+   "end_wall": 1797589924.940295,
+   "s": 20.011329,
+   "items": 0,
+   "ok": true
+  },
+  {
+   "id": 17,
+   "start_wall": 1797589905.030483,
+   "end_wall": 1797589925.043909,
+   "s": 20.013393,
+   "items": 0,
+   "ok": true
+  },
+  {
+   "id": 18,
+   "start_wall": 1797589924.940311
+--- change.order
+{
+ "order": "change-702a3e",
+ "text": "From now on the credit limit is 2000 cents (R2). Everything else stays the same.",
+ "virtual_now": "2026-12-14T09:11:00Z"
+}
+--- relay.timing
+{
+ "message_id": "msg-bd55178a65ec",
+ "kind": "call",
+ "tool": "submit_order",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589937.437372,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589937.4373708,
+   "proc": "79cc5652",
+   "to_ack_s": 0.000227
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.006036,
+   "start_wall": 1797589937.437599,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 12.393645,
+    "polls": [
+     {
+      "id": 19,
+      "age_s": 12.393645
+     },
+     {
+      "id": 20,
+      "age_s": 0.000491
+     }
+    ],
+    "long_poll_in_progress": true,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.2e-05
+   },
+   "client": {
+    "ready_wait_s": 2e-06,
+    "loop_wait_s": 0.000151,
+    "call_total_s": 0.005658,
+    "client_total_s": 0.005896
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.006876,
+   "start_wall": 1797589937.444245,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 12.400293,
+    "polls": [
+     {
+      "id": 19,
+      "age_s": 12.400293
+     },
+     {
+      "id": 20,
+      "age_s": 0.007138
+     }
+    ],
+    "long_poll_in_progress": true,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 6.4e-05,
+    "call_total_s": 0.006585,
+    "client_total_s": 0.006758
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.000336
+ ],
+ "total_s": 0.01375,
+ "wall_total_s": 0.014,
+ "past_deadline_s": -14.984,
+ "late": false,
+ "polls": [
+  {
+   "id": 18,
+   "start_wall": 1797589924.940311,
+   "end_wall": 1797589937.437079,
+   "s": 12.496748,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 19,
+   "start_wall": 1797589925.043922,
+   "in_flight_age_s": 12.407688
+  },
+  {
+   "id": 20,
+   "start_wall": 1797589937.4370959,
+   "in_flight_age_s": 0.014534
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-a8712503cdb1",
+ "kind": "call",
+ "tool": "order_status",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589937.467625,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589937.467625,
+   "proc": "79cc5652",
+   "to_ack_s": 8.5e-05
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.005152,
+   "start_wall": 1797589937.46771,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.030605,
+    "polls": [
+     {
+      "id": 20,
+      "age_s": 0.030605
+     },
+     {
+      "id": 21,
+      "age_s": 0.000139
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 8e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 0.000167,
+    "call_total_s": 0.00474,
+    "client_total_s": 0.004974
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.003817,
+   "start_wall": 1797589937.4731781,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.036073,
+    "polls": [
+     {
+      "id": 20,
+      "age_s": 0.036073
+     },
+     {
+      "id": 21,
+      "age_s": 0.005607
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 8e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3.2e-05,
+    "call_total_s": 0.003674,
+    "client_total_s": 0.003763
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  8.5e-05
+ ],
+ "total_s": 0.00937,
+ "wall_total_s": 0.009,
+ "past_deadline_s": -14.989,
+ "late": false,
+ "polls": [
+  {
+   "id": 18,
+   "start_wall": 1797589924.940311,
+   "end_wall": 1797589937.437079,
+   "s": 12.496748,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 19,
+   "start_wall": 1797589925.043922,
+   "end_wall": 1797589937.467552,
+   "s": 12.423611,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 20,
+   "start_wall": 1797589937.4370959,
+   "in_flight_age_s": 0.040078
+  },
+  {
+   "id": 21,
+   "start_wall": 1797589937.467563,
+   "in_flight_age_s": 0.009613
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-aaa34cfbcfb2",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589937.490121,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589937.490121,
+   "proc": "79cc5652",
+   "to_ack_s": 0.000113
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.004701,
+   "start_wall": 1797589937.4902341,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.022662,
+    "polls": [
+     {
+      "id": 21,
+      "age_s": 0.022662
+     },
+     {
+      "id": 22,
+      "age_s": 0.000171
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 0.000167,
+    "call_total_s": 0.004278,
+    "client_total_s": 0.004502
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.003807,
+   "start_wall": 1797589937.519976,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.052404,
+    "polls": [
+     {
+      "id": 21,
+      "age_s": 0.052404
+     },
+     {
+      "id": 22,
+      "age_s": 0.029914
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 9e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3.1e-05,
+    "call_total_s": 0.003661,
+    "client_total_s": 0.003746
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.024788
+ ],
+ "total_s": 0.033663,
+ "wall_total_s": 0.034,
+ "past_deadline_s": -59.964,
+ "late": false,
+ "polls": [
+  {
+   "id": 18,
+   "start_wall": 1797589924.940311,
+   "end_wall": 1797589937.437079,
+   "s": 12.496748,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 19,
+   "start_wall": 1797589925.043922,
+   "end_wall": 1797589937.467552,
+   "s": 12.423611,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 20,
+   "start_wall": 1797589937.4370959,
+   "end_wall": 1797589937.490041,
+   "s": 0.052945,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 21,
+   "start_wall": 1797589937.467563,
+   "in_flight_age_s": 0.056417
+  },
+  {
+   "id": 22,
+   "start_wall": 1797589937.4900532,
+   "in_flight_age_s": 0.033927
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-3957cb992e7b",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589937.536771,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589937.536771,
+   "proc": "79cc5652",
+   "to_ack_s": 7.7e-05
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.004346,
+   "start_wall": 1797589937.5368478,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.046786,
+    "polls": [
+     {
+      "id": 22,
+      "age_s": 0.046786
+     },
+     {
+      "id": 23,
+      "age_s": 0.000135
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 9e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 0.000247,
+    "call_total_s": 0.003956,
+    "client_total_s": 0.004253
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.0037,
+   "start_wall": 1797589937.553749,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.063685,
+    "polls": [
+     {
+      "id": 22,
+      "age_s": 0.063685
+     },
+     {
+      "id": 23,
+      "age_s": 0.017033
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.1e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3e-05,
+    "call_total_s": 0.003541,
+    "client_total_s": 0.003631
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.012345
+ ],
+ "total_s": 0.020678,
+ "wall_total_s": 0.021,
+ "past_deadline_s": -59.978,
+ "late": false,
+ "polls": [
+  {
+   "id": 18,
+   "start_wall": 1797589924.940311,
+   "end_wall": 1797589937.437079,
+   "s": 12.496748,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 19,
+   "start_wall": 1797589925.043922,
+   "end_wall": 1797589937.467552,
+   "s": 12.423611,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 20,
+   "start_wall": 1797589937.4370959,
+   "end_wall": 1797589937.490041,
+   "s": 0.052945,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 21,
+   "start_wall": 1797589937.467563,
+   "end_wall": 1797589937.536695,
+   "s": 0.069133,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 22,
+   "start_wall": 1797589937.4900532,
+   "in_flight_age_s": 0.067565
+  },
+  {
+   "id": 23,
+   "start_wall": 1797589937.536705,
+   "in_flight_age_s": 0.020914
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-9d2dd2710e41",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589937.570275,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589937.570274,
+   "proc": "79cc5652",
+   "to_ack_s": 8.9e-05
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.013259,
+   "start_wall": 1797589937.5703628,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.033651,
+    "polls": [
+     {
+      "id": 23,
+      "age_s": 0.033651
+     },
+     {
+      "id": 24,
+      "age_s": 0.000146
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 8e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 0.000164,
+    "call_total_s": 0.012866,
+    "client_total_s": 0.01309
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.003523,
+   "start_wall": 1797589937.6086001,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.071885,
+    "polls": [
+     {
+      "id": 23,
+      "age_s": 0.071885
+     },
+     {
+      "id": 24,
+      "age_s": 0.038381
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3.1e-05,
+    "call_total_s": 0.003353,
+    "client_total_s": 0.003441
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.024724
+ ],
+ "total_s": 0.041848,
+ "wall_total_s": 0.042,
+ "past_deadline_s": -59.957,
+ "late": false,
+ "polls": [
+  {
+   "id": 18,
+   "start_wall": 1797589924.940311,
+   "end_wall": 1797589937.437079,
+   "s": 12.496748,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 19,
+   "start_wall": 1797589925.043922,
+   "end_wall": 1797589937.467552,
+   "s": 12.423611,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 20,
+   "start_wall": 1797589937.4370959,
+   "end_wall": 1797589937.490041,
+   "s": 0.052945,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 21,
+   "start_wall": 1797589937.467563,
+   "end_wall": 1797589937.536695,
+   "s": 0.069133,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 22,
+   "start_wall": 1797589937.4900532,
+   "end_wall": 1797589937.5702,
+   "s": 0.080147,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 23,
+   "start_wall": 1797589937.536705,
+   "in_flight_age_s": 0.075581
+  },
+  {
+   "id": 24,
+   "start_wall": 1797589937.570209,
+   "in_flight_age_s": 0.042077
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-7599aa05e0ee",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589937.625041,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589937.6250398,
+   "proc": "79cc5652",
+   "to_ack_s": 0.155469
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.008884,
+   "start_wall": 1797589937.780509,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.210258,
+    "polls": [
+     {
+      "id": 24,
+      "age_s": 0.210258
+     },
+     {
+      "id": 25,
+      "age_s": 0.113676
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.155396
+   },
+   "client": {
+    "ready_wait_s": 3e-06,
+    "loop_wait_s": 9.4e-05,
+    "call_total_s": 0.008085,
+    "client_total_s": 0.008307
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.004364,
+   "start_wall": 1797589937.827307,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.257085,
+    "polls": [
+     {
+      "id": 24,
+      "age_s": 0.257085
+     },
+     {
+      "id": 25,
+      "age_s": 0.160503
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.2e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 4.3e-05,
+    "call_total_s": 0.004155,
+    "client_total_s": 0.004262
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.03753
+ ],
+ "total_s": 0.206631,
+ "wall_total_s": 0.207,
+ "past_deadline_s": -59.791,
+ "late": false,
+ "polls": [
+  {
+   "id": 18,
+   "start_wall": 1797589924.940311,
+   "end_wall": 1797589937.437079,
+   "s": 12.496748,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 19,
+   "start_wall": 1797589925.043922,
+   "end_wall": 1797589937.467552,
+   "s": 12.423611,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 20,
+   "start_wall": 1797589937.4370959,
+   "end_wall": 1797589937.490041,
+   "s": 0.052945,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 21,
+   "start_wall": 1797589937.467563,
+   "end_wall": 1797589937.536695,
+   "s": 0.069133,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 22,
+   "start_wall": 1797589937.4900532,
+   "end_wall": 1797589937.5702,
+   "s": 0.080147,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 23,
+   "start_wall": 1797589937.536705,
+   "end_wall": 1797589937.624985,
+   "s": 0.08828,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 24,
+   "start_wall": 1797589937.570209,
+   "in_flight_age_s": 0.261661
+  },
+  {
+   "id": 25,
+   "start_wall": 1797589937.666792,
+   "in_flight_age_s": 0.165079
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-1929737a9f60",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589937.846049,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589937.846049,
+   "proc": "79cc5652",
+   "to_ack_s": 0.04556
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.004768,
+   "start_wall": 1797589937.8916092,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 1,
+    "oldest_poll_age_s": 0.224779,
+    "polls": [
+     {
+      "id": 25,
+      "age_s": 0.224779
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 1
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.04548
+   },
+   "client": {
+    "ready_wait_s": 2e-06,
+    "loop_wait_s": 4.7e-05,
+    "call_total_s": 0.00453,
+    "client_total_s": 0.004644
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.004252,
+   "start_wall": 1797589937.912069,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 1,
+    "oldest_poll_age_s": 0.245268,
+    "polls": [
+     {
+      "id": 25,
+      "age_s": 0.245268
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 1
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 9e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3.9e-05,
+    "call_total_s": 0.004009,
+    "client_total_s": 0.004113
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.015425
+ ],
+ "total_s": 0.070273,
+ "wall_total_s": 0.07,
+ "past_deadline_s": -59.928,
+ "late": false,
+ "polls": [
+  {
+   "id": 18,
+   "start_wall": 1797589924.940311,
+   "end_wall": 1797589937.437079,
+   "s": 12.496748,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 19,
+   "start_wall": 1797589925.043922,
+   "end_wall": 1797589937.467552,
+   "s": 12.423611,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 20,
+   "start_wall": 1797589937.4370959,
+   "end_wall": 1797589937.490041,
+   "s": 0.052945,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 21,
+   "start_wall": 1797589937.467563,
+   "end_wall": 1797589937.536695,
+   "s": 0.069133,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 22,
+   "start_wall": 1797589937.4900532,
+   "end_wall": 1797589937.5702,
+   "s": 0.080147,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 23,
+   "start_wall": 1797589937.536705,
+   "end_wall": 1797589937.624985,
+   "s": 0.08828,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 24,
+   "start_wall": 1797589937.570209,
+   "end_wall": 1797589937.8459892,
+   "s": 0.275779,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 25,
+   "start_wall": 1797589937.666792,
+   "in_flight_age_s": 0.24974
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-79dca9bc0f9a",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "79cc5652",
+ "gave_up": false,
+ "first_received_wall": 1797589937.9302201,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797589937.9302201,
+   "proc": "79cc5652",
+   "to_ack_s": 0.285126
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.016751,
+   "start_wall": 1797589938.2153459,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.214925,
+    "polls": [
+     {
+      "id": 26,
+      "age_s": 0.214925
+     },
+     {
+      "id": 27,
+      "age_s": 0.108353
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 0.285039
+   },
+   "client": {
+    "ready_wait_s": 6e-06,
+    "loop_wait_s": 0.000296,
+    "call_total_s": 0.015629,
+    "client_total_s": 0.016114
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.00459,
+   "start_wall": 1797589945.941804,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 7.941462,
+    "polls": [
+     {
+      "id": 26,
+      "age_s": 7.941462
+     },
+     {
+      "id": 27,
+      "age_s": 7.83489
+     }
+    ],
+    "long_poll_in_progress": true,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.3e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 4.8e-05,
+    "call_total_s": 0.004354,
+    "client_total_s": 0.004479
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  7.708954
+ ],
+ "total_s": 8.016162,
+ "wall_total_s": 8.016,
+ "past_deadline_s": -51.983,
+ "late": false,
+ "polls": [
+  {
+   "id": 18,
+   "start_wall": 1797589924.940311,
+   "end_wall": 1797589937.437079,
+   "s": 12.496748,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 19,
+   "start_wall": 1797589925.043922,
+   "end_wall": 1797589937.467552,
+   "s": 12.423611,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 20,
+   "start_wall": 1797589937.4370959,
+   "end_wall": 1797589937.490041,
+   "s": 0.052945,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 21,
+   "start_wall": 1797589937.467563,
+   "end_wall": 1797589937.536695,
+   "s": 0.069133,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 22,
+   "start_wall": 1797589937.4900532,
+   "end_wall": 1797589937.5702,
+   "s": 0.080147,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 23,
+   "start_wall": 1797589937.536705,
+   "end_wall": 1797589937.624985,
+   "s": 0.08828,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 24,
+   "start_wall": 1797589937.570209,
+   "end_wall": 1797589937.8459892,
+   "s": 0.275779,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 25,
+   "start_wall": 1797589937.666792,
+   "end_wall": 1797589937.930146,
+   "s": 0.263354,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 26,
+   "start_wall": 1797589938.000316,
+   "in_fli
+--- relay_messages by state
+{'kind': 'call', 'state': 'replied', 'n': 21}
+{'kind': 'webhook', 'state': 'replied', 'n': 1}
+--- orders
+{'order_id': 'order-317a57', 'run_id': 'run-86be29c9', 'kind': 'new_product', 'state': 'live', 'stage': 'live', 'note': 'serving', 'release': '1.0.0'}
+{'order_id': 'change-702a3e', 'run_id': 'run-86be29c9', 'kind': 'change', 'state': 'live', 'stage': 'live', 'note': 'version 2 active from 2026-12-14T09:11:00Z', 'release': '2.0.0'}

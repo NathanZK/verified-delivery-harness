@@ -1,0 +1,122 @@
+{
+ "scenario": "crash",
+ "agents_and_github": "deterministic test doubles; NOT a model-backed run",
+ "harness_exit_code": 9,
+ "order_id": "order-5f2f49",
+ "final_status": {
+  "state": "live",
+  "stage": "live",
+  "note": "serving",
+  "release": "1.0.0"
+ },
+ "mark_build_complete_calls": 1,
+ "build_reported": {
+  "order_id": "order-5f2f49",
+  "product_id": "order-5f2f49",
+  "version": "1.0.0",
+  "seq": 1
+ },
+ "delivery_while_not_live": null,
+ "agent_invocations": {
+  "analyse": 1,
+  "plan": 1,
+  "implement": 2,
+  "checks": 1
+ },
+ "stages": [
+  [
+   "preflight",
+   "ok"
+  ],
+  [
+   "analyse",
+   "ok"
+  ],
+  [
+   "plan",
+   "ok"
+  ],
+  [
+   "preflight",
+   "ok"
+  ],
+  [
+   "implement",
+   "ok"
+  ],
+  [
+   "freeze",
+   "ok"
+  ],
+  [
+   "checks",
+   "ok"
+  ],
+  [
+   "checks_stored",
+   "ok"
+  ],
+  [
+   "evaluate",
+   "ok"
+  ],
+  [
+   "release",
+   "ok"
+  ]
+ ],
+ "harness_pids": [
+  61758,
+  61784
+ ],
+ "delivery_after_resume": {
+  "request_id": "req-1",
+  "status": "handled",
+  "served_by_version": "1.0.0",
+  "summary": "R1: credited 1000 cents to acct-1 (limit 5000 cents)"
+ },
+ "expect": "live after a restart; analyse and plan not run again; the interrupted implement run once more",
+ "ok": true,
+ "ledger_stages": [
+  [
+   "preflight",
+   "ok"
+  ],
+  [
+   "analyse",
+   "ok"
+  ],
+  [
+   "plan",
+   "ok"
+  ],
+  [
+   "preflight",
+   "ok"
+  ],
+  [
+   "implement",
+   "ok"
+  ],
+  [
+   "freeze",
+   "ok"
+  ],
+  [
+   "checks",
+   "ok"
+  ],
+  [
+   "checks_stored",
+   "ok"
+  ],
+  [
+   "evaluate",
+   "ok"
+  ],
+  [
+   "release",
+   "ok"
+  ]
+ ]
+}

@@ -1,0 +1,8 @@
+{"role": "analyse", "call": 1, "pid": 61038, "at": 1797593805.6}
+{"role": "plan", "call": 1, "pid": 61038, "at": 1797593805.6}
+{"role": "implement", "call": 1, "pid": 61038, "at": 1797593805.6}
+{"role": "checks", "call": 1, "pid": 61038, "at": 1797593805.88}
+{"role": "analyse", "call": 2, "pid": 61038, "at": 1797593840.51}
+{"role": "plan", "call": 2, "pid": 61038, "at": 1797593840.51}
+{"role": "implement", "call": 2, "pid": 61038, "at": 1797593840.51}
+{"role": "checks", "call": 2, "pid": 61038, "at": 1797593840.8}

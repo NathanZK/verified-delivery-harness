@@ -1,0 +1,14 @@
+{
+ "ok": true,
+ "requested_model": "flash_lite",
+ "actual_models": [
+  "gemini-3.5-flash-lite"
+ ],
+ "identity_source": "execution_record",
+ "seconds": 11.27,
+ "api_key_in_env": null,
+ "agent": "antigravity",
+ "model": "flash_lite",
+ "effort": null,
+ "at": 1797594603.2861729
+}

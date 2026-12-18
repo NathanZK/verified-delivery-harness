@@ -1,0 +1,42 @@
+{
+ "scenario": "deadline",
+ "agents_and_github": "deterministic test doubles; NOT a model-backed run",
+ "order_id": "order-f701ed",
+ "final_status": {
+  "state": "failed",
+  "stage": "build",
+  "note": "stopped: budget_time",
+  "release": ""
+ },
+ "mark_build_complete_calls": 0,
+ "build_reported": null,
+ "delivery_while_not_live": {
+  "request_id": "req-x",
+  "status": "rejected",
+  "served_by_version": "",
+  "summary": "No product is registered to serve this request."
+ },
+ "expect": "order failed, nothing reported live (no mark_build_complete), pipeline reason budget_time",
+ "pipeline_reasons": [
+  "budget_time"
+ ],
+ "ok": true,
+ "ledger_stages": [
+  [
+   "preflight",
+   "ok"
+  ],
+  [
+   "analyse",
+   "ok"
+  ],
+  [
+   "plan",
+   "ok"
+  ],
+  [
+   "implement",
+   "stopped"
+  ]
+ ]
+}

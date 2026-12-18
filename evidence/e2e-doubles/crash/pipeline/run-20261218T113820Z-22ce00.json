@@ -1,0 +1,43 @@
+{
+ "product_inputs": {
+  "rules_digest": "ca664f7f92029afa512a3babd658a2772bdee768816dd3c059e51aa0c144cf7d",
+  "rules_version": "1",
+  "rules_source": "demo/simworld/product.py (synthetic scenario; persona answers are scripted test data)",
+  "rule_ids": [
+   "R1",
+   "R2",
+   "R3",
+   "R4"
+  ],
+  "constraints": {}
+ },
+ "run_id": "run-20261218T113820Z-22ce00",
+ "agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root",
+ "frozen": {
+  "tree_digest": "0221987f6abdfb7b2da403945ff4982d101f852834cf61bb955809bc871f83eb",
+  "at": 1797593901.397812,
+  "files": 4,
+  "left_out_by_policy": []
+ },
+ "verdict": {
+  "cases": 11,
+  "failed": 0,
+  "failed_rules": [],
+  "isolated": false
+ },
+ "outcome": {
+  "run_id": "run-20261218T113820Z-22ce00",
+  "state": "released",
+  "reason": "",
+  "detail": "",
+  "release": {
+   "commit": "18337afcc64554fe8c5b41dd13fef34fb76b58c7",
+   "remote_sha": "18337afcc64554fe8c5b41dd13fef34fb76b58c7",
+   "repo_url": "https://github.com/vdh-bot/vdh-credit-order-5f2f49-d09132b2",
+   "issue": 4,
+   "isolated": false,
+   "snapshot": "/private/tmp/claude-501/s/534777570854/scratchpad/crash/work/harness/frozen/run-20261218T113820Z-22ce00",
+   "tree_digest": "0221987f6abdfb7b2da403945ff4982d101f852834cf61bb955809bc871f83eb"
+  }
+ }
+}

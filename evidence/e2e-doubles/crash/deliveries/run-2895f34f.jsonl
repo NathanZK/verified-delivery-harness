@@ -1,0 +1,1 @@
+{"wall_time": "2026-12-18T11:38:22Z", "request_id": "req-1", "kind": "credit.requested", "virtual_now": "2026-12-14T09:02:00Z", "status": "handled", "served_by_version": "1.0.0", "commit": "18337afcc64554fe8c5b41dd13fef34fb76b58c7", "summary": "R1: credited 1000 cents to acct-1 (limit 5000 cents)"}
