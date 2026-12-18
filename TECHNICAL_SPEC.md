@@ -70,6 +70,7 @@ A product is **data and code the factory is given**, never a branch inside the f
 | `instructions` | no | Build/test guidance shown to the builder only |
 | `constraints` | no | `budget_seconds`, `budget_agent_runs`: can only **tighten** the harness's budget |
 | `tools` | no | Which world tools mutate, are *consequential* (success must be confirmed by their payload), or are shape-recorded |
+| `app` (`module:function`) | no | The entry point the **built** code must provide (the product's `instructions`/rules say so). With `PIPELINE=1` the released snapshot is run as a process and gets every delivery, event and change order instead of the desk: `function(message, world) -> dict` (section 5) |
 | `plan_questions`, `planted` | no | Fallback discovery questions; planted bugs for the checks-quality record |
 
 Requirements and their provenance reach the factory as the brief, discovery findings and `rules_source`. The factory records
@@ -95,6 +96,10 @@ Order states: `queued → discovering → building → deploying → live` or `f
 `released` and `refused` are final, `failed` and `stopped` resume from the recorded step. Stage order: `preflight, analyse, plan, implement, freeze,
 checks, evaluate, planted bugs, release`. The checks are written only **after** the freeze. A change order after `live` is recognised by the product,
 scheduled by the scenario clock (`version_schedule`), gated, and reported live; deliveries keep their pinned version.
+
+**Deployment and traffic (product has `app`, `PIPELINE=1`).** After `released`, `harness/deploy.py` copies the released snapshot read-only, starts it with `harness/apphost.py` (empty environment, one JSON line per message, concurrent), and sends `health`; only a healthy version is switched live, and only then is `mark_build_complete` sent. The live version is recorded in the store (`live:<run>`: version, commit, snapshot, entry) and re-launched after a restart; if it cannot be, deliveries are deferred, never sent to a stale one. A `deliver` takes a reference on the live version, is answered by it, and records `served_by_version` and the served `commit` in `deliveries/`; the request cache stays in front, so a duplicate request never reaches a version twice. The app's only way to the world is `world.call`, answered by Core on the run's live copy (factory tools refused); a mutating tool needs the app's own `idempotency_key` (scoped by run) or is refused; it is recorded in the step ledger (`steps`, INTENT/SENT before the call, DONE/FAILED after; an unknown outcome stays SENT) and the world client's 503 retry and `Uncertain` rules apply unchanged. The snapshot is re-hashed after it is copied (at start and at restore) and must equal the freeze digest in the live record. Messages: `{op: deliver, kind, request_id, payload, virtual_now}` -> `{status: handled|deferred|rejected, summary}`; `{op: event, type, data, msg_id}` -> `{handled}` (`msg_id` is the world's delivery id, for the app to dedupe on).
+
+**Change order with an `app`.** The change is not scheduled: the pipeline rebuilds from the original order text plus the change text (new run key `<run>:<order>`; the mold is the source, the code is regenerated and gated as any build). On `released` the new version starts beside the old one, is health-checked, traffic switches, `report_change_live` names the new label and commit, and the old version drains (bounded) and stops. Any failure before the report leaves the old version serving, the order `failed` with a reason, nothing reported live. Limits of the deployment: no live run has exercised it; each version is a process on this one host, started on a read-only copy with an empty environment (no token or key), which is not operating-system isolation of the app (only the Linux image's uid separation, where active, adds any); an app that is slow or dies defers its deliveries, and recovering its own half-done work is the app's job (the desk's retry loop is not run for it).
 
 ## 6. Independent examination and evidence
 
@@ -164,8 +169,7 @@ that actually ran and starts its child with `agent_env()`. New transport: relay 
 
 ## 12. Unsupported capabilities and known limitations
 
-- No deployment of the released commit and no versioned side-by-side traffic switch: deliveries are answered by the product's in-process desk
-  (the release note says so). The assignment's blue-green requirement is therefore **not met**.
+- Deployment is built but unproven live: a product that declares `app` has its released commit run, health-checked and switched side by side (section 5); a product without `app` is still answered by its in-process desk and its release note says so. No live run has exercised it; process-per-version on one host, no OS isolation of the app beyond its empty environment.
 - No operating-system isolation of coding agents (section 10); the assignment's "builders cannot read the checks" requirement is met by ordering and
   credential separation only, and the bridge verdict is `bounded` unless the owner attests the personal account has no access to the checks repository.
 - The examiner runs Python `module:function` cases only; other stacks need a new case runner. The visible-test command is pytest.
@@ -183,4 +187,5 @@ that actually ran and starts its child with `agent_env()`. New transport: relay 
 | Store and world client used the first product's vocabulary (`tickets`, `money`, `policy_schedule`) | Renamed to factory vocabulary with a column/table migration |
 | Hidden-check smoke task lived inside `harness/smoke.py` | Moved to `examples/temperature`; smoke reads the product through the seam |
 | Assignment rubric: "money-moving checks are run more than once" | Partly: generic `repeat` re-runs a case in fresh processes (nondeterminism only). A true repeated-side-effect check needs a stateful runner and is **not built** (CLAIMS gap 9) |
+| Assignment requires running, health-checked, switchable versions; the harness answered from an in-process desk | Built for products that declare `app` (section 5, `tests/test_deploy.py`); tested with real processes against fakes only |
 | Assignment requires `ledger/`, `conversations/`, `deliveries/` in the repository | Produced by live runs; none exist here (CLAIMS.md, gaps) |

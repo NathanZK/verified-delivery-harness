@@ -27,6 +27,4 @@ operating-system isolation.
 **Gate and release.** The examiner runs each case in a new process against a read-only copy of the frozen snapshot and compares in the harness. The
 digest of that snapshot must still hold at release, and the pushed commit is made from it: what was judged is what ships (spec section 6).
 
-**Deployment, traffic and change.** Not built (spec section 12). Today the product's desk answers deliveries in-process; a change order is
-recognised by the product, scheduled on the scenario clock and reported live without a rebuild. A real blue-green switch with per-version traffic
-attribution is the next piece of work and is a known gap in CLAIMS.md.
+**Deployment, traffic and change.** A product that declares an `app` entry point has each released snapshot run as its own process; the harness health-checks it, records which version is live (and restores it after a restart), hands every delivery to the live version, and attributes each answer to the version and commit that served it. A change order rebuilds from the mold, starts the new version beside the old, switches only when it is healthy, and lets the old one finish what it accepted before stopping it. The app reaches the world only through the harness (no credentials in its process), so idempotency keys and write-ahead stay in one place. A product without `app` keeps the in-process desk and the version schedule. Unverified: any live run; process isolation beyond an empty environment (CLAIMS.md gap 1).

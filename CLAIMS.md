@@ -27,12 +27,12 @@ much of it is shown to be true. **Status words:** *implemented* (code exists, no
 | C18 | The Claude Desktop bridge decides what happened only from the app's own files and records a time-ordering confidentiality verdict, `bounded` unless the owner attests | tested (against a fake app); live behaviour unverified | `tests/test_bridge_*.py`, `docs/BRIDGE_RUNBOOK.md` |
 | C19 | Checks are kept from builders by ordering and by no agent holding the GitHub credential | tested as ordering; **not** operating-system isolation | TECHNICAL_SPEC.md section 10 |
 | C20 | The harness serves a Sim Hours run end to end (relay, front door, discovery, release record, change order) | tested against fakes; the Wednesday run used the same core but its record is not in this repository | `tests/test_relay*.py`, `tests/test_core_lifecycle.py` |
+| C22 | Released versions run, are health-checked, and a change order starts the new one beside the old and switches with no delivery dropped or duplicated; each delivery records its version and commit | tested with real app processes against fakes; no live run | `tests/test_deploy.py` |
 | C21 | Cost per stage and per delivery | **unverified**: Antigravity and the bridge report no cost; the ledger holds `null`, never an estimate | `harness/agent.py`, RESULTS.md |
 
 ## Known gaps (grading may look for these; none is hidden)
 
-1. **No deployment or traffic switch.** The released commit is not deployed; deliveries are answered by the product's in-process desk. There is no
-   blue-green switch, no per-version routing of live traffic, and no `deliveries/` record attributing deliveries to a deployed version.
+1. **Deployment is unproven live.** For a product that declares `app`, the released commit is run (one local process per version, empty environment), health-checked, switched side by side on a change order, and `deliveries/` records the serving version and commit (C22). Not shown: any live run; isolation of the app beyond its environment; recovery of an app's own half-done work. A product without `app` is still answered by its in-process desk.
 2. **No OS-level confidentiality.** Coding agents run as the harness's user. The same-user channels in TECHNICAL_SPEC.md section 10 are open; time
    ordering, canaries, permissions, scrubs and scans are detective or ordering controls, not isolation. The assignment's requirement that builders
    cannot read the checks is **met only to that bounded extent**.
@@ -56,4 +56,4 @@ You would need to decide four things for yourself. (1) Supply your own rules and
 against exactly the rules you give it and records their digest, but it cannot tell you they are complete. (2) Run it where agents cannot read the
 harness's files and credentials: on a single-user machine they can, and the checks' confidentiality then rests on ordering, not on a barrier.
 (3) Read a sample of the hidden checks yourself, and ask for the planted-bug record on your product. (4) Do not rely on it to run your product live:
-deployment and traffic switching are not built. Everything here has been exercised against fakes; ask to see a live run before you rely on it.
+deployment and traffic switching are built but have never run live. Everything here has been exercised against fakes; ask to see a live run before you rely on it.
