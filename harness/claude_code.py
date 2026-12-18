@@ -8,8 +8,10 @@ The model that actually ran is read from the CLI's own result (`modelUsage`, key
 no such field, `identity_source` is "none" and the router refuses the route for any enforced role. `--fallback-model` is never passed: an
 unavailable model must fail, not run on another.
 
-The agent works with `workdir` as its working directory and file-editing tools only (no shell) unless `tools` says otherwise. Not isolated:
-it runs as the harness's user and could read other files that user can read (see README, "Isolation").
+The agent works with `workdir` as its working directory. `tools` is the set of built-in tools that are AVAILABLE (`--tools`) and pre-approved
+(`--allowed-tools`); by default file-editing tools only, so no Bash tool exists for the agent. What this enforces is tool availability in the CLI.
+Before each spawn, `<workdir>/.claude` and `<workdir>/.mcp.json` are removed (project settings and hooks would otherwise run commands outside `--tools`).
+It does not isolate: the agent runs as the harness's user and its file tools can read any file that user can read (see README, "Isolation").
 Model-selection effort is passed through as `--effort` (low, medium, high, xhigh, max).
 """
 from __future__ import annotations
@@ -76,6 +78,26 @@ def _tokens(d: dict):
     return {"input": ti, "output": to} if (ti or to) else None
 
 
+def clean_project_config(workdir: str) -> list[str]:
+    """Remove the project config the CLI would load from `workdir` (hooks, MCP servers): a builder could have written it on an earlier run. Refuses a symlinked `.claude`."""
+    removed = []
+    for name in (".claude", ".mcp.json"):
+        path = os.path.join(workdir, name)
+        try:
+            if os.path.islink(path) and name == ".claude":
+                raise AgentError(f"{path} is a symlink; refusing to follow it")
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            elif os.path.lexists(path):
+                os.remove(path)
+            else:
+                continue
+        except OSError as e:
+            raise AgentError(f"could not remove {path}: {type(e).__name__}") from None
+        removed.append(name)
+    return removed
+
+
 class ClaudeCode:
     name = NAME
 
@@ -92,16 +114,19 @@ class ClaudeCode:
         # --setting-sources project: the operator's user settings (hooks, plugins, CLAUDE.md, MCP servers) are not loaded, so behaviour does not depend on
         # the operator's machine; --strict-mcp-config: no MCP server unless one is passed (none is). Both are flags of `claude --help`; their effect has not
         # been exercised live (no login on the development machine), which the README says.
+        # --tools limits which tools exist (Bash is not there unless named); --allowed-tools pre-approves the same set.
+        tools = ",".join(self.tools.replace(",", " ").split())
         a = [self.binary or find_binary(), "-p", "--model", self.model, "--output-format", "json", "--permission-mode", "acceptEdits",
-             "--no-session-persistence", "--setting-sources", "project", "--strict-mcp-config", "--allowed-tools", self.tools]
+             "--no-session-persistence", "--setting-sources", "project", "--strict-mcp-config", "--tools", tools, "--allowed-tools", tools]
         if self.effort:
             a += ["--effort", self.effort]
-        return a + [prompt]
+        return a + ["--", prompt]      # `--` ends the variadic --allowed-tools list: the prompt must not be read as a tool name
 
     def run(self, prompt: str, workdir: str, title: str = "harness", stop=None) -> dict:
         refuse_costly(self.model)
         if not os.path.isdir(workdir):
             raise AgentError(f"workdir {workdir!r} does not exist")
+        removed = clean_project_config(workdir)
         full = f"{prompt}\n\nWork only inside the current directory. Do not ask questions."
         t0 = time.time()
         try:
@@ -110,7 +135,8 @@ class ClaudeCode:
         except OSError as e:
             raise AgentError(f"could not start claude: {type(e).__name__}") from None
         base = {"harness": NAME, "requested_agent": NAME, "requested_model": self.model, "requested_effort": self.effort,
-                "api_key_in_env": "ANTHROPIC_API_KEY" in os.environ, "conversation_id": None, "cost_usd": None}
+                "api_key_in_env": "ANTHROPIC_API_KEY" in os.environ, "conversation_id": None, "cost_usd": None,
+                "removed_project_config": removed}
         out = err = ""
         stopped = None
         while True:
