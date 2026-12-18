@@ -25,21 +25,59 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
+import sqlite3
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 
 from harness import examiner, gitops, isolation as iso
 from harness.agent import ADAPTERS, AgentError, make_agent
 from harness.build import build, read_files, read_files_report
 from harness.product import ProductError, rules_digest, validate_rules
-from harness.router import IdentityError, REQUIRED as REQUIRED_ROLES, RouteError, Routes, Separation, identity_check, load_routes
-from harness.store import scope
+from harness.router import ESCALATE, IdentityError, REQUIRED as REQUIRED_ROLES, RouteError, Routes, Separation, identity_check, load_routes
+from harness.store import MICRO_USD, _to_micro_floor, scope
 
-STAGE_OUTCOMES = ("ok", "tests_failed", "agent_error", "agent_unfinished", "model_substituted", "verdict_failed", "git_error", "refused", "stopped")
+HARD_LOWCOST_USD = 0.70
+HARD_PREMIUM_USD = 0.30
+HARD_PAID_CEILING_USD = 1.00
+HARD_TIER_CAPS = {"lowcost": HARD_LOWCOST_USD, "premium": HARD_PREMIUM_USD}
+
+
+def _validate_usd(name: str, val, hard_max: float) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{name}: must be a finite number in [0, {hard_max:.2f}], got {val!r}")
+    fval = float(val)
+    if not math.isfinite(fval):
+        raise ValueError(f"{name}: must be finite, got {val!r}")
+    if fval < 0:
+        raise ValueError(f"{name}: must be >= 0, got {fval}")
+    if fval > hard_max:
+        raise ValueError(f"{name}: {fval:.2f} exceeds hard ceiling ${hard_max:.2f}")
+    return fval
+
+
+def _parse_env_usd(env, key: str, default: float, hard_max: float) -> float:
+    if key not in env or env[key] is None:
+        return _validate_usd(key, default, hard_max)
+    raw = env[key]
+    if isinstance(raw, bool):
+        raise ValueError(f"{key}: boolean value is not allowed ({raw!r})")
+    if isinstance(raw, (int, float)):
+        return _validate_usd(key, raw, hard_max)
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"{key}: invalid numeric value {raw!r}")
+    try:
+        parsed = float(raw.strip())
+    except ValueError:
+        raise ValueError(f"{key}: invalid numeric value {raw!r}") from None
+    return _validate_usd(key, parsed, hard_max)
+
+STAGE_OUTCOMES = ("ok", "tests_failed", "bad_answer", "agent_error", "agent_unfinished", "model_substituted", "verdict_failed", "git_error", "refused", "stopped")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 _ACTIVE: set[str] = set()                      # runs in progress in this process (one harness process per database is assumed; see README)
 _ACTIVE_LOCK = threading.Lock()
@@ -63,20 +101,42 @@ class PipelineConfig:
     git_email: str = "harness@invalid.local"
     max_rounds: int = 3
     extra: dict = field(default_factory=dict)
+    # escalation (route `implement.escalate`): at most this many extra implement attempts per task (0 or 1); paid tiers only when allowed
+    escalate_runs: int = 1
+    allow_paid: bool = False
+    allow_premium: bool = False
+    lowcost_usd: float = HARD_LOWCOST_USD           # cumulative over all runs, per tier (hard ceiling: $0.70)
+    premium_usd: float = HARD_PREMIUM_USD           # hard ceiling: $0.30
+    paid_ceiling_usd: float = HARD_PAID_CEILING_USD # over all paid tiers together (hard ceiling: $1.00; $2 reserve stays inaccessible)
+    paid_per_run: int = 2               # paid escalations per overall run (a Sim Hours run: its order and its change orders)
+
+    def __post_init__(self):
+        self.escalate_runs = min(1, max(0, int(self.escalate_runs)))
+        self.lowcost_usd = _validate_usd("lowcost_usd", self.lowcost_usd, HARD_LOWCOST_USD)
+        self.premium_usd = _validate_usd("premium_usd", self.premium_usd, HARD_PREMIUM_USD)
+        self.paid_ceiling_usd = _validate_usd("paid_ceiling_usd", self.paid_ceiling_usd, HARD_PAID_CEILING_USD)
+        self.paid_per_run = max(0, int(self.paid_per_run))
 
     @classmethod
     def from_env(cls, env=None) -> "PipelineConfig":
         e = os.environ if env is None else env
         def num(k, d, cast):
             try:
-                return cast(e.get(k) or d)
-            except ValueError:
+                v = cast(e.get(k) or d)
+                return v if math.isfinite(v) else d
+            except (TypeError, ValueError):
                 return d
         return cls(ledger_dir=e.get("LEDGER_DIR", "ledger"), control_dir=e.get("CONTROL_DIR", ""), evidence_dir=e.get("EVIDENCE_DIR", "."),
                    budget_seconds=num("BUDGET_SECONDS", 3600, float), budget_runs=num("BUDGET_AGENT_RUNS", 12, int),
                    checks_repo=(e.get("HARNESS_CHECKS_REPO") or "").strip(), owner=(e.get("HARNESS_PRODUCT_OWNER") or e.get("HARNESS_GITHUB_LOGIN") or "").strip(),
                    allow_writes=e.get("HARNESS_ALLOW_GITHUB_WRITES") == "1", git_name=e.get("HARNESS_GIT_NAME", "verified-delivery-harness"),
-                   git_email=e.get("HARNESS_GIT_EMAIL", "harness@invalid.local"))
+                   git_email=e.get("HARNESS_GIT_EMAIL", "harness@invalid.local"),
+                   escalate_runs=min(1, max(0, num("ESCALATE_MAX_RUNS", 1, int))), allow_paid=e.get("ESCALATE_ALLOW_PAID") == "1",
+                   allow_premium=e.get("ESCALATE_ALLOW_PREMIUM") == "1",
+                   lowcost_usd=_parse_env_usd(e, "ESCALATE_LOWCOST_USD", HARD_LOWCOST_USD, HARD_LOWCOST_USD),
+                   premium_usd=_parse_env_usd(e, "ESCALATE_PREMIUM_USD", HARD_PREMIUM_USD, HARD_PREMIUM_USD),
+                   paid_ceiling_usd=_parse_env_usd(e, "ESCALATE_PAID_CEILING_USD", HARD_PAID_CEILING_USD, HARD_PAID_CEILING_USD),
+                   paid_per_run=max(0, num("ESCALATE_PAID_PER_RUN", 2, int)))
 
 
 class GitHubGateway:
@@ -194,6 +254,82 @@ class _Run:
         n = int(self.get(key, 0)) + 1
         self.set(key, n)
         return n
+
+
+class Spend:
+    """Cumulative paid-escalation spend per tier, kept atomically in SQLite across processes, runs and restarts.
+    reserve() is called BEFORE every request and refuses one that the tier's budget, the combined hard ceiling, or an
+    unresolved cost discrepancy blocks; settle() replaces the reservation with the provider's reported cost, keeps all of
+    it when none was reported, and records a discrepancy + blocks further paid requests if reported exceeds reserved."""
+    KEY = "escalate:spent_usd"
+
+    def __init__(self, store, tier: str, cap: float, ceiling: float, run_id: str = "", model: str = ""):
+        if tier not in HARD_TIER_CAPS:
+            raise ValueError(f"escalation budget: unknown paid tier {tier!r}")
+        self.store, self.tier = store, tier
+        self.cap = _validate_usd("cap", cap, HARD_TIER_CAPS[tier])
+        self.ceiling = _validate_usd("ceiling", ceiling, HARD_PAID_CEILING_USD)
+        self.cap_micro = _to_micro_floor(self.cap)
+        self.ceiling_micro = _to_micro_floor(self.ceiling)
+        self.run_id, self.model = run_id, model
+        self.last_reservation_id: str | None = None
+        self.last_reserved_usd: float | None = None
+        self.last_charged_usd: float | None = None
+
+    def is_blocked(self) -> tuple[bool, str]:
+        try:
+            return self.store.escalation_blocked()
+        except (sqlite3.Error, OSError) as e:
+            return True, f"budget_lock_failed: {type(e).__name__}"
+
+    def remaining(self) -> float:
+        try:
+            return round(self.store.escalation_remaining_micro(self.tier, self.cap_micro, self.ceiling_micro) / MICRO_USD, 6)
+        except (sqlite3.Error, OSError):
+            return 0.0
+
+    def reserve(self, usd: float, reservation_id: str | None = None) -> str:
+        res_id = reservation_id or f"res-{uuid.uuid4().hex}"
+        try:
+            status, detail, rem_micro = self.store.escalation_reserve(
+                res_id, self.tier, usd, self.cap_micro, self.ceiling_micro, run_id=self.run_id, model=self.model
+            )
+        except (sqlite3.Error, OSError) as e:
+            raise AgentError(f"escalation budget: atomic coordination failed ({type(e).__name__}); paid request refused", code="budget_lock_failed") from None
+        if status == "blocked":
+            raise AgentError(f"escalation budget: blocked pending reconciliation ({detail})", code="budget_reconciliation_required")
+        if status == "duplicate":
+            raise AgentError(f"escalation budget: duplicate reservation id {res_id!r} (status {detail})", code="budget_duplicate")
+        if status == "invalid_amount":
+            raise AgentError(f"escalation budget: {detail}", code="budget_usd")
+        if status != "ok":
+            raise AgentError(f"escalation budget: this request may cost ${usd:.4f}, the {self.tier} tier has ${rem_micro / MICRO_USD:.4f} left", code="budget_usd")
+        self.last_reservation_id = res_id
+        self.last_reserved_usd = round(float(usd), 6)
+        return res_id
+
+    def settle(self, reserved: float, reported, reservation_id: str | None = None) -> float:
+        try:
+            status, charged_micro, detail = self.store.escalation_settle(
+                reservation_id, self.tier, reserved, reported, run_id=self.run_id, model=self.model,
+                cap_micro=self.cap_micro, ceiling_micro=self.ceiling_micro
+            )
+        except (sqlite3.Error, OSError) as e:
+            raise AgentError(f"escalation budget: settle failed ({type(e).__name__}); reservation preserved", code="budget_lock_failed") from None
+        charged = round(charged_micro / MICRO_USD, 6)
+        self.last_charged_usd = charged
+        if reservation_id is not None:
+            self.last_reservation_id = reservation_id
+        self.last_reserved_usd = round(float(reserved), 6)
+        if status == "discrepancy":
+            raise AgentError(f"escalation budget: discrepancy recorded and paid requests blocked ({detail})", code="budget_discrepancy")
+        return charged
+
+    def reconcile(self, note: str = ""):
+        try:
+            self.store.escalation_reconcile(note)
+        except (sqlite3.Error, OSError) as e:
+            raise AgentError(f"escalation budget: reconcile failed ({type(e).__name__})", code="budget_lock_failed") from None
 
 
 class CountedAgent:
@@ -653,18 +789,54 @@ class Pipeline:
             run.sep.observe("implement", actual)
             run.set("sep", run.sep.snapshot())
         task = self._prompt_implement(run, ws)
-        written = []
+        written, esc = [], {}
+        er = self.routes.optional(ESCALATE) if self.cfg.escalate_runs else None
+        escalate = None
+        if er:
+            eagent = self._agent(er)
+            eca = CountedAgent(run, er, eagent, stage="implement")
+
+            def egate(rec):
+                actual = identity_check(er, rec)
+                run.sep.observe("implement", actual)
+                run.set("sep", run.sep.snapshot())
+            escalate = (eca, egate, lambda why: self._escalation_refused(run, er, eagent, why, esc))
 
         def write_line(bl):                                      # each round is in the ledger as soon as it ends: a crash mid-stage loses none
             i = len(written)
             written.append(bl)
-            run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": "implement", "role": "implement",
-                              "attempt": ca.ordinals[i] if i < len(ca.ordinals) else i + 1, "requested_agent": bl.get("requested_agent") or route.agent,
-                              "requested_model": bl.get("requested_model") or route.model, "harness": bl.get("harness"), "model": bl.get("model"),
+            mine = eca.ordinals if bl.get("escalated") else ca.ordinals
+            j = 0 if bl.get("escalated") else i
+            sp = esc.get("spend")
+            extra = {"escalation": {
+                **esc,
+                "reservation_id": getattr(sp, "last_reservation_id", None) if sp else None,
+                "reserved_usd": getattr(sp, "last_reserved_usd", None) if sp else None,
+                "cost_usd": bl.get("cost_usd") if bl.get("cost_usd") is not None else (getattr(sp, "last_charged_usd", None) if sp else None),
+                "tokens": bl.get("usage_raw"),
+                "remaining_usd": sp.remaining() if sp else None,
+            }} if bl.get("escalated") else {}
+            extra.get("escalation", {}).pop("spend", None)
+            run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": "implement", "role": ESCALATE if bl.get("escalated") else "implement", **extra,
+                              "attempt": mine[j] if j < len(mine) else i + 1, "requested_agent": bl.get("requested_agent") or (er.agent if bl.get("escalated") else route.agent),
+                              "requested_model": bl.get("requested_model") or (er.model if bl.get("escalated") else route.model), "harness": bl.get("harness"), "model": bl.get("model"),
                               "identity_source": bl.get("identity_source"), "conversation_id": bl.get("conversation_id"), "tokens": bl.get("tokens"),
                               "usage_raw": bl.get("usage_raw"), "cost_usd": bl.get("cost_usd"), "seconds": bl.get("seconds"), "outcome": bl.get("outcome"),
                               "commit": None, "evidence": bl.get("evidence"), "round": bl.get("round"), "error": gitops.redact_all(bl.get("error") or "")[:200] or None})
-        res = build(task, ws, ca, iso.visible_tests, product=run.product, max_rounds=self.cfg.max_rounds, after_round=gate, on_line=write_line)
+        res = build(task, ws, ca, iso.visible_tests, product=run.product, max_rounds=self.cfg.max_rounds,
+                    stop=lambda: self.should_stop(run, agent=True), after_round=gate, on_line=write_line,
+                    escalate=escalate)
+        if res.escalation and not res.escalation["escalated"]:   # considered and refused: recorded, and the stage fails as it would have without it
+            rem_usd = None
+            if er.tier in HARD_TIER_CAPS:
+                try:
+                    rem_usd = Spend(self.store, er.tier, self.cfg.premium_usd if er.tier == "premium" else self.cfg.lowcost_usd,
+                                    self.cfg.paid_ceiling_usd, run_id=run.id, model=er.model).remaining()
+                except (ValueError, sqlite3.Error, OSError):
+                    rem_usd = None
+            run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": "escalation", "attempt": 1, "outcome": "refused",
+                              "reason": res.escalation["reason"], "refused": res.escalation["refused"], "tier": er.tier,
+                              "requested_agent": er.agent, "requested_model": er.model, "remaining_usd": rem_usd})
         if res.ok:
             run.set("step:implement", {"ok": True, "rounds": res.rounds})
             self._end(run)
@@ -674,10 +846,50 @@ class Pipeline:
             raise Halt("stopped", res.stopped)
         if oc == "model_substituted":
             raise Halt("refused", "model_substituted", err)
+        if oc == "bad_answer":
+            raise Halt("failed", "bad_answer", err)
         if oc in ("agent_unfinished", "agent_error"):
             code = (res.error_code if oc == "agent_error" else None) or oc
             raise Halt("refused" if code in FINAL_CODES else "failed", code, err)
         raise Halt("failed", "tests_failed", f"the visible tests still fail after {res.rounds} round(s)")
+
+    def _escalation_refused(self, run, route, agent, why, esc) -> str | None:
+        """None when the one escalation attempt may run (and its budget is attached to the agent), else the reason it may not.
+        One tier per configuration: an unaffordable tier is never replaced by a dearer one."""
+        c, tier = self.cfg, route.tier
+        task_key = scope(run.id, "escalations")
+        is_paid = getattr(agent, "paid", None)
+        spend = None
+        overall = None
+        cap_micro = ceiling_micro = 0
+        if tier == "free":
+            if callable(is_paid) and is_paid(route.model):
+                return "free_tier_model_is_paid"
+        else:
+            if not c.allow_paid:
+                return "paid_disabled"
+            if tier == "premium" and not c.allow_premium:
+                return "premium_disabled"
+            if not route.max_price or not callable(getattr(agent, "cost_bound", None)):
+                return "cost_unbounded"
+            overall = f"escalate:paid_runs:{str(run.spec.get('run_key') or run.id).split(':')[0]}"
+            spend = Spend(self.store, tier, c.premium_usd if tier == "premium" else c.lowcost_usd, c.paid_ceiling_usd,
+                          run_id=run.id, model=route.model)
+            cap_micro, ceiling_micro = spend.cap_micro, spend.ceiling_micro
+        try:
+            status, refused_reason, rem_micro = self.store.escalation_claim(
+                task_key, overall, c.paid_per_run, c.escalate_runs, tier != "free", tier, cap_micro, ceiling_micro,
+                run_id=run.id, model=route.model, trigger_reason=why,
+            )
+        except (sqlite3.Error, OSError):
+            return "budget_lock_failed"
+        if status != "ok":
+            return refused_reason
+        if spend is not None:
+            agent.spend, agent.max_price = spend, route.max_price
+        esc.update(tier=tier, reason=why, model=route.model, agent=route.agent, spend=spend,
+                   budget_usd_before=round(rem_micro / MICRO_USD, 6) if rem_micro is not None else None)
+        return None
 
     def _prompt_implement(self, run, ws) -> str:
         rules = "\n".join(f"[{k}] {v}" for k, v in run.rules.items())

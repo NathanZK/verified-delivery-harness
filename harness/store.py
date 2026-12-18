@@ -9,9 +9,11 @@ write; unique constraints make double inserts impossible even without the lock.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import threading
 import time
+from decimal import Decimal
 
 from harness.vtime import parse_virtual
 
@@ -35,7 +37,53 @@ CREATE TABLE IF NOT EXISTS diagnostics(id INTEGER PRIMARY KEY AUTOINCREMENT, kin
 CREATE TABLE IF NOT EXISTS ops(op_key TEXT PRIMARY KEY, run TEXT, subject TEXT, target TEXT, action TEXT,
   request TEXT, state TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS escalation_state(
+  id INT PRIMARY KEY CHECK(id = 1),
+  blocked INT NOT NULL DEFAULT 0,
+  blocked_reason TEXT DEFAULT '',
+  blocked_at REAL,
+  updated_at REAL
+);
+CREATE TABLE IF NOT EXISTS escalation_reservations(
+  reservation_id TEXT PRIMARY KEY,
+  tier TEXT NOT NULL,
+  run_id TEXT DEFAULT '',
+  model TEXT DEFAULT '',
+  reserved_micro INT NOT NULL,
+  reported_micro INT,
+  charged_micro INT NOT NULL,
+  status TEXT NOT NULL,
+  note TEXT DEFAULT '',
+  created_at REAL NOT NULL,
+  settled_at REAL
+);
+CREATE TABLE IF NOT EXISTS escalation_ledger(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event TEXT NOT NULL,
+  reservation_id TEXT,
+  tier TEXT,
+  run_id TEXT,
+  model TEXT,
+  reserved_micro INT,
+  reported_micro INT,
+  charged_micro INT,
+  remaining_micro INT,
+  reason TEXT DEFAULT '',
+  detail TEXT DEFAULT '',
+  at REAL NOT NULL
+);
 """
+
+MICRO_USD = 1_000_000
+LEGACY_SPEND_KEY = "escalate:spent_usd"
+
+
+def _to_micro_ceil(usd) -> int:
+    return int(math.ceil(Decimal(str(usd)) * MICRO_USD))
+
+
+def _to_micro_floor(usd) -> int:
+    return int(math.floor(Decimal(str(usd)) * MICRO_USD))
 
 
 def scope(run_id: str, key: str) -> str:
@@ -54,10 +102,19 @@ class Store:
         self._lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=5000")
-        self._migrate()
-        self.db.executescript(SCHEMA)
+        for attempt in range(20):
+            try:
+                mode = self.db.execute("PRAGMA journal_mode").fetchone()
+                if not mode or str(mode[0]).lower() != "wal":
+                    self.db.execute("PRAGMA journal_mode=WAL")
+                self._migrate()
+                self.db.executescript(SCHEMA)
+                break
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e).lower() and "busy" not in str(e).lower() or attempt == 19:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
 
     # Databases made before the vocabulary was made product-neutral: (table, old column, new column); tables are renamed first. Runs before SCHEMA.
     RENAMED_TABLES = (("tickets", "pins"), ("policy_schedule", "version_schedule"))   # legacy-names
@@ -76,6 +133,12 @@ class Store:
                 cols = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
                 if old in cols and new not in cols:
                     self.db.execute(f"ALTER TABLE {table} RENAME COLUMN {old} TO {new}")
+        if "escalation_ledger" in tables():
+            cols = {r["name"] for r in self.db.execute("PRAGMA table_info(escalation_ledger)")}
+            if "remaining_micro" not in cols:
+                self.db.execute("ALTER TABLE escalation_ledger ADD COLUMN remaining_micro INT")
+            if "reason" not in cols:
+                self.db.execute("ALTER TABLE escalation_ledger ADD COLUMN reason TEXT DEFAULT ''")
 
     # -- helpers --------------------------------------------------------------------------
     def _one(self, sql, args=()):
@@ -354,3 +417,280 @@ class Store:
     def kv_set(self, k, v):
         with self._lock:
             self.db.execute("INSERT OR REPLACE INTO kv(k,v) VALUES(?,?)", (k, json.dumps(v)))
+
+    # -- escalation spend ledger (cross-process atomic via BEGIN IMMEDIATE) ----------------
+    def _esc_spent_by_tier_locked(self) -> dict[str, int]:
+        totals: dict[str, int] = {}
+        for r in self.db.execute("SELECT tier, COALESCE(SUM(charged_micro), 0) AS total FROM escalation_reservations GROUP BY tier"):
+            totals[r["tier"]] = int(r["total"])
+        row = self._one("SELECT v FROM kv WHERE k=?", (LEGACY_SPEND_KEY,))
+        if row:
+            try:
+                legacy = json.loads(row["v"]) or {}
+                if isinstance(legacy, dict):
+                    for tier, amt in legacy.items():
+                        if isinstance(amt, (int, float)) and not isinstance(amt, bool) and math.isfinite(amt) and amt > 0:
+                            totals[tier] = max(totals.get(tier, 0), _to_micro_ceil(amt))
+            except (TypeError, ValueError):
+                pass
+        return totals
+
+    def _esc_sync_kv_locked(self, totals: dict[str, int]):
+        out = {t: round(m / MICRO_USD, 6) for t, m in totals.items() if m > 0}
+        self.db.execute("INSERT OR REPLACE INTO kv(k,v) VALUES(?,?)", (LEGACY_SPEND_KEY, json.dumps(out)))
+
+    def _esc_audit_locked(self, event: str, reservation_id: str | None = None, tier: str | None = None, run_id: str = "",
+                          model: str = "", reserved_micro: int | None = None, reported_micro: int | None = None,
+                          charged_micro: int | None = None, detail: str = "",
+                          remaining_micro: int | None = None, reason: str = ""):
+        self.db.execute(
+            "INSERT INTO escalation_ledger(event, reservation_id, tier, run_id, model, reserved_micro, reported_micro, charged_micro, remaining_micro, reason, detail, at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (event, reservation_id, tier, run_id, model, reserved_micro, reported_micro, charged_micro,
+             remaining_micro, reason[:200], detail[:500], time.time()),
+        )
+
+    def _esc_blocked_locked(self) -> tuple[bool, str]:
+        r = self._one("SELECT blocked, blocked_reason FROM escalation_state WHERE id=1")
+        if r and r["blocked"]:
+            return True, r["blocked_reason"] or "budget_discrepancy"
+        return False, ""
+
+    def escalation_blocked(self) -> tuple[bool, str]:
+        with self._lock:
+            return self._esc_blocked_locked()
+
+    def escalation_remaining_micro(self, tier: str, cap_micro: int, ceiling_micro: int) -> int:
+        with self._lock:
+            totals = self._esc_spent_by_tier_locked()
+            tier_spent = totals.get(tier, 0)
+            total_spent = sum(totals.values())
+            return max(0, min(cap_micro - tier_spent, ceiling_micro - total_spent))
+
+    def escalation_reserve(self, reservation_id: str, tier: str, usd: float, cap_micro: int, ceiling_micro: int,
+                           run_id: str = "", model: str = "") -> tuple[str, str, int]:
+        if isinstance(usd, bool) or not isinstance(usd, (int, float)) or not math.isfinite(usd) or usd < 0:
+            return ("invalid_amount", f"invalid reservation amount: {usd!r}", 0)
+        req_micro = _to_micro_ceil(usd)
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                blocked, breason = self._esc_blocked_locked()
+                totals = self._esc_spent_by_tier_locked()
+                rem = max(0, min(cap_micro - totals.get(tier, 0), ceiling_micro - sum(totals.values())))
+                if blocked:
+                    self._esc_audit_locked("reserve_blocked", reservation_id, tier, run_id, model, req_micro, None, 0, breason,
+                                           remaining_micro=rem, reason="budget_reconciliation_required")
+                    self.db.execute("COMMIT")
+                    return ("blocked", breason, rem)
+                existing = self._one("SELECT status FROM escalation_reservations WHERE reservation_id=?", (reservation_id,))
+                if existing:
+                    self._esc_audit_locked("reserve_duplicate", reservation_id, tier, run_id, model, req_micro, None, 0, existing["status"],
+                                           remaining_micro=rem, reason="budget_duplicate")
+                    self.db.execute("COMMIT")
+                    return ("duplicate", existing["status"], rem)
+                if req_micro > rem:
+                    self._esc_audit_locked("reserve_refused", reservation_id, tier, run_id, model, req_micro, None, 0,
+                                           f"requested={req_micro} remaining={rem}", remaining_micro=rem, reason="budget_usd")
+                    self.db.execute("COMMIT")
+                    return ("insufficient", f"requested {req_micro / MICRO_USD:.6f} > remaining {rem / MICRO_USD:.6f}", rem)
+                now = time.time()
+                self.db.execute(
+                    "INSERT INTO escalation_reservations(reservation_id, tier, run_id, model, reserved_micro, reported_micro, charged_micro, status, note, created_at)"
+                    " VALUES(?,?,?,?,?,NULL,?,'reserved','',?)",
+                    (reservation_id, tier, run_id, model, req_micro, req_micro, now),
+                )
+                totals[tier] = totals.get(tier, 0) + req_micro
+                self._esc_sync_kv_locked(totals)
+                new_rem = max(0, min(cap_micro - totals[tier], ceiling_micro - sum(totals.values())))
+                self._esc_audit_locked("reserve", reservation_id, tier, run_id, model, req_micro, None, req_micro,
+                                       remaining_micro=new_rem, reason="reserved")
+                self.db.execute("COMMIT")
+                return ("ok", reservation_id, new_rem)
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+
+    @staticmethod
+    def _esc_remaining_locked(totals: dict[str, int], tier: str, cap_micro: int | None, ceiling_micro: int | None) -> int:
+        if cap_micro is None or ceiling_micro is None:
+            return 0
+        return max(0, min(cap_micro - totals.get(tier, 0), ceiling_micro - sum(totals.values())))
+
+    def escalation_settle(self, reservation_id: str | None, tier: str, reserved_usd: float, reported,
+                          run_id: str = "", model: str = "", cap_micro: int | None = None,
+                          ceiling_micro: int | None = None) -> tuple[str, int, str]:
+        now = time.time()
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                if reservation_id is not None:
+                    row = self._one("SELECT * FROM escalation_reservations WHERE reservation_id=?", (reservation_id,))
+                else:
+                    row = self._one("SELECT * FROM escalation_reservations WHERE tier=? AND status='reserved' ORDER BY created_at DESC LIMIT 1", (tier,))
+                if row is not None and row["status"] != "reserved":
+                    self.db.execute("COMMIT")
+                    return ("already_settled", int(row["charged_micro"]), row["status"])
+                res_id = row["reservation_id"] if row is not None else (reservation_id or f"direct-{int(now * 1000)}")
+                res_micro = int(row["reserved_micro"]) if row is not None else _to_micro_ceil(reserved_usd)
+                totals = self._esc_spent_by_tier_locked()
+                if reported is None:
+                    if row is not None:
+                        self.db.execute(
+                            "UPDATE escalation_reservations SET status='unsettled_kept', note='no_reported_cost', settled_at=? WHERE reservation_id=?",
+                            (now, res_id),
+                        )
+                    self._esc_audit_locked("settle_unknown_kept", res_id, tier, run_id, model, res_micro, None, res_micro,
+                                           "no reported cost; reservation kept",
+                                           remaining_micro=self._esc_remaining_locked(totals, tier, cap_micro, ceiling_micro),
+                                           reason="no_reported_cost")
+                    self.db.execute("COMMIT")
+                    return ("ok", res_micro, "unsettled_kept")
+                if isinstance(reported, bool) or not isinstance(reported, (int, float)) or not math.isfinite(reported) or reported < 0:
+                    detail = f"invalid_reported_cost:{reported!r}"
+                    if row is not None:
+                        self.db.execute(
+                            "UPDATE escalation_reservations SET status='discrepancy', note=?, settled_at=? WHERE reservation_id=?",
+                            (detail, now, res_id),
+                        )
+                    else:
+                        self.db.execute(
+                            "INSERT OR REPLACE INTO escalation_reservations(reservation_id, tier, run_id, model, reserved_micro, reported_micro, charged_micro, status, note, created_at, settled_at)"
+                            " VALUES(?,?,?,?,?,NULL,?,'discrepancy',?,?,?)",
+                            (res_id, tier, run_id, model, res_micro, res_micro, detail, now, now),
+                        )
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO escalation_state(id, blocked, blocked_reason, blocked_at, updated_at) VALUES(1,1,?,?,?)",
+                        (detail, now, now),
+                    )
+                    self._esc_audit_locked("discrepancy", res_id, tier, run_id, model, res_micro, None, res_micro, detail,
+                                           remaining_micro=self._esc_remaining_locked(totals, tier, cap_micro, ceiling_micro),
+                                           reason="invalid_reported_cost")
+                    self.db.execute("COMMIT")
+                    return ("discrepancy", res_micro, detail)
+                rep_micro = _to_micro_ceil(reported)
+                if rep_micro > res_micro:
+                    detail = f"cost_overrun: reserved {res_micro / MICRO_USD:.6f}, reported {rep_micro / MICRO_USD:.6f}"
+                    if row is not None:
+                        self.db.execute(
+                            "UPDATE escalation_reservations SET reported_micro=?, charged_micro=?, status='discrepancy', note=?, settled_at=? WHERE reservation_id=?",
+                            (rep_micro, rep_micro, detail, now, res_id),
+                        )
+                    else:
+                        self.db.execute(
+                            "INSERT OR REPLACE INTO escalation_reservations(reservation_id, tier, run_id, model, reserved_micro, reported_micro, charged_micro, status, note, created_at, settled_at)"
+                            " VALUES(?,?,?,?,?,?,?,'discrepancy',?,?,?)",
+                            (res_id, tier, run_id, model, res_micro, rep_micro, rep_micro, detail, now, now),
+                        )
+                    res_sum = self.db.execute(
+                        "SELECT COALESCE(SUM(charged_micro), 0) AS total FROM escalation_reservations WHERE tier=?", (tier,)
+                    ).fetchone()["total"]
+                    totals[tier] = max(int(res_sum), totals.get(tier, 0) + (rep_micro - res_micro))
+                    self._esc_sync_kv_locked(totals)
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO escalation_state(id, blocked, blocked_reason, blocked_at, updated_at) VALUES(1,1,?,?,?)",
+                        (detail, now, now),
+                    )
+                    self._esc_audit_locked("discrepancy", res_id, tier, run_id, model, res_micro, rep_micro, rep_micro, detail,
+                                           remaining_micro=self._esc_remaining_locked(totals, tier, cap_micro, ceiling_micro),
+                                           reason="cost_overrun")
+                    self.db.execute("COMMIT")
+                    return ("discrepancy", rep_micro, detail)
+                if row is not None:
+                    self.db.execute(
+                        "UPDATE escalation_reservations SET reported_micro=?, charged_micro=?, status='settled', settled_at=? WHERE reservation_id=?",
+                        (rep_micro, rep_micro, now, res_id),
+                    )
+                    res_sum = self.db.execute(
+                        "SELECT COALESCE(SUM(charged_micro), 0) AS total FROM escalation_reservations WHERE tier=?", (tier,)
+                    ).fetchone()["total"]
+                    totals[tier] = max(int(res_sum), totals.get(tier, 0) + (rep_micro - res_micro))
+                    self._esc_sync_kv_locked(totals)
+                else:
+                    # Direct settle without prior reserve: adjust legacy kv by (rep - res)
+                    delta = rep_micro - res_micro
+                    totals[tier] = max(0, totals.get(tier, 0) + delta)
+                    self._esc_sync_kv_locked(totals)
+                self._esc_audit_locked("settle", res_id, tier, run_id, model, res_micro, rep_micro, rep_micro,
+                                       remaining_micro=self._esc_remaining_locked(totals, tier, cap_micro, ceiling_micro),
+                                       reason="settled")
+                self.db.execute("COMMIT")
+                return ("ok", rep_micro, "settled")
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+
+    def escalation_claim(self, task_key: str, overall_key: str | None, paid_per_run: int, escalate_runs: int,
+                         is_paid: bool, tier: str, cap_micro: int, ceiling_micro: int,
+                         run_id: str = "", model: str = "", trigger_reason: str = "") -> tuple[str, str | None, int | None]:
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                totals = self._esc_spent_by_tier_locked()
+                rem_snap = max(0, min(cap_micro - totals.get(tier, 0), ceiling_micro - sum(totals.values()))) if is_paid else None
+                r_task = self._one("SELECT v FROM kv WHERE k=?", (task_key,))
+                task_n = int(json.loads(r_task["v"])) if r_task else 0
+                if task_n >= escalate_runs:
+                    self._esc_audit_locked("claim_refused", None, tier, run_id, model, detail="task_limit",
+                                           remaining_micro=rem_snap, reason=trigger_reason or "task_limit")
+                    self.db.execute("COMMIT")
+                    return ("refused", "task_limit", rem_snap)
+                rem = None
+                if is_paid:
+                    blocked, breason = self._esc_blocked_locked()
+                    if blocked:
+                        self._esc_audit_locked("claim_refused", None, tier, run_id, model,
+                                               detail=f"budget_reconciliation_required:{breason}",
+                                               remaining_micro=rem_snap, reason=trigger_reason or "budget_reconciliation_required")
+                        self.db.execute("COMMIT")
+                        return ("refused", "budget_reconciliation_required", rem_snap)
+                    r_over = self._one("SELECT v FROM kv WHERE k=?", (overall_key,)) if overall_key else None
+                    over_n = int(json.loads(r_over["v"])) if r_over else 0
+                    if over_n >= paid_per_run:
+                        self._esc_audit_locked("claim_refused", None, tier, run_id, model, detail="paid_run_limit",
+                                               remaining_micro=rem_snap, reason=trigger_reason or "paid_run_limit")
+                        self.db.execute("COMMIT")
+                        return ("refused", "paid_run_limit", rem_snap)
+                    rem = rem_snap
+                    if rem <= 0:
+                        self._esc_audit_locked("claim_refused", None, tier, run_id, model, detail="budget_usd_exhausted",
+                                               remaining_micro=0, reason=trigger_reason or "budget_usd_exhausted")
+                        self.db.execute("COMMIT")
+                        return ("refused", "budget_usd_exhausted", 0)
+                    if overall_key:
+                        self.db.execute("INSERT OR REPLACE INTO kv(k,v) VALUES(?,?)", (overall_key, json.dumps(over_n + 1)))
+                self.db.execute("INSERT OR REPLACE INTO kv(k,v) VALUES(?,?)", (task_key, json.dumps(task_n + 1)))
+                self._esc_audit_locked("claim", None, tier, run_id, model, detail="paid" if is_paid else "free",
+                                       remaining_micro=rem, reason=trigger_reason)
+                self.db.execute("COMMIT")
+                return ("ok", None, rem)
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+
+    def escalation_reconcile(self, note: str = ""):
+        now = time.time()
+        with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO escalation_state(id, blocked, blocked_reason, blocked_at, updated_at) VALUES(1,0,'',NULL,?)",
+                    (now,),
+                )
+                self._esc_audit_locked("reconcile", detail=note)
+                self.db.execute("COMMIT")
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+
+    def escalation_ledger_entries(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self.db.execute("SELECT * FROM escalation_ledger ORDER BY id")]
+
+    def escalation_reservations(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self.db.execute("SELECT * FROM escalation_reservations ORDER BY created_at, reservation_id")]
