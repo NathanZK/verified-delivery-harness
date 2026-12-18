@@ -26,6 +26,6 @@ COSTLY_ENV, ALLOW_COSTLY_ENV = "COSTLY_MODELS", "VDH_ALLOW_COSTLY"
 
 def refuse_costly(model: str, env=None):
     env = os.environ if env is None else env
-    names = [n.strip().lower() for n in (env.get(COSTLY_ENV) or "sonnet,opus").split(",") if n.strip()]
+    names = [n.strip().lower() for n in (env.get(COSTLY_ENV) or "sonnet,opus,xhigh").split(",") if n.strip()]
     if env.get(ALLOW_COSTLY_ENV) != "1" and any(n in (model or "").lower() for n in names):
         raise AgentError(f"costly_model_blocked: {model!r} needs {ALLOW_COSTLY_ENV}=1 (set only by the owner for an explicit check)")
