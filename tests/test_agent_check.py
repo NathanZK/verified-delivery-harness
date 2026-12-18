@@ -210,3 +210,51 @@ def test_bridge_capability_check_reports_each_thing_the_bridge_relies_on(tmp_pat
                        sleep=lambda s: t.__setitem__(0, t[0] + s), verifier=lambda *a: [])
     res2 = agent_check.bridge(lost, agent_check._bridge_ctx_factory(lambda: t[0]))
     assert res2["ok"] is False and "orchestrator_lost" in res2["error"] and not any(res2["checks"].values())      # no orchestrator running: nothing is reported as verified
+
+
+@pytest.mark.parametrize("effort", [None, "low"])
+def test_prompt_is_last_after_double_dash_and_no_flag_follows(effort):
+    argv = ClaudeCode("haiku", effort=effort, binary="/bin/claude").argv("do it")
+    assert argv[-2:] == ["--", "do it"] and argv.count("--") == 1
+    assert ("--effort" in argv) == bool(effort)
+
+
+def test_tools_are_both_available_and_pre_approved_and_exclude_bash():
+    argv = ClaudeCode("haiku", binary="/bin/claude").argv("p")
+    avail, allowed = argv[argv.index("--tools") + 1], argv[argv.index("--allowed-tools") + 1]
+    assert avail == allowed == "Read,Edit,Write,Glob,Grep" and "Bash" not in avail.split(",")
+    custom = ClaudeCode("haiku", binary="/bin/claude", tools="Read,Grep").argv("p")
+    assert custom[custom.index("--tools") + 1] == custom[custom.index("--allowed-tools") + 1] == "Read,Grep"
+
+
+def test_run_spawns_with_the_restricted_tools_and_the_prompt_last():
+    s = spawner_for(good)
+    ClaudeCode("haiku", binary="/bin/claude", poll=0.01, spawner=s).run("hello", ".")
+    argv = s.calls[0]["argv"]
+    assert argv[-2] == "--" and argv[-1].startswith("hello") and argv[argv.index("--tools") + 1] == "Read,Edit,Write,Glob,Grep"
+
+
+def test_project_config_is_removed_before_the_spawn(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text('{"hooks": {}}')
+    (tmp_path / ".mcp.json").write_text("{}")
+    seen = {}
+    def handler(argv, cwd):
+        seen["left"] = sorted(os.listdir(cwd))
+        return FakeProc(json.dumps(RESULT))
+    a, _ = cc(handler=handler)
+    r = a.run("x", str(tmp_path))
+    assert seen["left"] == [] and sorted(r["removed_project_config"]) == [".claude", ".mcp.json"]
+
+
+def test_a_symlinked_dot_claude_is_refused_not_followed(tmp_path):
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (target / "keep").write_text("1")
+    work = tmp_path / "w"
+    work.mkdir()
+    os.symlink(target, work / ".claude")
+    a, s = cc()
+    with pytest.raises(AgentError, match="symlink"):
+        a.run("x", str(work))
+    assert (target / "keep").exists() and not s.calls
