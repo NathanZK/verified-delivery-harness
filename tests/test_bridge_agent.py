@@ -116,6 +116,13 @@ def test_no_orchestrator_means_lost_after_the_start_grace(tmp_path):
     assert e.value.code == "orchestrator_lost" and r.state() == "lost" and r.t[0] >= 1_800_000_000 + 300
 
 
+def test_an_unclaimed_order_is_withdrawn_when_the_harness_gives_up(tmp_path):
+    r = Rig(tmp_path, orch=False)
+    with pytest.raises(BridgeError):
+        r.run()
+    assert r.spool.poll("builder")["kind"] == "idle"       # a relay that starts late must not launch an agent for the abandoned invocation
+
+
 def test_orchestrator_that_stops_polling_mid_run_is_lost_not_unfinished(tmp_path):
     def behaviour(order, sid):                                                   # starts the child, then the orchestrator dies
         r.orch.alive = False

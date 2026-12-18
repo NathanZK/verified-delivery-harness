@@ -288,6 +288,8 @@ class BridgeAgent:
         exists FIRST (a violation outranks the ending's own code), then the invocation ends with its reason code."""
         if rec:
             self._write_stop(order, rec)
+        elif not self.spool.claimed(order["inv"]):
+            self.spool.cancel(order["inv"])         # an order nobody claimed must not be started later for a run that has already given up
         try:
             self._verify(ctx, order, tr, finished=False)
         except BridgeError:
