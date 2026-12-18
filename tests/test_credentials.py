@@ -124,3 +124,15 @@ def test_an_openrouter_key_is_a_harness_secret_everywhere_secret_envs_is_used(tm
     assert "chmod 600" in check_env_file(str(f))                                         # a loose file holding only this key still refuses to start
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-SENTINEL-value")
     assert "sk-or-SENTINEL-value" not in gitops.redact_all("push failed: sk-or-SENTINEL-value")   # never echoed from a git error
+
+
+def test_any_secret_named_variable_is_kept_from_git_and_out_of_git_errors(monkeypatch, tmp_path):
+    from harness import gitops
+    monkeypatch.setenv("OPENROUTER_API_KEY_2", "sk-or-SECOND-sentinel")              # a second key under a name not in SECRET_ENVS
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-FIRST-sentinel")
+    seen = gitops._git(["-c", "alias.e=!env", "e"], cwd=str(tmp_path))               # what an actual git child process gets
+    assert "SENTINEL" not in seen.upper()
+    with pytest.raises(gitops.GitError) as e:
+        gitops._git(["rev-parse", "--verify", "sk-or-SECOND-sentinel"], cwd=str(tmp_path))
+    assert "sentinel" not in str(e.value)                                              # redacted where it is raised, not only by careful callers
+    assert "sentinel" not in gitops.redact_all("x sk-or-SECOND-sentinel sk-or-FIRST-sentinel")
