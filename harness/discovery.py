@@ -15,6 +15,7 @@ import re
 import time
 from typing import Callable
 
+from harness.backoff import backoff
 from harness.model import ModelError
 from harness.requirements import DEMOTE, NEG as _NEG, TYPES, item_type, journey_state, judgement
 from harness.world import WorldError
@@ -350,7 +351,7 @@ class Discovery:
                 return text
             except ModelError as e:
                 if e.kind in ("timeout", "unavailable") and attempt < self.retries:
-                    delay = min(2 ** (attempt + 1), 16)             # 2, 4, 8, 16 s: rides out a short provider overload
+                    delay = backoff(attempt, 2, 16)                 # about 2, 4, 8, 16 s with jitter: rides out a short provider overload
                     if self.clock() + delay > self.t_end:
                         raise _End("degraded", "deadline", str(e)[:300]) from None
                     self.sleep(delay)

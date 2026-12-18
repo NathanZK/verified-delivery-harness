@@ -1,0 +1,43 @@
+{
+ "product_inputs": {
+  "rules_digest": "0610d52bc6aadf1e58d64ba43a15549fe28d9f74ba18c42a62b3ffccece74a89",
+  "rules_version": "1",
+  "rules_source": "demo/simworld/product.py (synthetic scenario; persona answers are scripted test data)",
+  "rule_ids": [
+   "R1",
+   "R2",
+   "R3",
+   "R4"
+  ],
+  "constraints": {}
+ },
+ "run_id": "run-20261218T163051Z-3823fa",
+ "agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root",
+ "frozen": {
+  "tree_digest": "9177a23f3211e43123d297ddd3b230a6197ef937dfa3a2d0f1aa681f481b7f66",
+  "at": 1797611522.457224,
+  "files": 4,
+  "left_out_by_policy": []
+ },
+ "verdict": {
+  "cases": 6,
+  "failed": 0,
+  "failed_rules": [],
+  "isolated": false
+ },
+ "outcome": {
+  "run_id": "run-20261218T163051Z-3823fa",
+  "state": "released",
+  "reason": "",
+  "detail": "",
+  "release": {
+   "commit": "8e86454e38c823b12127b2e71885d81b9f9054e2",
+   "remote_sha": "8e86454e38c823b12127b2e71885d81b9f9054e2",
+   "repo_url": "https://github.com/verified-delivery-bot-dev/vdh-credit-order-5ba480-65352ed6",
+   "issue": 4,
+   "isolated": false,
+   "snapshot": "<workdir>/.vdh-work/harness/frozen/run-20261218T163051Z-3823fa",
+   "tree_digest": "9177a23f3211e43123d297ddd3b230a6197ef937dfa3a2d0f1aa681f481b7f66"
+  }
+ }
+}

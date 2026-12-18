@@ -125,12 +125,19 @@ def test_a_wrapper_of_another_tool_is_never_classed_transient():
     assert action_transient(wrapper("notes_post", "unavailable", UNAVAILABLE), "ledger_charge") is False
 
 
-def test_a_mutation_answered_unavailable_is_retried_with_the_same_key_then_succeeds_with_bounded_backoff():
+def test_a_mutation_answered_unavailable_is_retried_with_the_same_key_then_succeeds_with_bounded_backoff(monkeypatch):
+    import harness.backoff
     bad = env(wrapper("ledger_charge", "unavailable", UNAVAILABLE))
     good = env(wrapper("ledger_charge", "ok", {"ok": True, "id": "X1"}))
+    monkeypatch.setattr(harness.backoff.random, "random", lambda: 1.0)              # jitter at its maximum: the full exponential delays
     pair, calls, sleeps = pair_for([bad, bad, good])
     assert pair.call("ledger_charge", {"account": "a"}, key="K1") == {"ok": True, "id": "X1"}
     assert [c[1]["idempotency_key"] for c in calls] == ["K1"] * 3 and sleeps == [0.5, 1.0]
+    monkeypatch.setattr(harness.backoff.random, "random", lambda: 0.0)              # at its minimum: half of each
+    pair, calls, sleeps = pair_for([bad] * 9)
+    with pytest.raises(Unavailable):
+        pair.call("ledger_charge", {"account": "a"}, key="K2")
+    assert len(calls) == 5 and sleeps == [0.25, 0.5, 1.0, 2.0]                     # 4 retries at most, the cap (4 s) never exceeded
 
 
 def test_exhausted_retries_raise_unavailable_and_never_a_success():

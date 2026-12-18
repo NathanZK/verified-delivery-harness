@@ -52,8 +52,20 @@ def verify_child(role: str, tr: dict | None, order: dict, extra_forbidden=(), ch
             if "side-session-notes" in _flat(u.get("input")) and u["name"] not in ("Read", "Glob", "Grep"):
                 out.append(violation("isolation_violation", "the examiner wrote to the shared notes folder"))
                 break
-    if role == "checks" and tr.get("last_stop_reason") == "end_turn" and re.sub(r"[^a-z]", "", str(tr.get("final_text", "")).lower()) != "done":
-        out.append(violation("isolation_violation", "the examiner's final text was not the single word asked for"))
+    if role == "checks":                               # blind examiner: only Read and Write, only inside its own directory (detected, not prevented: the app cannot restrict tools)
+        home = os.path.realpath(order.get("cwd") or "/nonexistent") + os.sep
+        for u in tr.get("tool_uses", []):
+            fp = str((u.get("input") or {}).get("file_path", ""))
+            if u["name"].startswith(SESSION_TOOL_PREFIX) or u["name"] in SUBAGENT_TOOLS:
+                continue                                   # already reported above
+            if u["name"] not in ("Read", "Write"):
+                out.append(violation("isolation_violation", f"the examiner used a tool other than Read and Write ({u['name']})"))
+                break
+            if not fp or not os.path.realpath(fp).startswith(home):
+                out.append(violation("isolation_violation", "the examiner opened a file outside its own directory"))
+                break
+    if role == "checks" and tr.get("last_stop_reason") == "end_turn" and not _final_text_ok(str(tr.get("final_text", "")), checks_file):
+        out.append(violation("isolation_violation", "the examiner's final text was neither the single word asked for nor a short reply free of the checks' content"))
     if role == "checks" and checks_file != "__absent__":
         writes = [u for u in tr.get("tool_uses", []) if not u.get("sidechain") and u["name"] in ("Write", "Edit", "MultiEdit", "NotebookEdit", "Bash")]
         last_write = next((i for i in range(len(writes) - 1, -1, -1) if writes[i]["name"] == "Write" and str((writes[i].get("input") or {}).get("file_path", "")).endswith("checks.json")), None)
@@ -63,6 +75,33 @@ def verify_child(role: str, tr: dict | None, order: dict, extra_forbidden=(), ch
         elif checks_file is None or str(writes[last_write]["input"].get("content", "")).strip() != checks_file.strip():
             out.append(violation("isolation_violation", "checks.json is not what the examiner wrote"))
     return out
+
+
+FINAL_TEXT_MAX = 2000
+
+
+def _final_text_ok(final: str, checks_file) -> bool:
+    """`done`, or (the app asks every session for a closing summary) a short reply that carries none of checks.json: no line of it and no value in it.
+    Without the file to compare against, only `done` passes."""
+    if re.sub(r"[^a-z]", "", final.lower()) == "done":
+        return True
+    if not isinstance(checks_file, str) or checks_file == "__absent__" or len(final) > FINAL_TEXT_MAX:
+        return False
+    try:
+        data = json.loads(checks_file)
+    except ValueError:
+        return False
+    leaves, stack = set(), [data]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, dict):
+            stack.extend(x.values())
+        elif isinstance(x, list):
+            stack.extend(x)
+        elif not isinstance(x, bool) and x is not None and len(str(x)) >= 3:
+            leaves.add(str(x))
+    leaves |= {ln.strip() for ln in checks_file.splitlines() if len(ln.strip()) >= 12}
+    return not any(v in final for v in leaves)
 
 
 def unordered_sessions(ev, ordered_invs) -> list[dict]:

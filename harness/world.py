@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from harness.backoff import backoff
 from harness.shape import describe_mcp_result, structure, text_paths
 
 FACTORY_ONLY = {"view", "ask_person", "mark_build_complete", "report_change_live", "practice_reset"}
@@ -323,7 +324,7 @@ class WorldPair:
                 if attempts >= self.max_retries:
                     raise (Unavailable if isinstance(e, Unavailable) else Transient)(msg) from None
                 attempts += 1
-                self.sleep(min(self.base_delay * 2 ** (attempts - 1), 4.0))
+                self.sleep(backoff(attempts - 1, self.base_delay, 4.0))
 
     def list_tools(self, copy: str = "practice") -> dict:
         return self.transport(self._token("tools/list", copy), "__list_tools__", {})

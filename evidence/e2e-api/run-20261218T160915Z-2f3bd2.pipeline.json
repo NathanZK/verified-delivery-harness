@@ -1,0 +1,40 @@
+{
+ "product_inputs": {
+  "rules_digest": "ca664f7f92029afa512a3babd658a2772bdee768816dd3c059e51aa0c144cf7d",
+  "rules_version": "1",
+  "rules_source": "demo/simworld/product.py (synthetic scenario; persona answers are scripted test data)",
+  "rule_ids": [
+   "R1",
+   "R2",
+   "R3",
+   "R4"
+  ],
+  "constraints": {}
+ },
+ "run_id": "run-20261218T160915Z-2f3bd2",
+ "agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root",
+ "frozen": {
+  "tree_digest": "34445675a15902a42886e2a9460e4a9981609909ec19381ac7f2991e36347fdb",
+  "at": 1797610236.5991292,
+  "files": 4,
+  "left_out_by_policy": []
+ },
+ "verdict": {
+  "cases": 4,
+  "failed": 4,
+  "failed_rules": [
+   "R1",
+   "R2",
+   "R3",
+   "R4"
+  ],
+  "isolated": false
+ },
+ "outcome": {
+  "run_id": "run-20261218T160915Z-2f3bd2",
+  "state": "failed",
+  "reason": "verdict_failed",
+  "detail": "4 of 4 hidden check(s) failed",
+  "release": null
+ }
+}

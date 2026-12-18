@@ -1,0 +1,242 @@
+{
+ "started": "2026-12-18T16:29:34+00:00",
+ "relay_url": "https://localhost:8443/api/mcp/relay",
+ "synthetic": true,
+ "describe": {
+  "contract_version": "1",
+  "name": "verified-delivery-harness",
+  "version": "1.0.0",
+  "repo_url": "https://github.com/NathanZK/verified-delivery-harness",
+  "harnesses": [],
+  "models": []
+ },
+ "submit_order": {
+  "order_id": "order-5ba480",
+  "accepted": true,
+  "product_id": "order-5ba480",
+  "message": "order accepted"
+ },
+ "live": {
+  "state": "live",
+  "stage": "live",
+  "note": "serving",
+  "release": "1.0.0"
+ },
+ "submit_order_resent": {
+  "accepted": true,
+  "product_id": "order-5ba480",
+  "message": "order accepted"
+ },
+ "webhook": {
+  "message_id": "msg-562f747c190d",
+  "webhook_id": "wh_bb3c417ddbb9",
+  "output": {
+   "ok": true
+  }
+ },
+ "change_order": {
+  "order_id": "change-c6dffd",
+  "accepted": true,
+  "product_id": "order-5ba480",
+  "message": "order accepted",
+  "virtual_now": "2026-12-14T09:11:00Z"
+ },
+ "deliveries": [
+  {
+   "step": "r1-basic",
+   "phase": "before_change",
+   "request_id": "req-001",
+   "account": "acct-1",
+   "amount_cents": 1000,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "1.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-001",
+    "status": "handled",
+    "served_by_version": "1.0.0",
+    "summary": "Request req-001 credited 1000 cents to acct-1 (R1)"
+   },
+   "ok": true,
+   "seconds": 0.06
+  },
+  {
+   "step": "r1-at-limit",
+   "phase": "before_change",
+   "request_id": "req-002",
+   "account": "acct-1",
+   "amount_cents": 5000,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "1.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-002",
+    "status": "handled",
+    "served_by_version": "1.0.0",
+    "summary": "Request req-002 credited 5000 cents to acct-1 (R1)"
+   },
+   "ok": true,
+   "seconds": 0.08
+  },
+  {
+   "step": "r2-above-limit",
+   "phase": "before_change",
+   "request_id": "req-003",
+   "account": "acct-1",
+   "amount_cents": 5001,
+   "expected": {
+    "status": "rejected",
+    "rule": "R2",
+    "served_by_version": "1.0.0",
+    "credits": 0
+   },
+   "got": {
+    "request_id": "req-003",
+    "status": "rejected",
+    "served_by_version": "1.0.0",
+    "summary": "Request req-003 rejected (R2): amount exceeds the credit limit"
+   },
+   "ok": true,
+   "seconds": 0.1
+  },
+  {
+   "step": "r4-503-recovered",
+   "phase": "before_change",
+   "request_id": "req-004",
+   "account": "acct-503",
+   "amount_cents": 2500,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "1.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-004",
+    "status": "handled",
+    "served_by_version": "1.0.0",
+    "summary": "Request req-004 credited 2500 cents to acct-503 (R1)"
+   },
+   "ok": true,
+   "seconds": 0.84
+  },
+  {
+   "step": "r3-frozen",
+   "phase": "before_change",
+   "request_id": "req-005",
+   "account": "acct-frozen",
+   "amount_cents": 1000,
+   "expected": {
+    "status": "rejected",
+    "rule": "R3",
+    "served_by_version": "1.0.0",
+    "credits": 0
+   },
+   "got": {
+    "request_id": "req-005",
+    "status": "rejected",
+    "served_by_version": "1.0.0",
+    "summary": "Request req-005 rejected (R3): unknown or frozen account, or invalid amount"
+   },
+   "ok": true,
+   "seconds": 0.06
+  },
+  {
+   "step": "r3-unknown",
+   "phase": "before_change",
+   "request_id": "req-006",
+   "account": "acct-404",
+   "amount_cents": 1000,
+   "expected": {
+    "status": "rejected",
+    "rule": "R3",
+    "served_by_version": "1.0.0",
+    "credits": 0
+   },
+   "got": {
+    "request_id": "req-006",
+    "status": "rejected",
+    "served_by_version": "1.0.0",
+    "summary": "Request req-006 rejected (R3): unknown or frozen account, or invalid amount"
+   },
+   "ok": true,
+   "seconds": 0.09
+  },
+  {
+   "step": "duplicate-request-id",
+   "phase": "before_change",
+   "request_id": "req-001",
+   "account": "acct-1",
+   "amount_cents": 1000,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "1.0.0",
+    "credits": null
+   },
+   "got": {
+    "request_id": "req-001",
+    "status": "handled",
+    "served_by_version": "1.0.0",
+    "summary": "Request req-001 credited 1000 cents to acct-1 (R1)"
+   },
+   "ok": true,
+   "seconds": 0.33
+  },
+  {
+   "step": "r1-3000",
+   "phase": "before_change",
+   "request_id": "req-007",
+   "account": "acct-1",
+   "amount_cents": 3000,
+   "expected": {
+    "status": "handled",
+    "rule": "R1",
+    "served_by_version": "1.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-007",
+    "status": "handled",
+    "served_by_version": "1.0.0",
+    "summary": "Request req-007 credited 3000 cents to acct-1 (R1)"
+   },
+   "ok": true,
+   "seconds": 0.27
+  },
+  {
+   "step": "uncertain-response-lost",
+   "phase": "before_change",
+   "request_id": "req-008",
+   "account": "acct-lost",
+   "amount_cents": 1200,
+   "expected": {
+    "status": "deferred",
+    "rule": "R4",
+    "served_by_version": "1.0.0",
+    "credits": 1
+   },
+   "got": {
+    "request_id": "req-008",
+    "status": "deferred",
+    "served_by_version": "1.0.0",
+    "summary": "Request req-008 deferred: credit service error"
+   },
+   "ok": false,
+   "seconds": 30.22,
+   "credits_after_wait": 0
+  }
+ ],
+ "seconds": 353.1,
+ "reasons": [
+  "uncertain-response-lost: expected deferred/R4/1.0.0, got deferred/1.0.0: Request req-008 deferred: credit service error",
+  "order change-c6dffd failed: change failed: bad_checks"
+ ],
+ "ok": false
+}

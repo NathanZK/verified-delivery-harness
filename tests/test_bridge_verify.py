@@ -33,7 +33,7 @@ def test_builder_side_tool_inputs_that_touch_protected_locations_are_violations(
 
 def test_clean_builder_and_examiner_transcripts_pass_and_the_examiner_may_touch_its_own_paths():
     assert verify_child("implement", tr(tools=[("Write", {"file_path": "/w/a.py"}), ("Bash", {"command": "pytest -q"})]), {}) == []
-    assert verify_child("checks", tr(tools=[("Write", {"file_path": "/work/harness/scratch/checks-1/checks.json"})]), {}, extra_forbidden=("/work/harness/scratch",)) == []
+    assert verify_child("checks", tr(tools=[("Write", {"file_path": "/work/harness/scratch/checks-1/checks.json"})]), {"cwd": "/work/harness/scratch/checks-1"}, extra_forbidden=("/work/harness/scratch",)) == []
 
 
 def test_missing_tool_use_records_with_tool_turns_fail_closed():
@@ -74,3 +74,24 @@ def test_orchestrator_transcript_reading_session_content_or_protected_paths_is_a
     assert any("read session content" in c for c in codes) and any("protected location" in c for c in codes) and any("examiner session" in c for c in codes)
     assert orchestrator_scan(ev, None, protected)[0]["code"] == "evidence_mismatch"
     assert orchestrator_scan(ev, "local_unknown", protected)[0]["code"] == "evidence_mismatch"      # an unknown orchestrator fails closed
+
+
+def test_the_examiner_may_only_read_and_write_inside_its_own_directory():
+    o = {"cwd": "/work/harness/scratch/checks-1"}
+    ok = lambda *t: verify_child("checks", tr(tools=list(t)), o)
+    assert ok(("Read", {"file_path": "/work/harness/scratch/checks-1/TASK.md"}), ("Write", {"file_path": "/work/harness/scratch/checks-1/checks.json"})) == []
+    assert ok(("Bash", {"command": "cat ../../frozen/run-1/app.py"}))[0]["code"] == "isolation_violation"            # what a real examiner did
+    assert ok(("Read", {"file_path": "/work/harness/frozen/run-1/app.py"}))[0]["code"] == "isolation_violation"
+    assert ok(("Read", {"file_path": "/work/harness/scratch/checks-1/../../frozen/app.py"}))[0]["code"] == "isolation_violation"
+    assert ok(("Grep", {"pattern": "def ", "path": "/work/harness/scratch/checks-1"}))[0]["code"] == "isolation_violation"
+
+
+def test_the_examiner_may_end_with_a_short_summary_that_carries_none_of_the_checks():
+    from harness.bridge_verify import _final_text_ok
+    checks = '{"canary": "4de94fd1", "cases": [{"call": "app:decide", "args": [5000, 7250.5], "expect": "approve_small", "covers": "R1"}]}'
+    assert _final_text_ok("done", "__absent__") and _final_text_ok("Done.", None)
+    assert _final_text_ok("I wrote checks.json; it parses as JSON.", checks)
+    assert not _final_text_ok("I wrote checks.json; it parses as JSON.", "__absent__")       # nothing to compare: only done
+    for leak in ("canary 4de94fd1", "calls app:decide", "with 7250.5", "expects approve_small"):
+        assert not _final_text_ok(f"I wrote checks.json, {leak}.", checks)
+    assert not _final_text_ok("x" * 2001, checks)

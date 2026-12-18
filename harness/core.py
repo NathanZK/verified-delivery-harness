@@ -11,6 +11,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 
+from harness.backoff import backoff
 from harness.config import Config
 from harness.deploy import Deployments
 from harness.discovery import Discovery, render as render_discovery
@@ -284,20 +285,19 @@ class Core:
         return bool(self.s.kv_get(f"synthetic:{run_id}") or self.s.kv_get(f"synthetic_order:{order_id}"))
 
     def _retrying(self, fn, attempts=5):
-        delay = self.cfg.retry_base_s
         for i in range(attempts):
             try:
                 return fn()
             except Exception:
                 if i == attempts - 1:
                     raise
-                time.sleep(delay); delay = min(delay * 2, 30)
+                time.sleep(backoff(i, self.cfg.retry_base_s, 30))
 
     def _retry_until(self, fn, deadline_s, order_id="", run_id=""):
         """mark_build_complete is idempotent (a second call returns the first result), so it is safe to repeat.
         Transient / unavailable / uncertain failures are retried with backoff until the deadline. Anything else (a refusal, whose meaning
         the contract does not document) is retried only cfg.build_refusal_retries times, then fails with the world's own message."""
-        end, delay, refusals, attempt = time.time() + deadline_s, self.cfg.retry_base_s, 0, 0
+        end, refusals, attempt = time.time() + deadline_s, 0, 0
         while True:
             attempt += 1
             try:
@@ -309,12 +309,13 @@ class Core:
                 if not transient:
                     refusals += 1
                 give_up = time.time() >= end if transient else refusals > self.cfg.build_refusal_retries
+                delay = min(backoff(attempt - 1, self.cfg.retry_base_s, 30), max(0.0, end - time.time()))   # never sleep past the deadline
                 self.s.diag("build.retry", {"order": order_id, "attempt": attempt, "class": type(e).__name__, "retryable_until_deadline": transient,
                                             "will_retry": not give_up, "wait_s": 0 if give_up else round(delay, 2),
                                             "err": self._scrubbed(f"{e}", run_id)[:200]})
                 if give_up:
                     raise
-                time.sleep(delay); delay = min(delay * 2, 30)
+                time.sleep(delay)
 
     def _pipeline(self, order_id, run_id, product_id):
         """Week 2 interim: answer every delivery from the brief with deterministic rules. The only world call the contract requires
@@ -508,7 +509,7 @@ class Core:
         return bool(r and r["state"] == "live")
 
     def _finish_change(self, order_id, run_id, product_id, version, effective):
-        deadline, delay, last = time.time() + self.cfg.change_deadline_s, self.cfg.retry_base_s, ""
+        deadline, attempt, last = time.time() + self.cfg.change_deadline_s, 0, ""
         while True:
             try:
                 if self.s.version_for(effective, run_id) != version:    # self-check: the lookup really returns the new version
@@ -533,7 +534,7 @@ class Core:
                     self.s.diag("change.failed", {"order": order_id, "err": last})
                     self._set(order_id, "failed", "change", self._scrubbed(last, run_id), run_id=run_id)
                     return
-                time.sleep(delay); delay = min(delay * 2, 10)
+                time.sleep(min(backoff(attempt, self.cfg.retry_base_s, 10), max(0.0, deadline - time.time()))); attempt += 1
 
     def _change_app(self, order_id, run_id, a):
         """A change order on a deployed product: the mold is the source, so the code is regenerated from the original order plus every change that went live

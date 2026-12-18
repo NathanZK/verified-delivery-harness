@@ -198,12 +198,6 @@ class Boundary:
         last = max([x for v in s2.values() for x in v if x is not None] or [0.0])
         if last > now - cfg.quiesce_s:
             raise BoundaryError("quiescence_failed", "a builder-side session was active within the quiet window")
-        try:
-            pids = self.proc_scan(ws)
-        except Exception:
-            raise BoundaryError("quiescence_failed", "the process scanner is unavailable; failing closed") from None
-        if pids:
-            raise BoundaryError("quiescence_failed", f"{len(pids)} process(es) hold files in the workspace")
         leftovers = [n for n in (os.listdir(self.scratch_root) if os.path.isdir(self.scratch_root) else []) if n.startswith("checks-")]
         if leftovers:
             raise BoundaryError("quiescence_failed", "examiner scratch exists before the freeze")
@@ -225,7 +219,8 @@ class Boundary:
         deadline = self.clock() + cfg.stop_grace_s + cfg.quiesce_s + cfg.poll_s * 3
         while True:
             hb = self.spool.heartbeat("builder")
-            if hb is None or self.clock() - hb["at"] >= cfg.quiesce_s:
+            ar = self.ev.find_record_by_session(a_session) if a_session else None
+            if (hb is None or self.clock() - hb["at"] >= cfg.quiesce_s) and not (ar and ar.get("last_activity_epoch") and self.clock() - ar["last_activity_epoch"] < cfg.quiesce_s):
                 break
             if self.clock() >= deadline:
                 raise BoundaryError("quiescence_failed", "the builder-side orchestrator did not stop polling")
@@ -238,6 +233,13 @@ class Boundary:
         a_last = arec["last_activity_epoch"]
         if self.clock() - a_last < cfg.quiesce_s:
             raise BoundaryError("quiescence_failed", "the builder-side orchestrator was active within the quiet window")
+        # only now: the app keeps a finished session's process (cwd in the workspace) alive until the orchestrator archives it at shutdown
+        try:
+            pids = self.proc_scan(ws)
+        except Exception:
+            raise BoundaryError("quiescence_failed", "the process scanner is unavailable; failing closed") from None
+        if pids:
+            raise BoundaryError("quiescence_failed", f"{len(pids)} process(es) hold files in the workspace")
         viol = bridge_verify.orchestrator_scan(self.ev, a_session, {"paths": [self.scratch_root, self.ledger_dir, self.evidence_dir, self.snapshot_root], "session_ids": []})
         if viol:
             raise BoundaryError(viol[0]["code"], viol[0]["detail"])
