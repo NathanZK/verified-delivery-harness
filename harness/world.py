@@ -94,7 +94,9 @@ def unwrap(resp):
         else:
             text = str(err or "error")
         text = text[:300]
-        e = (Unavailable if _is_503(text) else Refused)(text)
+        # a structured error is classified by its code only: free text such as "temporarily frozen" is a refusal, never an outage
+        code = err.get("code") if isinstance(err, dict) else None
+        e = (Unavailable if _is_503(code if isinstance(code, str) and code else text) else Refused)(text)
         e.code = err.get("code") if isinstance(err, dict) and isinstance(err.get("code"), str) else None
         raise e
     data = resp.get("data")
