@@ -379,6 +379,7 @@ class Core:
             brief = payload.get("request_text") if isinstance(payload.get("request_text"), str) else ""
         if found:
             brief += "\n\nInterview findings:\n" + render_discovery(found)
+        brief += self._service_tools(order_id, run_id)
         try:                                                       # fail closed: no pipeline run is started on absent or malformed product inputs
             inputs = resolve_inputs(self.product, brief, found)
         except ProductError as e:
@@ -395,6 +396,20 @@ class Core:
             self.s.diag("pipeline.not_released", {"order": order_id, "run": run_id, "state": out.get("state"), "reason": out.get("reason")})
             raise PipelineStopped(f"{out.get('state')}: {out.get('reason')}")
         return out["release"]
+
+    def _service_tools(self, order_id, run_id) -> str:
+        """The world's own service tools and input schemas (practice copy) for the builder, so the app calls them by their real names.
+        Factory tools are left out. A world that cannot list them leaves the brief as it was; the build goes on and the gap is recorded."""
+        try:
+            listed = (self.world(run_id).list_tools("practice") or {}).get("tools") or {}
+            tools = {n: v for n, v in listed.items() if isinstance(n, str) and n not in FACTORY_ONLY}
+            if not tools:
+                raise ValueError("no service tools listed")
+        except Exception as e:
+            self.s.diag("world.tools_unlisted", {"order": order_id, "err": self._scrubbed(f"{type(e).__name__}: {e}", run_id)[:200]})
+            return ""
+        text = json.dumps(tools, sort_keys=True, default=str)
+        return "\n\nWorld service tools (name -> input schema; the app calls them with world.call(name, args)):\n" + text[:12000]   # shortcut: cut at 12k chars, raise if a world lists more
 
     def _trace(self, order_id, found, out):
         """Which requirement each rule came from and which failed, written once the pipeline has a verdict. Evidence only: it never changes the outcome."""

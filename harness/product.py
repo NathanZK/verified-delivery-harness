@@ -186,3 +186,40 @@ class NullProduct:
 
     def make_desk(self, store, world, run_id, emit):
         return NullDesk(store, world, run_id, emit)
+
+
+DEPLOYED_APP = """Write `app.py` in the workspace root, standard library only, with pytest tests run from the workspace root.
+The harness runs the released code as a process and calls `app.handle(message: dict, world) -> dict` for each message:
+- {"op": "deliver", "kind", "request_id", "payload", "virtual_now"}: answer {"status": "handled" | "deferred" | "rejected", "summary": str}.
+  The same request_id can arrive again: the second answer must change nothing in the world. Dates are counted from `virtual_now`, never the clock.
+- {"op": "event", "type", "data", "msg_id"}: answer {"handled": bool}; the same event can arrive twice or out of order, so deduplicate on msg_id and the event's own ids.
+`world.call(tool, args)` is the app's only way to the client's systems (the tools and their argument schemas are listed in the brief). Every call that
+changes something must pass an `idempotency_key` in `args` derived from the business action (not a random value), so a retry repeats the same key.
+A service may answer 503: retry with the same key. Keep each decision a pure function the hidden checks can call, and name its module and function
+in the code's docstrings."""
+
+
+class DiscoveredProduct(NullProduct):
+    """A client the repository has never seen. The acceptance criteria are the frozen discovery record and nothing else
+    (harness/requirements.py::rules_from): no usable record means no rules, and the build is refused. Every change order is
+    rebuilt from the original order plus the change text, so the product needs PIPELINE=1 (the built app serves; there is no desk)."""
+    name = "Discovered product"
+    notes = "Built from the client's own answers; acceptance criteria are the frozen discovery record."
+    rules_source = "discovery: the client's people (ask_person), frozen requirements record"
+    app = "app:handle"
+    instructions = DEPLOYED_APP
+    requires_pipeline = True
+
+    def version_label(self, version: str) -> str:
+        return f"{version}.0.0" if str(version).isdigit() else str(version)
+
+    def mold(self, discovery: dict) -> str:
+        return "# Discovered product mold\n\nThe client's requirements come from discovery; see the requirements record below."
+
+    def rules(self, brief, findings):
+        from harness.requirements import rules_from          # requirements imports this module
+        record = (findings or {}).get("requirements") if isinstance(findings, dict) else None
+        return rules_from(record) if isinstance(record, dict) else {}
+
+    def change_from_text(self, text, virtual_now, findings=None):
+        return {"version": "next", "params": {}} if isinstance(text, str) and text.strip() else None

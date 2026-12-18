@@ -30,6 +30,8 @@ def main():
         product = load_product(os.environ.get("HARNESS_PRODUCT", ""))
     except ProductError as e:
         sys.exit(f"refusing to start: {e}")
+    if getattr(product, "requires_pipeline", False) and not cfg.pipeline:
+        sys.exit("refusing to start: this product is built by the pipeline; set PIPELINE=1")
     os.makedirs(os.path.dirname(cfg.db_path) or ".", exist_ok=True)
     store = Store(cfg.db_path)
     pipe = None

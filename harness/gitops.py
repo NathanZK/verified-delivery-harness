@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from harness.credentials import SECRET_ENVS, TOKEN_ENV, CredentialError, github_token
+from harness.credentials import SECRET_ENVS, TOKEN_ENV, CredentialError, github_token, is_secret_name, SECRET_NAME
 
 API = "https://api.github.com"
 LOGIN_ENV = "HARNESS_GITHUB_LOGIN"
@@ -84,16 +84,16 @@ def _auth_env(remote_url: str, token: str) -> tuple[dict, tuple]:
 
 def _git(args: list[str], cwd: str | None = None, timeout: float = 120, extra_env: dict | None = None, secrets=()) -> str:
     env = {k: v for k, v in os.environ.items()
-           if k not in SECRET_ENVS and not k.startswith(("GIT_TRACE", "GIT_CURL", "GIT_CONFIG", "GIT_ASKPASS", "SSH_ASKPASS"))}
+           if not is_secret_name(k) and not k.startswith(("GIT_TRACE", "GIT_CURL", "GIT_CONFIG", "GIT_ASKPASS", "SSH_ASKPASS"))}
     env.update({"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",                         # fail instead of asking
                 "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}, **(extra_env or {}))  # no ~/.gitconfig, no /etc/gitconfig
     try:
         p = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise GitError(_scrub(f"git {' '.join(args)} timed out", secrets)) from None
+        raise GitError(redact_all(_scrub(f"git {' '.join(args)} timed out", secrets))) from None
     if p.returncode:
         # git echoes the remote URL in stderr, so scrub both the argv and the output
-        raise GitError(_scrub(f"git {' '.join(args)} failed: {p.stderr.strip()}", secrets))
+        raise GitError(redact_all(_scrub(f"git {' '.join(args)} failed: {p.stderr.strip()}", secrets)))
     return p.stdout.strip()
 
 
@@ -219,7 +219,7 @@ def redact_all(text: str, env=None) -> str:
     """URL userinfo, the harness token and its base64 form, and every value of SECRET_ENVS, removed."""
     env = os.environ if env is None else env
     secrets = []
-    for k in SECRET_ENVS:
+    for k in {*SECRET_ENVS, *(n for n in env if SECRET_NAME.search(n))}:        # a second key under its own name counts too
         v = (env.get(k) or "").strip()
         if len(v) >= 4:
             secrets += [v, base64.b64encode(f"x-access-token:{v}".encode()).decode(), base64.b64encode(v.encode()).decode()]

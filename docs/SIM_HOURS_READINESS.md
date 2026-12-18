@@ -18,10 +18,12 @@ against the written contract and the relay envelope captured live earlier (`test
 
 ## Limits a live operator must know
 
-1. **A product module is required per client.** `HARNESS_PRODUCT` supplies the rules, the deployed-app entry point and
-   `change_from_text`. No shipped product derives its rules from discovery (`harness.requirements.rules_from` exists; only a
-   test product uses it). With a product whose `change_from_text` returns `None`, a change order is acknowledged, never built
-   and never reported live (honest, but the change is missed).
+1. **Product for a client the repository has never seen: `harness.product:DiscoveredProduct`.** Its acceptance criteria are
+   the frozen discovery record only (`harness.requirements.rules_from`); no usable record means the build is refused, never
+   guessed. Every non-empty change order is rebuilt, including the live contract check's ("From now on, post every refund in
+   #approvals too.", which the Halden product left unbuilt). It needs `PIPELINE=1` and `DISCOVERY=1`; the harness refuses to
+   start it without the pipeline. The builder now gets the world's service tools and input schemas from the practice copy
+   (`Core._service_tools`), because the Halden live run failed on argument names the builder had guessed.
 2. **`API_AGENT_MAX_CALLS` is per process, default 12.** One build plus one change rebuild can use that up; set it for the run.
    It resets on restart. The USD backstop is the provider key's own limit, not the harness.
 3. **Free-tier quotas.** OpenRouter free models allow 50 requests a day per account; Groq's free tier refuses large requests (8000 tokens a minute).
@@ -49,3 +51,22 @@ Whose it is:
 How equivalent failures are caught: not by the release gate, which runs unit-level checks on the frozen tree. They are caught
 by a client-level scenario run against the deployed app (`demo/simworld/client.py` caught this one). A product whose rules
 say work "finishes later" needs such a scenario, and the rule must say what "later" is triggered by.
+
+## Live-backed versus stand-in only (rechecked 2026-12-18)
+
+Live-backed: the relay key authenticates and the relay's own tool schemas (`endpoint_inbox_next` `wait_s`; `endpoint_inbox_ack`
+`message_id`; `endpoint_reply` `message_id`, `output` object, `error`) match `RelayRunner.record_tools` (read-only `tools/list`).
+The relay item envelope and `submit_order` arguments were captured on 2026-12-15/16 and match `parse_item`. The world's
+service-tool schemas are checked against what the app sends by the practice-check schema guard (it caught Halden's mismatch).
+
+Stand-in only: the shapes of `mark_build_complete` and `report_change_live` answers, `deliver` payloads for a new client, webhook
+items for its events, and anything about Friday's client. These are first seen in the live run; read `scripts/diag.py` after it.
+
+## Operator steps for a live run (each needs the owner's go-ahead)
+
+Settings, beside the keys in `.env` (mode 600): `TRANSPORT=relay`, `SIMHOURS_RELAY_URL=https://simhours.10academy.org/api/mcp/relay`,
+`HARNESS_PRODUCT=harness.product:DiscoveredProduct`, `PIPELINE=1`, `DISCOVERY=1`, `DISCOVERY_MODEL_SOURCE=api`, `HARNESS_ROUTES`
+(builders and checks on different models, each with `accepts`), `HARNESS_GITHUB_LOGIN=verified-delivery-bot-dev`, the bot token from
+the keychain item `vdh-github-bot`, `HARNESS_ALLOW_GITHUB_WRITES=1`, `HARNESS_CHECKS_REPO=verified-delivery-bot-dev/vdh-hidden-checks`,
+`BUDGET_SECONDS`, `BUDGET_AGENT_RUNS`, `API_AGENT_MAX_CALLS`, and `HARNESS_WORKDIR` outside any checkout. Then follow
+`docs/LIVE_RUNBOOK.md`: start, Check health, Check contract, then the scenario run.
