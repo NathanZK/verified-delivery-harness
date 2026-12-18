@@ -1,0 +1,58 @@
+{
+ "scenario": "wrong",
+ "agents_and_github": "deterministic test doubles; NOT a model-backed run",
+ "order_id": "order-1b3205",
+ "final_status": {
+  "state": "failed",
+  "stage": "build",
+  "note": "failed: verdict_failed",
+  "release": ""
+ },
+ "mark_build_complete_calls": 0,
+ "build_reported": null,
+ "delivery_while_not_live": {
+  "request_id": "req-x",
+  "status": "rejected",
+  "served_by_version": "",
+  "summary": "No product is registered to serve this request."
+ },
+ "expect": "order failed, nothing reported live (no mark_build_complete), pipeline reason verdict_failed",
+ "pipeline_reasons": [
+  "verdict_failed"
+ ],
+ "ok": true,
+ "ledger_stages": [
+  [
+   "preflight",
+   "ok"
+  ],
+  [
+   "analyse",
+   "ok"
+  ],
+  [
+   "plan",
+   "ok"
+  ],
+  [
+   "implement",
+   "ok"
+  ],
+  [
+   "freeze",
+   "ok"
+  ],
+  [
+   "checks",
+   "ok"
+  ],
+  [
+   "checks_stored",
+   "ok"
+  ],
+  [
+   "evaluate",
+   "verdict_failed"
+  ]
+ ]
+}

@@ -1,0 +1,85 @@
+{
+ "scenario": "happy",
+ "agents_and_github": "deterministic test doubles; NOT a model-backed run",
+ "expect": "the client script passes: order live via the pipeline as 1.0.0, deliveries served, change order rebuilt and switched to 2.0.0",
+ "observed": {
+  "ok": true,
+  "reasons": [],
+  "seconds": 45.7
+ },
+ "ok": true,
+ "ledger_stages": [
+  [
+   "preflight",
+   "ok"
+  ],
+  [
+   "analyse",
+   "ok"
+  ],
+  [
+   "plan",
+   "ok"
+  ],
+  [
+   "implement",
+   "ok"
+  ],
+  [
+   "freeze",
+   "ok"
+  ],
+  [
+   "checks",
+   "ok"
+  ],
+  [
+   "checks_stored",
+   "ok"
+  ],
+  [
+   "evaluate",
+   "ok"
+  ],
+  [
+   "release",
+   "ok"
+  ],
+  [
+   "preflight",
+   "ok"
+  ],
+  [
+   "analyse",
+   "ok"
+  ],
+  [
+   "plan",
+   "ok"
+  ],
+  [
+   "implement",
+   "ok"
+  ],
+  [
+   "freeze",
+   "ok"
+  ],
+  [
+   "checks",
+   "ok"
+  ],
+  [
+   "checks_stored",
+   "ok"
+  ],
+  [
+   "evaluate",
+   "ok"
+  ],
+  [
+   "release",
+   "ok"
+  ]
+ ]
+}

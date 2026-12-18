@@ -36,9 +36,15 @@ much of it is shown to be true. **Status words:** *implemented* (code exists, no
 2. **No OS-level confidentiality.** Coding agents run as the harness's user. The same-user channels in TECHNICAL_SPEC.md section 10 are open; time
    ordering, canaries, permissions, scrubs and scans are detective or ordering controls, not isolation. The assignment's requirement that builders
    cannot read the checks is **met only to that bounded extent**.
-3. **No live run for this version.** No model call, Desktop session, pipeline run, GitHub write to the checks repository or bot release was made
-   while preparing this change. `ledger/`, `conversations/` and `deliveries/` therefore do not exist in this repository, and RELEASES.md and
-   RESULTS.md hold no figures.
+3. **No successful model-backed pipeline run.** A smoke test ran against a local stand-in world (`docs/E2E_SMOKE.md`, `evidence/e2e-smoke/`, `evidence/e2e-doubles/`). The stand-in world is not Sim Hours.
+   - **Pipeline off:** passed end to end.
+   - **Pipeline on, deterministic agent and GitHub doubles:** every stage, release, app deploy, change-over, kill switch, budgets, deadline and resume behaved as specified. These are **simulated agents**.
+   - **Pipeline on, real models:**
+     - the desktop bridge was refused by the app, which allows starts only from owner-started turns;
+     - the CLI is not logged in;
+     - one Antigravity run on Gemini Flash Lite passed discovery and preflight, but its analyse agent did not finish (`agent_unfinished`).
+
+   No model-built version was examined, released or deployed. `RELEASES.md` and `RESULTS.md` in the repository root hold no live pipeline figures.
 4. **Check completeness.** Every rule is covered by at least one case (enforced), but the quality of the cases depends on the examiner model; no
    mutation-testing record exists for a real product. The planted bugs for the demonstration products exist only in fixtures.
 5. **Examiner scope.** Python `module:function` cases and pytest only; side effects outside the examined process cannot be observed.

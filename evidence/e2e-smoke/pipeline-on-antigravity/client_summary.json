@@ -1,0 +1,25 @@
+{
+ "started": "2026-12-18T11:50:41+00:00",
+ "relay_url": "https://localhost:8443/api/mcp/relay",
+ "synthetic": true,
+ "describe": {
+  "contract_version": "1",
+  "name": "verified-delivery-harness",
+  "version": "1.0.0",
+  "repo_url": "https://github.com/NathanZK/verified-delivery-harness",
+  "harnesses": [],
+  "models": []
+ },
+ "submit_order": {
+  "order_id": "order-c3cdc3",
+  "accepted": true,
+  "product_id": "order-c3cdc3",
+  "message": "order accepted"
+ },
+ "deliveries": [],
+ "seconds": 942.1,
+ "reasons": [
+  "order order-c3cdc3 failed: build failed: agent_unfinished"
+ ],
+ "ok": false
+}

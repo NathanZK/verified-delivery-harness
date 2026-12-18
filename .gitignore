@@ -179,3 +179,8 @@ docs/staging/
 
 # build pipeline runtime output (ledger/<run>.jsonl); evidence/ is tracked on purpose
 ledger/
+!evidence/**/ledger/
+
+# simworld demo: generated certs and per-run state (keys, call logs)
+demo/simworld/.certs/
+demo/simworld/.state/

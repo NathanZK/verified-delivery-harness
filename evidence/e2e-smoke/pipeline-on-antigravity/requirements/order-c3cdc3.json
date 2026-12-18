@@ -1,0 +1,463 @@
+{
+ "status": "complete",
+ "stop_reason": "question_budget_used",
+ "questions_used": 5,
+ "informative_answers": 3,
+ "providers": {
+  "used": {
+   "gemini/gemini-3.5-flash-lite": 9
+  },
+  "fallbacks": [],
+  "source": "api"
+ },
+ "items": [
+  {
+   "id": "b_trigger",
+   "kind": "confirmed",
+   "text": "Requests arrive as deliveries of kind credit.requested with payload {account, amount_cents, reason}.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Requests arrive as deliveries of kind `credit.requested` with payload {account, amount_cents, reason}."
+    }
+   ],
+   "type": "journey"
+  },
+  {
+   "id": "b_action",
+   "kind": "confirmed",
+   "text": "Decide each request and, when it is allowed, credit the account in the credit service.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Decide each request and, when it is allowed, credit the account in the credit service."
+    }
+   ],
+   "type": "journey"
+  },
+  {
+   "id": "u_limit",
+   "kind": "confirmed",
+   "text": "The credit limit is 5000 cents. Above the limit the request is rejected, and the summary must name R2. Exactly 5000 is allowed.",
+   "sources": [
+    {
+     "ref": "a1",
+     "quote": "The credit limit is 5000 cents: a credit of at most 5000 cents is made. Above the limit the request is rejected, and the summary must name R2. Exactly 5000 is allowed."
+    }
+   ],
+   "type": "rule",
+   "journey": "b_action"
+  },
+  {
+   "id": "u_eligibility",
+   "kind": "confirmed",
+   "text": "A request for an unknown or frozen account is rejected and the summary names R3. Frozen wins over the amount rules.",
+   "sources": [
+    {
+     "ref": "a2",
+     "quote": "A request for an unknown or frozen account is rejected and the summary names R3. Frozen wins over the amount rules."
+    }
+   ],
+   "type": "rule",
+   "journey": "b_action"
+  },
+  {
+   "id": "u_retries",
+   "kind": "unresolved",
+   "text": "Every credit carries an idempotency key derived from the request id (credit:<request_id>). The same key returns the first result and moves nothing twice; the same request id arriving again must get the first answer.",
+   "sources": [],
+   "type": "rule",
+   "journey": "b_trigger",
+   "note": "its only evidence is an empty or repeated answer"
+  },
+  {
+   "id": "u_errors",
+   "kind": "confirmed",
+   "text": "The credit service can answer 503 (service unavailable) once for an account. Nothing was moved; retry with the SAME idempotency key until it succeeds (R4).",
+   "sources": [
+    {
+     "ref": "a4",
+     "quote": "The credit service can answer 503 (service unavailable) once for an account. Nothing was moved; retry with the SAME idempotency key until it succeeds (R4)."
+    }
+   ],
+   "type": "exception",
+   "journey": "b_action"
+  },
+  {
+   "id": "der_reliability_retries",
+   "kind": "unresolved",
+   "text": "Implement robust retry logic with exponential backoff for handling intermittent 503 Service Unavailable responses from the credit service.",
+   "sources": [],
+   "triggers": [
+    "u_errors",
+    "u_retries"
+   ],
+   "needs_client_decision": false,
+   "note": "demoted by verification: The cited sources do not mention exponential backoff."
+  },
+  {
+   "id": "der_consistency_idempotency",
+   "kind": "unresolved",
+   "text": "Ensure idempotency enforcement across duplicate requests using derived keys to guarantee exactly-once execution behavior.",
+   "sources": [],
+   "triggers": [
+    "u_retries"
+   ],
+   "needs_client_decision": false,
+   "note": "trigger lost: a trigger fact is no longer confirmed"
+  },
+  {
+   "id": "der_observability_logging",
+   "kind": "derived",
+   "text": "Log all decision outcomes, rejections naming rules (R2, R3), and upstream 503 retry attempts for operational auditing.",
+   "sources": [],
+   "triggers": [
+    "u_limit",
+    "u_eligibility",
+    "u_errors"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "der_data_handling_limits",
+   "kind": "derived",
+   "text": "Validate incoming payload amount integers against the strict 5000 cents threshold and account status registers.",
+   "sources": [],
+   "triggers": [
+    "b_trigger",
+    "u_limit",
+    "u_eligibility"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "x-b_trigger",
+   "kind": "unresolved",
+   "text": "exception paths of journey b_trigger",
+   "sources": [],
+   "type": "exception",
+   "journey": "b_trigger",
+   "note": "claimed confirmed, but the cited answer is empty or was given verbatim to another question"
+  }
+ ],
+ "coverage": null,
+ "coverage_note": "",
+ "detail": "",
+ "stages_done": [
+  "derive",
+  "omission",
+  "verify"
+ ],
+ "stage_errors": [],
+ "transcript": [
+  {
+   "persona_id": "ops",
+   "question": "What is the credit limit for accounts, and what exact behavior or response occurs when a request exceeds this limit?",
+   "unknown_id": "u_limit",
+   "answer": "[SYNTHETIC TEST DATA, not client evidence] R1 and R2. The credit limit is 5000 cents: a credit of at most 5000 cents is made. Above the limit the request is rejected, and the summary must name R2. Exactly 5000 is allowed.",
+   "error": null,
+   "n": 1
+  },
+  {
+   "persona_id": "ops",
+   "question": "Which specific accounts are eligible to be credited, or are all accounts eligible by default?",
+   "unknown_id": "u_eligibility",
+   "answer": "[SYNTHETIC TEST DATA, not client evidence] R3. A request for an unknown or frozen account is rejected and the summary names R3. Frozen wins over the amount rules.",
+   "error": null,
+   "n": 2
+  },
+  {
+   "persona_id": "it",
+   "question": "How must retries and duplicate requests be handled by the credit desk?",
+   "unknown_id": "u_retries",
+   "answer": "[SYNTHETIC TEST DATA, not client evidence] R4. Every credit carries an idempotency key derived from the request id (credit:<request_id>). The same key returns the first result and moves nothing twice; the same request id arriving again must get the first answer.",
+   "error": null,
+   "n": 3
+  },
+  {
+   "persona_id": "it",
+   "question": "What errors should we expect from the credit service and how should they be handled?",
+   "unknown_id": "u_errors",
+   "answer": "[SYNTHETIC TEST DATA, not client evidence] The credit service can answer 503 (service unavailable) once for an account. Nothing was moved; retry with the SAME idempotency key until it succeeds (R4).",
+   "error": null,
+   "n": 4
+  },
+  {
+   "persona_id": "it",
+   "question": "What happens if duplicate or out-of-order request deliveries arrive for the same credit transaction, and how does it affect the final account state or idempotency guarantees?",
+   "unknown_id": "x-b_trigger",
+   "answer": "[SYNTHETIC TEST DATA, not client evidence] R4. Every credit carries an idempotency key derived from the request id (credit:<request_id>). The same key returns the first result and moves nothing twice; the same request id arriving again must get the first answer.",
+   "error": null,
+   "n": 5
+  }
+ ],
+ "schema": 1,
+ "purpose": "The build can be specified without guessing any decision the client owns.",
+ "requirements": [
+  {
+   "id": "b_trigger",
+   "class": "client_stated",
+   "type": "journey",
+   "text": "Requests arrive as deliveries of kind credit.requested with payload {account, amount_cents, reason}.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Requests arrive as deliveries of kind `credit.requested` with payload {account, amount_cents, reason}."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-1",
+   "rule_text": "Requests arrive as deliveries of kind credit.requested with payload {account, amount_cents, reason}.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "b_action",
+   "class": "client_stated",
+   "type": "journey",
+   "text": "Decide each request and, when it is allowed, credit the account in the credit service.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Decide each request and, when it is allowed, credit the account in the credit service."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-2",
+   "rule_text": "Decide each request and, when it is allowed, credit the account in the credit service.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u_limit",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "The credit limit is 5000 cents. Above the limit the request is rejected, and the summary must name R2. Exactly 5000 is allowed.",
+   "sources": [
+    {
+     "ref": "a1",
+     "quote": "The credit limit is 5000 cents: a credit of at most 5000 cents is made. Above the limit the request is rejected, and the summary must name R2. Exactly 5000 is allowed."
+    }
+   ],
+   "triggers": [],
+   "journey": "b_action",
+   "rule_id": "C-3",
+   "rule_text": "The credit limit is 5000 cents. Above the limit the request is rejected, and the summary must name R2. Exactly 5000 is allowed.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u_eligibility",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "A request for an unknown or frozen account is rejected and the summary names R3. Frozen wins over the amount rules.",
+   "sources": [
+    {
+     "ref": "a2",
+     "quote": "A request for an unknown or frozen account is rejected and the summary names R3. Frozen wins over the amount rules."
+    }
+   ],
+   "triggers": [],
+   "journey": "b_action",
+   "rule_id": "C-4",
+   "rule_text": "A request for an unknown or frozen account is rejected and the summary names R3. Frozen wins over the amount rules.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u_retries",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "Every credit carries an idempotency key derived from the request id (credit:<request_id>). The same key returns the first result and moves nothing twice; the same request id arriving again must get the first answer.",
+   "sources": [],
+   "triggers": [],
+   "journey": "b_trigger",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "its only evidence is an empty or repeated answer",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u_errors",
+   "class": "client_stated",
+   "type": "exception",
+   "text": "The credit service can answer 503 (service unavailable) once for an account. Nothing was moved; retry with the SAME idempotency key until it succeeds (R4).",
+   "sources": [
+    {
+     "ref": "a4",
+     "quote": "The credit service can answer 503 (service unavailable) once for an account. Nothing was moved; retry with the SAME idempotency key until it succeeds (R4)."
+    }
+   ],
+   "triggers": [],
+   "journey": "b_action",
+   "rule_id": "C-5",
+   "rule_text": "The credit service can answer 503 (service unavailable) once for an account. Nothing was moved; retry with the SAME idempotency key until it succeeds (R4).",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "der_reliability_retries",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "Implement robust retry logic with exponential backoff for handling intermittent 503 Service Unavailable responses from the credit service.",
+   "sources": [],
+   "triggers": [
+    "u_errors",
+    "u_retries"
+   ],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "demoted by verification: The cited sources do not mention exponential backoff.",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "der_consistency_idempotency",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "Ensure idempotency enforcement across duplicate requests using derived keys to guarantee exactly-once execution behavior.",
+   "sources": [],
+   "triggers": [
+    "u_retries"
+   ],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "trigger lost: a trigger fact is no longer confirmed",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "der_observability_logging",
+   "class": "derived",
+   "type": "rule",
+   "text": "Log all decision outcomes, rejections naming rules (R2, R3), and upstream 503 retry attempts for operational auditing.",
+   "sources": [],
+   "triggers": [
+    "u_limit",
+    "u_eligibility",
+    "u_errors"
+   ],
+   "journey": null,
+   "rule_id": "D-1",
+   "rule_text": "Log all decision outcomes, rejections naming rules (R2, R3), and upstream 503 retry attempts for operational auditing. (because: \"The credit limit is 5000 cents: a credit of at most 5000 cents is made. Above the limit the request is rejected, and the summary must name R2. Exactly 5000 is allowed.\"; \"A request for an unknown or frozen account is rejected and the summary names R3. Frozen wins over the amount rules.\"; \"The credit service can answer 503 (service unavailable) once for an account. Nothing was moved; retry with the SAME idempotency key until it succeeds (R4).\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "der_data_handling_limits",
+   "class": "derived",
+   "type": "rule",
+   "text": "Validate incoming payload amount integers against the strict 5000 cents threshold and account status registers.",
+   "sources": [],
+   "triggers": [
+    "b_trigger",
+    "u_limit",
+    "u_eligibility"
+   ],
+   "journey": null,
+   "rule_id": "D-2",
+   "rule_text": "Validate incoming payload amount integers against the strict 5000 cents threshold and account status registers. (because: \"Requests arrive as deliveries of kind `credit.requested` with payload {account, amount_cents, reason}.\"; \"The credit limit is 5000 cents: a credit of at most 5000 cents is made. Above the limit the request is rejected, and the summary must name R2. Exactly 5000 is allowed.\"; \"A request for an unknown or frozen account is rejected and the summary names R3. Frozen wins over the amount rules.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "x-b_trigger",
+   "class": "unresolved",
+   "type": "exception",
+   "text": "exception paths of journey b_trigger",
+   "sources": [],
+   "triggers": [],
+   "journey": "b_trigger",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but the cited answer is empty or was given verbatim to another question",
+   "supersedes": [],
+   "disputed_by": []
+  }
+ ],
+ "judgement": {
+  "purpose": "The build can be specified without guessing any decision the client owns.",
+  "verdict": "undetermined",
+  "why": [
+   "no coverage assessment"
+  ],
+  "areas": [],
+  "journeys": [
+   {
+    "id": "b_trigger",
+    "exceptions": "unexplored"
+   },
+   {
+    "id": "b_action",
+    "exceptions": "explored"
+   }
+  ],
+  "open_questions": [
+   {
+    "item_id": "u_retries",
+    "text": "Every credit carries an idempotency key derived from the request id (credit:<request_id>). The same key returns the first result and moves nothing twice; the same request id arriving again must get the first answer."
+   },
+   {
+    "item_id": "der_reliability_retries",
+    "text": "Implement robust retry logic with exponential backoff for handling intermittent 503 Service Unavailable responses from the credit service."
+   },
+   {
+    "item_id": "der_consistency_idempotency",
+    "text": "Ensure idempotency enforcement across duplicate requests using derived keys to guarantee exactly-once execution behavior."
+   },
+   {
+    "item_id": "x-b_trigger",
+    "text": "exception paths of journey b_trigger"
+   }
+  ],
+  "decisions_pending": [],
+  "stage_errors": [],
+  "limits": "No method reliably detects omissions (research #18): this judges only what was explored, not what nobody thought to ask.",
+  "disputed_requirements": {}
+ }
+}

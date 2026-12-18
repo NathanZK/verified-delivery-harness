@@ -1,0 +1,797 @@
+--- relay.tools
+{
+ "endpoint_inbox_next": {
+  "properties": {
+   "wait_s": {
+    "default": 0,
+    "title": "Wait S",
+    "type": "integer"
+   }
+  },
+  "title": "endpoint_inbox_nextArguments",
+  "type": "object"
+ },
+ "endpoint_inbox_ack": {
+  "properties": {
+   "message_id": {
+    "title": "Message Id",
+    "type": "string"
+   }
+  },
+  "required": [
+   "message_id"
+  ],
+  "title": "endpoint_inbox_ackArguments",
+  "type": "object"
+ },
+ "endpoint_reply": {
+  "properties": {
+   "message_id": {
+    "title": "Message Id",
+    "type": "string"
+   },
+   "output": {
+    "default": null,
+    "title": "Output"
+   },
+   "error": {
+    "anyOf": [
+     {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Error"
+   }
+  },
+  "required": [
+   "message_id"
+  ],
+  "title": "endpoint_replyArguments",
+  "type": "object"
+ },
+ "run_webhook_send": {
+  "properties": {
+   "type": {
+    "title": "Type",
+    "type": "string"
+   },
+   "data": {
+    "additionalProperties": true,
+    "title": "Data",
+    "type": "object"
+   },
+   "webhook_id": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Webhook Id"
+   }
+  },
+  "required": [
+   "type",
+   "data"
+  ],
+  "title": "run_webhook_sendArguments",
+  "type": "object"
+ },
+ "client_call": {
+  "properties": {
+   "tool": {
+    "title": "Tool",
+    "type": "string"
+   },
+   "arguments": {
+    "anyOf": [
+     {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "title": "Arguments"
+   },
+   "timeout_s": {
+    "default": 30,
+    "title": "Timeout S",
+    "type": "integer"
+   }
+  },
+  "required": [
+   "tool"
+  ],
+  "title": "client_callArguments",
+  "type": "object"
+ },
+ "client_webhook": {
+  "properties": {
+   "type": {
+    "title": "Type",
+    "type": "string"
+   },
+   "data": {
+    "additionalProperties": true,
+    "title": "Data",
+    "type": "object"
+   },
+   "timeout_s": {
+    "default": 0,
+    "title": "Timeout S",
+    "type": "integer"
+   }
+  },
+  "required": [
+   "type",
+   "data"
+  ],
+  "title": "client_webhookArguments",
+  "type": "object"
+ },
+ "client_state": {
+  "properties": {},
+  "title": "client_stateArguments",
+  "type": "object"
+ }
+}
+--- relay.tool_docs
+{
+ "tools": [
+  {
+   "name": "endpoint_inbox_next",
+   "title": "",
+   "description": "Next inbox item for the endpoint (long poll, wait_s 0-25). An item not acknowledged is offered again after 30 s.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"endpoint_inbox_nextDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "endpoint_inbox_ack",
+   "title": "",
+   "description": "Claim an item so it is not offered again.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"endpoint_inbox_ackDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "endpoint_reply",
+   "title": "",
+   "description": "Answer an item: output (up to 64 KiB) or error {code, message}.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"endpoint_replyDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "run_webhook_send",
+   "title": "",
+   "description": "Send an event from the endpoint's app back to the world (recorded; nothing is signed over the relay).",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"run_webhook_sendDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "client_call",
+   "title": "",
+   "description": "Enqueue a call (describe, submit_order, order_status, deliver) for the endpoint and wait for its reply.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"client_callDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "client_webhook",
+   "title": "",
+   "description": "Enqueue an item of kind webhook, body {type, timestamp, data}; with timeout_s > 0 wait for the endpoint's reply.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"client_webhookDictOutput\", \"type\": \"object\"}"
+  },
+  {
+   "name": "client_state",
+   "title": "",
+   "description": "The world's recorded state: build, changes, both service copies (balances, credits, notes), asks, relay counters.",
+   "annotations": {},
+   "has_output_schema": true,
+   "output_schema": "{\"additionalProperties\": true, \"title\": \"client_stateDictOutput\", \"type\": \"object\"}"
+  }
+ ]
+}
+--- relay.shape
+{
+ "kind": "call",
+ "keys": [
+  "arguments",
+  "deadline_ms",
+  "delivery",
+  "kind",
+  "message_id",
+  "tool"
+ ],
+ "sample": {
+  "message_id": "msg-0ec04371d282",
+  "kind": "call",
+  "tool": "submit_order",
+  "arguments": {
+   "order_id": "order-ef7139",
+   "run_id": "run-46f33f5d",
+   "kind": "new_product",
+   "client_name": "Simworld credit desk (synthetic)",
+   "request_text": "Build a credit desk: credit.requested deliveries credit an account once, within the credit limit. Ask the people for the rules.",
+   "virtual_now": "2026-12-14T09:01:00Z",
+   "world": {
+    "mcp_url": "https://localhost:55571/world/mcp",
+    "factory_token": "[redacted]",
+    "app_token": "[redacted]",
+    "webhook_secret": "[redacted]",
+    "inbound_url": "https://localhost:55571/inbound",
+    "inbound_secret": "[redacted]",
+    "expires_at": "2026-12-18T17:37:41Z"
+   }
+  },
+  "deadline_ms": 1797593876910,
+  "delivery": 1
+ }
+}
+--- relay.response
+{
+ "tool": "endpoint_inbox_ack",
+ "type": "dict",
+ "keys": {
+  "acked": "bool",
+  "message_id": "str"
+ },
+ "acked": true,
+ "message_id": "msg-0ec04371d282"
+}
+--- relay.response
+{
+ "tool": "endpoint_reply",
+ "type": "dict",
+ "keys": {
+  "ok": "bool",
+  "message_id": "str"
+ },
+ "message_id": "msg-0ec04371d282"
+}
+--- relay.timing
+{
+ "message_id": "msg-0ec04371d282",
+ "kind": "call",
+ "tool": "submit_order",
+ "proc": "5df30a24",
+ "gave_up": false,
+ "first_received_wall": 1797593861.912661,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797593861.91266,
+   "proc": "5df30a24",
+   "to_ack_s": 0.000162
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.004985,
+   "start_wall": 1797593861.912822,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.209125,
+    "polls": [
+     {
+      "id": 2,
+      "age_s": 0.209125
+     },
+     {
+      "id": 3,
+      "age_s": 0.000521
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.5e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 8.4e-05,
+    "call_total_s": 0.004579,
+    "client_total_s": 0.004716
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.006596,
+   "start_wall": 1797593861.918856,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.215164,
+    "polls": [
+     {
+      "id": 2,
+      "age_s": 0.215164
+     },
+     {
+      "id": 3,
+      "age_s": 0.006561
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 9e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 5.3e-05,
+    "call_total_s": 0.006281,
+    "client_total_s": 0.00652
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.000542
+ ],
+ "total_s": 0.012792,
+ "wall_total_s": 0.013,
+ "past_deadline_s": -14.985,
+ "late": false,
+ "polls": [
+  {
+   "id": 1,
+   "start_wall": 1797593861.703635,
+   "end_wall": 1797593861.91216,
+   "s": 0.208525,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 2,
+   "start_wall": 1797593861.703681,
+   "in_flight_age_s": 0.222253
+  },
+  {
+   "id": 3,
+   "start_wall": 1797593861.912286,
+   "in_flight_age_s": 0.01365
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-41ea63eb9e6a",
+ "kind": "call",
+ "tool": "order_status",
+ "proc": "5df30a24",
+ "gave_up": false,
+ "first_received_wall": 1797593861.941841,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797593861.94184,
+   "proc": "5df30a24",
+   "to_ack_s": 0.000201
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.007748,
+   "start_wall": 1797593861.9420412,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.029738,
+    "polls": [
+     {
+      "id": 3,
+      "age_s": 0.029738
+     },
+     {
+      "id": 4,
+      "age_s": 0.000668
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.8e-05
+   },
+   "client": {
+    "ready_wait_s": 2e-06,
+    "loop_wait_s": 7.8e-05,
+    "call_total_s": 0.007423,
+    "client_total_s": 0.007637
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.004788,
+   "start_wall": 1797593861.950241,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.03794,
+    "polls": [
+     {
+      "id": 3,
+      "age_s": 0.03794
+     },
+     {
+      "id": 4,
+      "age_s": 0.008869
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1.9e-05
+   },
+   "client": {
+    "ready_wait_s": 3e-06,
+    "loop_wait_s": 4.2e-05,
+    "call_total_s": 0.004529,
+    "client_total_s": 0.004657
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.000112
+ ],
+ "total_s": 0.01319,
+ "wall_total_s": 0.013,
+ "past_deadline_s": -14.984,
+ "late": false,
+ "polls": [
+  {
+   "id": 1,
+   "start_wall": 1797593861.703635,
+   "end_wall": 1797593861.91216,
+   "s": 0.208525,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 2,
+   "start_wall": 1797593861.703681,
+   "end_wall": 1797593861.9413319,
+   "s": 0.23765,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 3,
+   "start_wall": 1797593861.912286,
+   "in_flight_age_s": 0.043001
+  },
+  {
+   "id": 4,
+   "start_wall": 1797593861.941356,
+   "in_flight_age_s": 0.013931
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- pipeline.not_released
+{
+ "order": "order-ef7139",
+ "run": "run-46f33f5d",
+ "state": "stopped",
+ "reason": "kill_switch"
+}
+--- relay.timing
+{
+ "message_id": "msg-d6d37f64080e",
+ "kind": "call",
+ "tool": "order_status",
+ "proc": "5df30a24",
+ "gave_up": false,
+ "first_received_wall": 1797593862.993047,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797593862.993046,
+   "proc": "5df30a24",
+   "to_ack_s": 0.000539
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.007282,
+   "start_wall": 1797593862.9935849,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 1.052204,
+    "polls": [
+     {
+      "id": 4,
+      "age_s": 1.052204
+     },
+     {
+      "id": 5,
+      "age_s": 0.000964
+     }
+    ],
+    "long_poll_in_progress": true,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 2.4e-05
+   },
+   "client": {
+    "ready_wait_s": 3e-06,
+    "loop_wait_s": 5.3e-05,
+    "call_total_s": 0.006911,
+    "client_total_s": 0.007072
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.005546,
+   "start_wall": 1797593863.001397,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 1.060028,
+    "polls": [
+     {
+      "id": 4,
+      "age_s": 1.060028
+     },
+     {
+      "id": 5,
+      "age_s": 0.008788
+     }
+    ],
+    "long_poll_in_progress": true,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 1e-05
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 4.3e-05,
+    "call_total_s": 0.005349,
+    "client_total_s": 0.005465
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.000179
+ ],
+ "total_s": 0.013897,
+ "wall_total_s": 0.014,
+ "past_deadline_s": -14.982,
+ "late": false,
+ "polls": [
+  {
+   "id": 3,
+   "start_wall": 1797593861.912286,
+   "end_wall": 1797593862.9925618,
+   "s": 1.080275,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 4,
+   "start_wall": 1797593861.941356,
+   "in_flight_age_s": 1.065792
+  },
+  {
+   "id": 5,
+   "start_wall": 1797593862.992598,
+   "in_flight_age_s": 0.014553
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay.timing
+{
+ "message_id": "msg-a7a6df5c47e3",
+ "kind": "call",
+ "tool": "deliver",
+ "proc": "5df30a24",
+ "gave_up": false,
+ "first_received_wall": 1797593863.036143,
+ "deliveries": [
+  {
+   "n": 1,
+   "delivery": 1,
+   "wall": 1797593863.036143,
+   "proc": "5df30a24",
+   "to_ack_s": 0.00023
+  }
+ ],
+ "acks": [
+  {
+   "n": 1,
+   "delivery_n": 1,
+   "s": 0.004631,
+   "start_wall": 1797593863.036373,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.043766,
+    "polls": [
+     {
+      "id": 5,
+      "age_s": 0.043766
+     },
+     {
+      "id": 6,
+      "age_s": 0.000346
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 9e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 0.000121,
+    "call_total_s": 0.004395,
+    "client_total_s": 0.004572
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "replies": [
+  {
+   "n": 1,
+   "delivery_n": null,
+   "s": 0.003936,
+   "start_wall": 1797593863.041525,
+   "ctx": {
+    "pollers_alive": 2,
+    "polls_in_flight": 2,
+    "oldest_poll_age_s": 0.048918,
+    "polls": [
+     {
+      "id": 5,
+      "age_s": 0.048918
+     },
+     {
+      "id": 6,
+      "age_s": 0.005498
+     }
+    ],
+    "long_poll_in_progress": false,
+    "client": {
+     "running": {
+      "endpoint_inbox_next": 2
+     },
+     "queued": 0
+    },
+    "limiter_wait_s": 8e-06
+   },
+   "client": {
+    "ready_wait_s": 1e-06,
+    "loop_wait_s": 3.3e-05,
+    "call_total_s": 0.00378,
+    "client_total_s": 0.003884
+   },
+   "ok": true,
+   "err": null,
+   "polls_ended": []
+  }
+ ],
+ "dispatch_s": [
+  0.000294
+ ],
+ "total_s": 0.009318,
+ "wall_total_s": 0.009,
+ "past_deadline_s": -59.989,
+ "late": false,
+ "polls": [
+  {
+   "id": 3,
+   "start_wall": 1797593861.912286,
+   "end_wall": 1797593862.9925618,
+   "s": 1.080275,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 4,
+   "start_wall": 1797593861.941356,
+   "end_wall": 1797593863.036004,
+   "s": 1.094646,
+   "items": 1,
+   "ok": true
+  },
+  {
+   "id": 5,
+   "start_wall": 1797593862.992598,
+   "in_flight_age_s": 0.053073
+  },
+  {
+   "id": 6,
+   "start_wall": 1797593863.036018,
+   "in_flight_age_s": 0.009653
+  }
+ ],
+ "note": "client.call_total_s covers SDK hand-off, transport, network and relay server together"
+}
+--- relay_messages by state
+{'kind': 'call', 'state': 'replied', 'n': 4}
+--- orders
+{'order_id': 'order-ef7139', 'run_id': 'run-46f33f5d', 'kind': 'new_product', 'state': 'failed', 'stage': 'build', 'note': 'stopped: kill_switch', 'release': ''}
