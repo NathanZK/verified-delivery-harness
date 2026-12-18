@@ -785,4 +785,5 @@ class Pipeline:
             raise Halt("failed", "release_failed", "the pushed commit could not be read back")
         self._hline(run, "release", attempt, "ok", self.now() - t0, commit=sha)
         self._end(run)
-        return {"commit": sha, "remote_sha": push["remote_sha"], "repo_url": run.get("step:repo")["html_url"], "issue": info["implement"], "isolated": v["isolated"]}
+        return {"commit": sha, "remote_sha": push["remote_sha"], "repo_url": run.get("step:repo")["html_url"], "issue": info["implement"], "isolated": v["isolated"],
+            "snapshot": snap, "tree_digest": v["tree_digest"]}             # what was judged and pushed: the deployer runs exactly this tree

@@ -12,6 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 
 from harness.config import Config
+from harness.deploy import Deployments
 from harness.discovery import Discovery, render as render_discovery
 from harness.agent_model import AgentModel
 from harness.model import model_from_env
@@ -21,12 +22,14 @@ from harness.release import served_commit
 from harness.requirements import freeze, render_record, trace
 from harness.store import Store, scope
 from harness.shape import signature
-from harness.world import FACTORY_ONLY, Tools, Transient, Uncertain, WorldPair, _scrub
+from harness.world import FACTORY_ONLY, Refused, Tools, Transient, Uncertain, WorldPair, _scrub
 
 ACTIVE = "active_run"
 PIPELINE_NOTE = (" Built by the harness pipeline in the product repository named by repo_url at commit_sha; that commit is not deployed by this harness yet, so the "
                  "deliveries of this run are served by the harness's own product desk (deployment is a separate change).")
-INTERVIEW_NOTE = ("\n\n---\n## Interview result\nThe hand-written sections above predate the interview and are NOT updated by it (including any 'nothing confirmed' line). "
+DEPLOYED_NOTE = (" Built by the harness pipeline in the product repository named by repo_url at commit_sha; that exact commit was started as its own process, "
+                 "passed its health check, and serves the deliveries of this run.")
+INTERVIEW_NOTE =("\n\n---\n## Interview result\nThe hand-written sections above predate the interview and are NOT updated by it (including any 'nothing confirmed' line). "
                   "Where they disagree, the interview's Confirmed items (quoted sources) win; its Assumptions and Unresolved items are defaults, not requirements. "
                   "Nothing below changes a rule on its own.\n\n")
 SYNTHETIC_NOTE = "synthetic world (Check contract): no background work"
@@ -83,11 +86,39 @@ class Core:
         self._events: "queue.Queue[str]" = queue.Queue()
         self._attempts: dict[str, int] = {}
         self._stash: dict = {}
+        self._change_locks: dict[str, threading.Lock] = {}
+        self.deploy = Deployments(self.s, self._app_world)
+        if self._app_mode:
+            self.deploy.restore(self.s.kv_get(ACTIVE))       # before any delivery or event is taken: traffic never goes to a stale version
         threading.Thread(target=self._event_loop, daemon=True).start()
         for e in self.s.unprocessed_events():          # replay anything accepted but not processed before a crash
             self._events.put(e["msg_id"])
         threading.Thread(target=self._retry_loop, daemon=True).start()
         self.resume_orders()
+
+    @property
+    def _app_mode(self) -> bool:
+        """Released versions are run and serve traffic only when there is a pipeline to release them and the product says what to run."""
+        return self.pipeline is not None and bool(getattr(self.product, "app", None))
+
+    def _app_world(self, run_id, tool, args):
+        """The only door from a running app to the world: the run's live copy (factory tools are refused), a mutation only with the app's own key."""
+        args = dict(args)
+        key = args.pop("idempotency_key", None)
+        if tool in self.tools.mutating and not (isinstance(key, str) and key):
+            raise ValueError(f"{tool} changes state: pass an idempotency_key")
+        if not key:
+            return RunWorld(self, run_id).call(tool, args, copy="live")
+        skey = scope(run_id, key)                           # write-ahead: recorded before the call, settled after; an unknown outcome stays SENT for review
+        self.s.begin_step(skey, "app", tool, "app_call", json.dumps(args, default=str)[:500], "")
+        self.s.mark_step(skey, "SENT")
+        try:
+            res = RunWorld(self, run_id).call(tool, args, copy="live", key=skey)
+        except Refused:
+            self.s.mark_step(skey, "FAILED")
+            raise
+        self.s.mark_step(skey, "DONE", json.dumps(res, default=str))
+        return res
 
     # ---- structure-only diagnostics of selected world reads (see harness/shape.py); never alters a response ---------------
     SHAPES_PER_TOOL = 5
@@ -232,13 +263,15 @@ class Core:
     def resume_orders(self):
         """After a restart, finish orders that were still in progress (every stage is idempotent)."""
         active = self.s.kv_get(ACTIVE)
-        for r in self.s.query("SELECT order_id, run_id, kind, state, payload FROM orders"):
+        for r in self.s.query("SELECT order_id, run_id, kind, state, stage, payload FROM orders"):
             if r["state"] not in IN_PROGRESS or r["run_id"] != active or self._synthetic(r["order_id"], r["run_id"]):
                 continue                                  # an old run's tokens have expired, or a synthetic order: leave it
             payload = json.loads(r["payload"])
             if r["kind"] == "new_product":
                 pid = self.s.kv_get(f"order_product:{r['order_id']}", r["order_id"])
                 self.pool.submit(self._pipeline, r["order_id"], r["run_id"], pid)
+            elif self._app_mode and (r["state"] in ("discovering", "deploying") or (r["state"] == "building" and r["stage"] == "pipeline")):
+                self.pool.submit(self._change_app, r["order_id"], r["run_id"], payload)       # mid-rebuild or mid-switch: the pipeline resume and the commit check repeat safely
             elif r["state"] == "queued":
                 self._start_change(r["order_id"], r["run_id"], payload.get("product_id") or "", payload)
             elif r["state"] == "deploying":
@@ -305,11 +338,17 @@ class Core:
             commit = built["commit"] if built else self.commit_fn()      # the pipeline's release commit, or the code this worker started with
             version = self.product.version_label("1")
             self._own(order_id, run_id)
+            deployed = bool(built) and self._app_mode
+            if deployed:                                     # run it and see it healthy BEFORE telling the world it is built
+                new, old = self.deploy.deploy_release(run_id, commit, built["snapshot"], self.product.app, lambda n: self.product.version_label(str(n)),
+                                                      built.get("tree_digest"))
+                self.deploy.retire(old)
+                version = new.label
             if self.s.kv_get(ACTIVE) == run_id:
                 self.s.kv_set(f"serving:{run_id}", True)     # serve before the shift can start
             release = {"version": version, "product_id": product_id, "commit_sha": commit,
                        "repo_url": (built["repo_url"] if built else self.cfg.repo_url) if re.match(r"^https://\S{1,492}$", (built["repo_url"] if built else self.cfg.repo_url) or "") else None,   # the schema takes https or null, never ""
-                       "notes": getattr(self.product, "notes", "") + (PIPELINE_NOTE if built else "")}
+                       "notes": getattr(self.product, "notes", "") + (DEPLOYED_NOTE if deployed else PIPELINE_NOTE if built else "")}
             if not relay:                                # over relay the release carries no webhook_url and no endpoints
                 release["webhook_url"] = f"{self.cfg.public_base_url}/webhooks/world"
             w = self.world(run_id)
@@ -330,12 +369,13 @@ class Core:
             self.s.diag("pipeline.failed", {"order": order_id, "run": run_id, "err": err[:300]})
             self._set(order_id, "failed", "error", err[:200], run_id=run_id)
 
-    def _build_with_pipeline(self, order_id, run_id, found, step):
+    def _build_with_pipeline(self, order_id, run_id, found, step, brief=None, run_key=None):
         """Build the order through the pipeline. Returns the release ({commit, repo_url}); anything but `released` ends the order as failed with
         the state and reason code only (no detail: it may name models or files), and no mark_build_complete is sent."""
         step("building", "pipeline", "building through the pipeline")
         payload = (self.s.get_order(order_id) or {}).get("payload") or {}
-        brief = payload.get("request_text") if isinstance(payload.get("request_text"), str) else ""
+        if brief is None:
+            brief = payload.get("request_text") if isinstance(payload.get("request_text"), str) else ""
         if found:
             brief += "\n\nInterview findings:\n" + render_discovery(found)
         try:                                                       # fail closed: no pipeline run is started on absent or malformed product inputs
@@ -346,7 +386,7 @@ class Core:
         slug = re.sub(r"[^a-z0-9]+", "-", self.product.name.split()[0].lower()).strip("-")[:40] or "product"
         # run_key = Core's run id: a new Sim Hours run that reuses an order id is a new build, never the old outcome. resume=True is safe for a fresh run and lets
         # a restarted worker continue a failed or stopped one (a released or refused run returns its recorded outcome).
-        out = self.pipeline.run({"product": slug, "order_id": order_id, "run_key": run_id, "brief": brief, "rules": inputs.rules, "inputs": inputs,
+        out = self.pipeline.run({"product": slug, "order_id": order_id, "run_key": run_key or run_id, "brief": brief, "rules": inputs.rules, "inputs": inputs,
                                    "planted": getattr(self.product, "planted", None)}, resume=True)
         self._own(order_id, run_id)
         self._trace(order_id, found, out)
@@ -455,6 +495,10 @@ class Core:
             self.s.diag("change.unrecognised", {"order": order_id, "text": a.get("request_text"), "virtual_now": a.get("virtual_now")})
             self._set(order_id, "building", "change", "change not recognised; not implemented; previous version still serving", run_id=run_id)
             return
+        if self._app_mode:                           # the new version is built and run, not scheduled
+            self._set(order_id, "deploying", "change", "rebuilding the change", run_id=run_id)
+            self.pool.submit(self._change_app, order_id, run_id, a)
+            return
         self.s.add_version_change(a["virtual_now"], change["version"], change["params"], order_id=order_id, run_id=run_id)   # before the ack
         self._set(order_id, "deploying", "change", "version schedule committed", run_id=run_id)
         self.pool.submit(self._finish_change, order_id, run_id, product_id, change["version"], a["virtual_now"])
@@ -491,6 +535,62 @@ class Core:
                     return
                 time.sleep(delay); delay = min(delay * 2, 10)
 
+    def _change_app(self, order_id, run_id, a):
+        """A change order on a deployed product: the mold is the source, so the code is regenerated from the original order plus every change that went live
+        and this one, gated by the pipeline, started beside the live version and switched to once healthy. A failure before the report leaves the
+        old version serving and tells the world nothing. Change-overs of one run are serialised."""
+        with self._dl:
+            lock = self._change_locks.setdefault(run_id, threading.Lock())
+        started = old = new = None
+        reported = False
+        with lock:
+            try:
+                before = self.deploy.live(run_id)
+                if not before:
+                    raise RuntimeError("no_live_version")
+                rows = self.s.query("SELECT order_id, kind, state, payload FROM orders WHERE run_id=? ORDER BY at, rowid", (run_id,))
+                orig = next((r for r in rows if r["kind"] == "new_product"), None)
+                text = lambda r: json.loads(r["payload"]).get("request_text", "")
+                brief = (text(orig) if orig else "") + "".join(f"\n\nChange order:\n{text(r)}" for r in rows
+                                                              if r["kind"] == "change" and r["state"] == "live" and r["order_id"] != order_id)
+                found = ((self.s.kv_get(f"discovery:{run_id}:{orig['order_id']}") or {}).get("done")) if orig else None
+
+                def step(state, stage, note="", release=None):
+                    if not self._set(order_id, state, stage, note, release, run_id=run_id):
+                        raise Superseded(f"order {order_id} is no longer this run's")
+                built = self._build_with_pipeline(order_id, run_id, found, step, brief=f"{brief}\n\nChange order:\n{a.get('request_text', '')}",
+                                                  run_key=f"{run_id}:{order_id}")
+                step("deploying", "change", "starting the new version beside the live one")
+                new, old = self.deploy.deploy_release(run_id, built["commit"], built["snapshot"], self.product.app,
+                                                      lambda n: self.product.version_label(str(n)), built.get("tree_digest"))
+                started = new is not before                  # a restart after the switch finds it already live: that one is not ours to stop
+                w = self.world(run_id)
+
+                def report():
+                    self._own(order_id, run_id)
+                    return w.call("report_change_live", {"order_id": order_id, "version": new.label, "commit_sha": built["commit"]})
+                self._retry_until(report, self.cfg.change_deadline_s, order_id, run_id)
+                reported = True
+                if started:
+                    self.deploy.retire(old)
+                try:
+                    self.ev.release(new.label, built["commit"], run_id, "change order: rebuilt from the mold, started beside the previous version, traffic switched after its health check")
+                    self._set(order_id, "live", "live", f"version {new.label} serving", release=new.label, run_id=run_id)
+                except Exception as e:                       # the world was told: never undo it
+                    self.s.diag("change.record_failed", {"order": order_id, "err": f"{type(e).__name__}: {e}"[:200]})
+            except Superseded as e:
+                if started and not reported:
+                    self.deploy.retire(old)
+                self.s.diag("change.superseded", {"order": order_id, "run": run_id, "why": str(e)[:200]})
+            except Exception as e:
+                if started and not reported:                 # switched but never reported: traffic goes back, the new one drains and stops
+                    self.deploy.switch(run_id, old)
+                    self.deploy.retire(new)
+                err = e.args[0] if isinstance(e, PipelineStopped) else self._scrubbed(f"{type(e).__name__}: {e}", run_id)
+                self.s.diag("change.failed", {"order": order_id, "err": str(err)[:200]})
+                if not reported:
+                    self._set(order_id, "failed", "change", str(err)[:200], run_id=run_id)
+
     # ---- deliver --------------------------------------------------------------------------------
     def deliver(self, a: dict) -> dict:
         request_id = str(a["request_id"])
@@ -520,6 +620,8 @@ class Core:
         return out
 
     def _label(self, a, run_id) -> str:
+        if self._app_mode and (h := self.deploy.live(run_id)):
+            return h.label
         try:
             return self.product.version_label(self.s.version_for(a.get("virtual_now"), run_id or ""))
         except Exception:
@@ -542,6 +644,13 @@ class Core:
         if not run_id or not self.s.kv_get(f"serving:{run_id}"):
             return self._answer(request_id, "rejected", "No product is registered to serve this request.", "")
         clauses = ()
+        if self._app_mode:
+            h = self.deploy.acquire(run_id)
+            try:
+                return self._handle_app(h, a, run_id, request_id)
+            finally:
+                if h:
+                    self.deploy.release(h)
         try:
             desk = self.desk(run_id)
             r = desk.handle_delivery(kind, request_id, payload, vnow)
@@ -557,6 +666,27 @@ class Core:
         self.ev.delivery(run_id, {"request_id": request_id, "kind": kind, "virtual_now": vnow, "status": out["status"],
                                   "served_by_version": out["served_by_version"], "clauses": list(clauses), "summary": out["summary"],
                                   "world_calls": self._stash.pop((run_id, request_id), [])})
+        return out
+
+    def _app_budget(self) -> float:
+        """Shorter than the deliver budget, so the answer recorded in deliveries/ is the one the caller gets, not a late one."""
+        return max(self.cfg.deliver_budget_s - 2, 1)
+
+    def _handle_app(self, h, a, run_id, request_id):
+        """The delivery goes to the live version that took the reference, and is answered by it (or deferred): never by two versions."""
+        kind, vnow = a.get("kind", ""), a.get("virtual_now", "")
+        try:
+            if h is None:
+                raise RuntimeError("no live version")
+            r = h.request({"op": "deliver", "kind": kind, "request_id": request_id, "payload": a.get("payload") or {}, "virtual_now": vnow}, self._app_budget())
+            if not isinstance(r, dict) or r.get("status") not in ("handled", "deferred", "rejected"):
+                raise ValueError("the app answered with an unknown status")
+            out = self._answer(request_id, r["status"], str(r.get("summary", "")), h.label)
+        except Exception as e:
+            self.s.diag("deliver.error", {"request": request_id, "err": f"{type(e).__name__}: {e}"[:300]})
+            out = self._answer(request_id, "deferred", "Temporary problem; the request is queued for review.", h.label if h else "")
+        self.ev.delivery(run_id, {"request_id": request_id, "kind": kind, "virtual_now": vnow, "status": out["status"], "served_by_version": out["served_by_version"],
+                                  "commit": h.commit if h else None, "summary": out["summary"]})
         return out
 
     # ---- world webhooks (durable, then asynchronous) -------------------------------------------
@@ -581,7 +711,7 @@ class Core:
         while True:
             time.sleep(3)
             for run_id in {r["run_id"] for r in self.s.query("SELECT DISTINCT run_id FROM orders")}:
-                if self.s.kv_get(f"serving:{run_id}") and not self.s.kv_get(f"synthetic:{run_id}"):
+                if self.s.kv_get(f"serving:{run_id}") and not self.s.kv_get(f"synthetic:{run_id}") and not self._app_mode:
                     try:
                         self.desk(run_id).retry_pending()
                     except Exception as e:
@@ -598,7 +728,16 @@ class Core:
             self.s.mark_event_processed(msg_id)
             return
         data, etype = event.get("data", {}), event.get("type", "")
-        desk = self.desk(wrapper["run"])
-        if not desk.handle_event(etype, data):
+        if self._app_mode:
+            h = self.deploy.acquire(wrapper["run"])
+            if h is None:
+                raise RuntimeError("no live version to take the event")      # retried, then replayed after a restart
+            try:
+                handled = bool((h.request({"op": "event", "type": etype, "data": data, "msg_id": msg_id}, self._app_budget()) or {}).get("handled"))
+            finally:
+                self.deploy.release(h)
+        else:
+            handled = self.desk(wrapper["run"]).handle_event(etype, data)
+        if not handled:
             self.s.diag("webhook.unknown_type", event)
         self.s.mark_event_processed(msg_id)

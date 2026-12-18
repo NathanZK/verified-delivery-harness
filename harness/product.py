@@ -18,6 +18,11 @@ semantics; it validates the shape below, records what it received, and fails clo
   rules_source                     str, optional: where the rules come from (provenance: a document, a person, a commit); recorded, never interpreted
   instructions                     str, optional: how to build and test it (shown to the builder; the harness runs only its fixed visible-test command)
   constraints                      dict, optional: {"budget_seconds", "budget_agent_runs"}; can only tighten the harness's own budget, never raise it
+  app                              str "module:function", optional: the entry point the BUILT code must provide (the product's instructions/rules say so). With PIPELINE=1
+                                   the released snapshot is run as a process (harness/apphost.py) and every delivery, event and change order goes to it instead of the desk.
+                                   `function(message, world) -> dict`; message is {"op": "deliver", "kind", "request_id", "payload", "virtual_now"} (reply
+                                   {"status": handled|deferred|rejected, "summary"}) or {"op": "event", "type", "data", "msg_id"} (reply {"handled": bool}; msg_id is the world delivery id, to dedupe on); `world.call(tool, args)`
+                                   is its only way to the world, and a mutating tool needs an `idempotency_key` in args
 
 A desk answers one run's deliveries and events:
 
@@ -36,6 +41,7 @@ from dataclasses import dataclass, field
 
 from harness.world import Tools
 
+APP_ENTRY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$")
 RULE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MAX_RULES, MAX_RULE_TEXT, MAX_FIELD = 200, 4000, 4000
 CONSTRAINT_KEYS = ("budget_seconds", "budget_agent_runs")
@@ -58,6 +64,9 @@ def validate_product(p) -> object:
             raise ProductError("bad_product", f"a product needs a callable `{m}`")
     if not isinstance(getattr(p, "tools", Tools()), Tools):
         raise ProductError("bad_product", "`tools` must be a harness.world.Tools")
+    app = getattr(p, "app", None)
+    if app is not None and not (isinstance(app, str) and APP_ENTRY.fullmatch(app)):
+        raise ProductError("bad_product", "`app` must look like module:function")
     return p
 
 
