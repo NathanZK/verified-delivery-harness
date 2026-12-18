@@ -116,3 +116,11 @@ def test_a_loose_env_file_that_names_a_secret_is_a_startup_problem(tmp_path):
     assert check_env_file(str(f)) is None
     g = tmp_path / "other.env"; g.write_text("TRANSPORT=relay\n# HARNESS_GITHUB_TOKEN=commented\n"); os.chmod(g, 0o644)
     assert check_env_file(str(g)) is None and check_env_file(str(tmp_path / "none")) is None
+
+
+def test_an_openrouter_key_is_a_harness_secret_everywhere_secret_envs_is_used(tmp_path, monkeypatch):
+    from harness import gitops
+    f = tmp_path / ".env"; f.write_text("OPENROUTER_API_KEY=sk-or-SENTINEL\n"); os.chmod(f, 0o644)
+    assert "chmod 600" in check_env_file(str(f))                                         # a loose file holding only this key still refuses to start
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-SENTINEL-value")
+    assert "sk-or-SENTINEL-value" not in gitops.redact_all("push failed: sk-or-SENTINEL-value")   # never echoed from a git error

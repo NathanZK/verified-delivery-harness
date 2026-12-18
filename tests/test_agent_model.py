@@ -148,3 +148,11 @@ def test_a_gemini_key_alone_does_not_select_the_api_provider_and_nothing_falls_b
     env2 = DEnv(tmp_path / "b", None, discovery_model_source="api")                                     # only an explicit `api` reaches the provider
     env2.order("o1", "run1"); env2.wait("o1", "live")
     assert called == [1]
+
+
+def test_hydrogen_xhigh_is_refused_by_default_and_only_the_owner_can_allow_it():
+    from harness.agentbase import AgentError, refuse_costly
+    with pytest.raises(AgentError, match="costly_model_blocked"):
+        refuse_costly("gemini-4-hydrogen-tiered-xhigh", env={})
+    refuse_costly("gemini-4-hydrogen-tiered-xhigh", env={"VDH_ALLOW_COSTLY": "1"})
+    refuse_costly("gemini-4-hydrogen-low", env={})                                      # the cheap tier stays usable
