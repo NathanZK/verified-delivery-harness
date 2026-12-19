@@ -2,6 +2,8 @@
 Models and the world are fakes; no network."""
 import json
 
+import pytest
+
 from harness.discovery import Discovery, render
 from tests.test_discovery_adaptive import Model, ask, stop, unk
 
@@ -65,6 +67,19 @@ def test_a_confirmation_that_only_cites_an_uninformative_answer_is_reopened_at_t
     res, items = run([first(0, "payment gateway", "u2"),
                       {"updates": [cite, unk("u3", "notification channel")], "next": ask("sam", "Which channel tells the customer?", "u3")}, {"updates": [], "next": stop()}])
     assert items["c3"]["kind"] != "confirmed" and items["u2"]["kind"] == "unresolved" and "supersedes" not in items["c3"]
+
+
+LIMIT = "The credit limit is 5000 cents: a credit of at most 5000 cents is made."
+
+
+@pytest.mark.parametrize("first_question, kind", [("What is the credit limit?", "confirmed"),     # on topic: the later repeat changes nothing
+                                                  ("Which channel tells the customer?", "assumption")])   # off topic: still a canned reply
+def test_a_later_verbatim_repeat_only_discards_an_answer_that_was_off_topic(first_question, kind):
+    cite = lambda i, n: {"id": i, "kind": "confirmed", "text": "The credit limit is 5000 cents", "sources": [{"ref": f"a{n}", "quote": LIMIT}]}
+    res, items = run([first(0, first_question), {"updates": [cite("c1", 1)], "next": ask("sam", "How is a malformed payload handled?", "u1")},
+                      {"updates": [cite("c2", 2)], "next": stop()}], answer=LIMIT)
+    assert items["c1"]["kind"] == kind
+    assert items["c2"]["kind"] != "confirmed"                  # the repeat itself is never evidence
 
 
 def test_unanswered_requirements_stay_in_the_unresolved_ledger():
