@@ -504,10 +504,13 @@ class Discovery:
         return None
 
     def _uninformative(self, n: int) -> bool:
-        """Answer n is empty, or its text is identical to the answer to a different question (a canned reply)."""
+        """Answer n is empty, or a canned reply: its text is identical to the answer to a different question. The one exception is the first
+        time the text was given, when it shares at least two content words with the question it answered: a later repeat does not undo that."""
         t = self.turns[n - 1]
         a = _norm(t.get("answer") or "")
-        return not a or any(o is not t and _norm(o.get("answer") or "") == a and _norm(o["question"]) != _norm(t["question"]) for o in self.turns)
+        same = [i for i, o in enumerate(self.turns, 1) if _norm(o.get("answer") or "") == a and _norm(o["question"]) != _norm(t["question"])]
+        stems = lambda s: {w[:5] for w in _toks(s)}
+        return not a or bool(same) and not (min(same) > n and len(stems(t["question"]) & stems(t["answer"])) >= 2)
 
     def _informative(self) -> int:
         return sum(1 for n in range(1, len(self.turns) + 1) if not self._uninformative(n))
