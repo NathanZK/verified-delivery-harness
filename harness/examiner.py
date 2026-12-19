@@ -204,6 +204,22 @@ def validate_cases(cases) -> list:
     return cases
 
 
+def _usable(cases: list, contract, problems: list) -> list:
+    """The cases that can be run at all; each one dropped is named in `problems` by number."""
+    out = []
+    for n, c in enumerate(cases):
+        try:
+            validate_cases([c])
+        except ChecksRefused:
+            problems.append(f"case {n}: malformed, dropped")
+            continue
+        if contract and any(p.startswith("case ") for p in ct.check_cases([c], contract)):
+            problems.append(f"case {n}: does not match the interface, dropped")
+            continue
+        out.append(c)
+    return out
+
+
 def coverage(cases: list, rule_ids) -> list:
     """Every client rule has at least one case and every case names a known rule; else ChecksRefused(incomplete_checks)."""
     ids = set(rule_ids)
@@ -269,10 +285,11 @@ def signatures(files: dict) -> list[str]:
 
 
 def write_checks(rules, agent, builder_models=None, scratch: str | None = None, on_record=None, stop=None, canary: str | None = None,
-                 interface: list | None = None, contract: list | None = None) -> tuple[list, dict]:
+                 interface: list | None = None, contract: list | None = None, problems: list | None = None) -> tuple[list, dict]:
     """The checks, written by `agent` from the client's rules (an id -> text dict) in a harness scratch dir that is deleted afterwards.
     `on_record(record)` (the pipeline's model-identity gate) runs BEFORE the cases are read and may raise. With `builder_models` the old
-    guard also applies: the model the agent actually ran must not be one the builder used. Coverage of the rule ids is checked for dict rules."""
+    guard also applies: the model the agent actually ran must not be one the builder used. Coverage of the rule ids is checked for dict rules.
+    With a `problems` list (learning release), bad cases and gaps are appended to it and the usable cases are returned; none usable still refuses."""
     d = scratch or scratch_dir()
     try:
         prompt = CHECKS_PROMPT.format(dir=d, rules=render_rules(rules))
@@ -301,11 +318,19 @@ def write_checks(rules, agent, builder_models=None, scratch: str | None = None, 
             raise ChecksRefused("bad_checks", "checks.json is missing or not valid JSON") from None
         if canary and (not isinstance(raw, dict) or raw.get("canary") != canary):
             raise ChecksRefused("bad_checks", "checks.json does not carry this invocation's canary")
-        cases = validate_cases(raw.get("cases") if isinstance(raw, dict) else None)
-        if isinstance(rules, dict):
-            coverage(cases, rules)
-        if contract and (problems := ct.check_cases(cases, contract)):
-            raise ChecksRefused("bad_checks", "; ".join(problems[:5]))
+        cases = raw.get("cases") if isinstance(raw, dict) else None
+        if problems is not None and isinstance(cases, list):
+            cases = _usable(cases, contract, problems)
+        cases = validate_cases(cases)
+        try:
+            if isinstance(rules, dict):
+                coverage(cases, rules)
+            if contract and (bad := ct.check_cases(cases, contract)):
+                raise ChecksRefused("bad_checks", "; ".join(bad[:5]))
+        except ChecksRefused as e:
+            if problems is None:
+                raise
+            problems.append(str(e))
         return cases, {k: rec.get(k) for k in ("harness", "requested_model", "models_used", "conversation_id", "seconds", "finished")}
     finally:
         shutil.rmtree(d, ignore_errors=True)

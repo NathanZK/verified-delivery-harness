@@ -87,6 +87,12 @@ FINAL_CODES = ("scrub_failed", "isolation_violation")    # outcomes that end a r
 RUN_KEY = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
 CALL = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,120}:[A-Za-z_][A-Za-z0-9_]{0,60}")
 SHADOW_NAMES = set(iso.SHADOWED) | {"sitecustomize", "usercustomize"}
+INTEGRITY = ("model_substituted", "scrub_failed", "isolation_violation", "rules_changed")     # never passed over, learning release or not
+
+
+def _is_code(path: str) -> bool:
+    name = os.path.basename(path)
+    return name.endswith(".py") and not name.startswith("test_") and not name.endswith("_test.py") and name != "conftest.py"
 
 
 @dataclass
@@ -114,7 +120,7 @@ class PipelineConfig:
     premium_usd: float = HARD_PREMIUM_USD           # hard ceiling: $0.30
     paid_ceiling_usd: float = HARD_PAID_CEILING_USD # over all paid tiers together (hard ceiling: $1.00; $2 reserve stays inaccessible)
     paid_per_run: int = 2               # paid escalations per overall run (a Sim Hours run: its order and its change orders)
-    learning_release: bool = False      # LEARNING_RELEASE=1, simulated exercises only: release after a FAILED verdict, recorded and marked as failed
+    learning_release: bool = False      # LEARNING_RELEASE=1, simulated exercises only: no quality result blocks a release; every defect is recorded and the release is marked
 
     def __post_init__(self):
         self.escalate_runs = min(2, max(0, int(self.escalate_runs)))
@@ -466,7 +472,10 @@ class Pipeline:
         state, reason, detail, release = "failed", "internal_error", "", None
         try:
             release = self._execute(run)
-            state, reason = "released", "learning_release_verdict_failed" if release.get("learning") else ""
+            mark = release.get("learning")
+            state = "released"
+            reason = ("" if not mark else "learning_release_verdict_failed" if mark["failed"] else "learning_release_unexamined" if not mark["cases"]
+                      else "learning_release_tests_failed" if mark.get("builder_checks") else "learning_release_with_defects")
         except Halt as h:
             state, reason, detail = h.state, h.reason, h.detail
         except RouteError as e:
@@ -571,24 +580,38 @@ class Pipeline:
         ws = iso.workspace(run.id)
         self._evidence(run, {"product_inputs": record})
         self._evidence(run, {"agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root"})
-        self._text_stage(run, "analyse", repo, ws, self._prompt_analyse(spec))
-        self._text_stage(run, "plan", repo, ws, self._prompt_plan(spec, ws))
+        for stage, prompt in (("analyse", lambda: self._prompt_analyse(spec)), ("plan", lambda: self._prompt_plan(spec, ws))):
+            try:
+                self._text_stage(run, stage, repo, ws, prompt())
+            except Halt as h:
+                if not self._tolerated(h):
+                    raise
+                self._defect(run, f"{stage}_failed: {h.reason}")
+                run.set(f"step:{stage}", {"ok": False})
         self._implement(run, repo, ws)
         snap = self._freeze(run, ws)
-        self._checks(run, ws)
         while True:
             try:
+                self._checks(run, ws)
                 self._evaluate(run, snap)
                 break
-            except Halt as h:
-                if not self._repair(run, ws):
-                    if h.reason != "verdict_failed" or not self._learning(run):
+            except Exception as h:
+                if isinstance(h, Halt) and h.reason == "verdict_failed" and run.get("step:evaluate"):
+                    if self._try_repair(run, ws):
+                        snap = self._freeze(run, ws)          # every check, including those that passed, is run again on the repaired tree
+                        continue
+                    if not self._learning(run):
                         raise
-                    if tree_digest(left := read_files(ws)) != tree_digest(read_files(snap)):
-                        self._keep(f"{snap}.abandoned-repair", left)     # evidence; what ships is what was judged
-                        self._keep(ws, read_files(snap))
+                    self._restore_judged(run, ws, snap)
                     break
-                snap = self._freeze(run, ws)                  # every check, including those that passed, is run again on the repaired tree
+                # no verdict could be reached. A bridge examiner's cleanliness is an integrity property, never skipped.
+                if self.boundary is not None or not self._tolerated(h) or (isinstance(h, Halt) and h.reason == "verdict_failed"):
+                    raise
+                why = getattr(h, "reason", None) or getattr(h, "code", None) or type(h).__name__
+                self._defect(run, f"not_examined: {why}")
+                run.set("step:evaluate", {"passed": False, "unexamined": True, "cases": 0, "failed": 0, "isolated": False,
+                                          "tree_digest": run.get("step:freeze")["tree_digest"]})
+                break
         self._planted(run, snap)
         return self._release(run, repo, ws, snap)
 
@@ -596,6 +619,30 @@ class Pipeline:
         """The recorded FAILED verdict a learning release ships under, or None. Only a completed examination counts."""
         v = run.get("step:evaluate")
         return v if self.cfg.learning_release and v and v.get("passed") is False and v.get("cases") else None
+
+    def _tolerated(self, e) -> bool:
+        """A learning release carries on past this failure. The kill switch, the budget and integrity refusals never are."""
+        return self.cfg.learning_release and not (isinstance(e, Halt) and (e.state == "stopped" or e.reason in INTEGRITY))
+
+    def _defect(self, run, text: str):
+        found = run.get("defects") or []
+        if text not in found:
+            run.set("defects", [*found, text])
+            self._evidence(run, {"defects": [*found, text]})
+
+    def _try_repair(self, run, ws) -> bool:
+        try:
+            return self._repair(run, ws)
+        except Exception as e:
+            if not self.cfg.learning_release or (isinstance(e, Halt) and e.state == "stopped"):
+                raise
+            self._defect(run, f"repair_error: {getattr(e, 'reason', None) or type(e).__name__}")    # its code is discarded
+            return False
+
+    def _restore_judged(self, run, ws, snap):
+        if tree_digest(left := read_files(ws)) != tree_digest(read_files(snap)):
+            self._keep(f"{snap}.abandoned-repair", left)     # evidence; what ships is what was judged
+            self._keep(ws, read_files(snap))
 
     def _step(self, run, key, fn):
         done = run.get(f"step:{key}")
@@ -708,8 +755,15 @@ class Pipeline:
             if (top[:-3] if top.endswith(".py") else top) in SHADOW_NAMES:
                 bad.append((p, "shadows_stdlib"))
         if bad:
-            self._hline(run, "freeze", attempt, "refused", self.now() - t0, files=len(files))
-            raise Halt("failed", "freeze_refused", "unsupported workspace content: " + ", ".join(f"{p} ({r})" for p, r in bad[:5]))
+            why = ", ".join(f"{p} ({r})" for p, r in bad[:5])
+            if self.cfg.learning_release:                    # left out of what is judged and shipped, and said so
+                for p, _ in bad:
+                    if files.pop(p, None) is not None:
+                        os.remove(os.path.join(ws, p))
+            if not self.cfg.learning_release or not any(_is_code(p) for p in files):
+                self._hline(run, "freeze", attempt, "refused", self.now() - t0, files=len(files))
+                raise Halt("failed", "freeze_refused", "unsupported workspace content: " + why)
+            self._defect(run, "left out of the release: " + why)
         shutil.rmtree(snap, ignore_errors=True)
         os.makedirs(snap, exist_ok=True)
         for rel, content in files.items():
@@ -738,8 +792,10 @@ class Pipeline:
         info = None
         if stored:                                               # a crash after checks_put: reuse, never write them twice
             try:
-                examiner.coverage(examiner.validate_cases(stored["data"].get("cases")), run.rules)
-                if self.cfg.interface and ct.check_cases(stored["data"]["cases"], self.cfg.interface):
+                examiner.validate_cases(stored["data"].get("cases"))
+                if not self.cfg.learning_release:
+                    examiner.coverage(stored["data"]["cases"], run.rules)
+                if not self.cfg.learning_release and self.cfg.interface and ct.check_cases(stored["data"]["cases"], self.cfg.interface):
                     raise examiner.ChecksRefused("bad_checks", "stored checks do not match the interface")
                 info = {"blob_sha": stored["blob_sha"], "commit": None, "reused": True}
             except examiner.ChecksRefused:
@@ -758,7 +814,10 @@ class Pipeline:
                 seen = examiner.signatures(read_files(self._snapshot_dir(run))) if self.cfg.checks_see_signatures and not self.cfg.interface else None
                 if seen is not None:
                     self._evidence(run, {"examiner_saw": seen})
-                cases, _ = examiner.write_checks(run.rules, ca, on_record=on_rec, canary=canary, interface=seen, contract=self.cfg.interface)
+                problems = [] if self.cfg.learning_release and self.boundary is None else None
+                cases, _ = examiner.write_checks(run.rules, ca, on_record=on_rec, canary=canary, interface=seen, contract=self.cfg.interface, problems=problems)
+                if problems:
+                    self._defect(run, "checks_incomplete: " + "; ".join(problems[:5]))
             except examiner.ChecksRefused as e:
                 self._hline(run, "checks_stored", attempt, "refused", error=e.code)
                 raise
@@ -925,6 +984,16 @@ class Pipeline:
                                                    "why": "the builder's own tests cannot be classified, so they block",
                                                    "failing": re.findall(r"^FAILED (.+)$", res.test_output or "", re.M),
                                                    "output": gitops.redact_all((res.test_output or "")[-6000:])}})
+        if self.cfg.learning_release and oc not in ("stopped", *INTEGRITY) and any(map(_is_code, files := res.files or read_files(ws))):
+            if oc != "tests_failed" and res.files:
+                self._keep(ws, res.files)       # what was tested is what gets judged and shipped, not what a later unusable answer left
+            failing = [f.split(" - ")[0] for f in re.findall(r"^FAILED (.+)$", res.test_output or "", re.M)]
+            run.set("build_failed", gitops.redact_all("\n".join(failing) or ("tests never ran" if res.test_exit is None else f"exit {res.test_exit}")).split("\n"))
+            if oc != "tests_failed":
+                self._defect(run, f"implement_{oc}")
+            run.set("step:implement", {"ok": False, "rounds": res.rounds})
+            self._end(run)
+            return
         if oc == "stopped":
             raise Halt("stopped", res.stopped)
         if oc == "model_substituted":
@@ -1004,7 +1073,8 @@ class Pipeline:
         if not stored or stored["blob_sha"] != info["blob_sha"]:
             raise Halt("failed", "verdict_failed", "the stored checks changed since they were written")
         cases = examiner.validate_cases(stored["data"].get("cases"))
-        examiner.coverage(cases, run.rules)
+        if not self.cfg.learning_release:
+            examiner.coverage(cases, run.rules)
         return cases
 
     def _evaluate(self, run, snap):
@@ -1172,6 +1242,7 @@ class Pipeline:
             if outcome == "stopped":
                 raise Halt("stopped", rec["stopped"])
             if outcome == "ok":
+                run.set("build_failed", None)      # the repair passed the builder's checks
                 self._keep(f"{snap}.before-repair-{run.get('agent_runs')}", read_files(snap))     # a repair may do worse: the judged tree is kept
                 run.set("step:evaluate", None)
                 run.set("step:freeze", None)
@@ -1211,11 +1282,15 @@ class Pipeline:
 
     def _release(self, run, repo, ws, snap) -> dict:
         v = run.get("step:evaluate")
-        learning = self._learning(run)
-        if not v or (v.get("passed") is not True and not self._only_non_critical(run, v) and not learning):
+        learning, broken, lenient = self._learning(run), run.get("build_failed"), self.cfg.learning_release
+        if not v or (v.get("passed") is not True and not self._only_non_critical(run, v) and not learning and not (lenient and v.get("unexamined"))):
             raise Halt("failed", "verdict_failed", "no passing verdict is recorded")      # the gate: release never trusts a caller's flag
-        if not learning and (problems := examiner.unproven_high_risk(v.get("executions"), run.high_risk, v.get("high_risk_cases"))):
-            raise Halt("failed", "verdict_failed", "high-risk checks are not proven: " + "; ".join(problems[:5]))
+        if not learning and not v.get("unexamined") and (problems := examiner.unproven_high_risk(v.get("executions"), run.high_risk, v.get("high_risk_cases"))):
+            if not lenient:
+                raise Halt("failed", "verdict_failed", "high-risk checks are not proven: " + "; ".join(problems[:5]))
+            self._defect(run, "high-risk checks are not proven")
+        defects = run.get("defects") or []
+        marked = bool(learning or broken or defects)
         if self.boundary is not None and run.get("bridge:scrub_ok") is not True:
             raise Halt("refused", "scrub_failed", "no recorded clean scrub")
         attempt, t0 = self._begin(run, "release"), self.now()
@@ -1238,9 +1313,13 @@ class Pipeline:
                     fh.write(content)
             models = sorted({m for x in run.ledger.lines() if x.get("stage") == "implement" for m in (x.get("model") or [])})
             caveat = "".join(f"\nFailed hidden check (non-critical): rule {f['rule']}, case {f['case']}: {f['reason']}" for f in v.get("failures") or [])
-            if learning:
-                caveat = (f"\nLEARNING RELEASE: examiner verdict FAILED, {learning['failed']} of {learning['cases']} hidden checks failed. Not a passing build."
-                          + "".join(f"\nFailed hidden check: rule {f['rule']}, case {f['case']}" for f in learning.get("failures") or []))
+            if marked:
+                verdict = (f"FAILED, {learning['failed']} of {learning['cases']} hidden checks failed" if learning
+                           else "NOT EXAMINED" if v.get("unexamined") else "PASSED")
+                caveat = (f"\nLEARNING RELEASE: examiner verdict {verdict}. Not a passing build."
+                          + ("\nThe builder's own checks FAILED:" + "".join(f"\n- {x}" for x in broken) if broken else "")
+                          + "".join(f"\nDefect: {x}" for x in defects)
+                          + "".join(f"\nFailed hidden check: rule {f['rule']}, case {f['case']}" for f in (learning or {}).get("failures") or []))
             elif caveat:
                 caveat = "\nReleased with non-critical failures:" + caveat
             sha = gitops.commit_all(d, f"Release {run.product}\n\nRefs #{info['implement']}\nRun: {run.id}\nOrder: {run.order}\nBuilt with: {', '.join(models)}{caveat}",
@@ -1257,7 +1336,8 @@ class Pipeline:
             raise Halt("failed", "release_failed", "the pushed commit could not be read back")
         self._hline(run, "release", attempt, "ok", self.now() - t0, commit=sha)
         self._end(run)
-        mark = {"cases": learning["cases"], "failed": learning["failed"], "rules": sorted({f["rule"] for f in learning.get("failures") or []})} if learning else None
+        mark = {"cases": v["cases"], "failed": learning["failed"] if learning else 0, "rules": sorted({f["rule"] for f in (learning or {}).get("failures") or []}),
+                **({"builder_checks": broken} if broken else {}), **({"defects": defects} if defects else {})} if marked else None
         if mark:
             self._evidence(run, {"learning_release": {**mark, "commit": sha}})
         return {**({"learning": mark} if mark else {}), "commit": sha, "remote_sha": push["remote_sha"], "repo_url": run.get("step:repo")["html_url"], "issue": info["implement"], "isolated": v["isolated"],
