@@ -169,3 +169,11 @@ def test_a_missing_key_is_reported_by_name_and_nothing_is_sent(tmp_path, monkeyp
     a._post = lambda url, **kw: pytest.fail("no request without a key")
     with pytest.raises(AgentError, match="OPENROUTER_API_KEY"):
         a.run("t", str(tmp_path))
+
+
+def test_a_reply_with_no_content_is_an_unusable_answer_not_a_crash(tmp_path):
+    empty = R(200, {"model": "openai/gpt-oss-120b", "choices": [{"finish_reason": "stop", "message": {"content": None}}]})
+    agent = agent_api.ApiAgent("groq:openai/gpt-oss-120b", post=lambda *a, **k: empty, env={"GROQ_API_KEY": "k"})
+    with pytest.raises(AgentError) as e:
+        agent.run("task", str(tmp_path))
+    assert e.value.code == "bad_answer"

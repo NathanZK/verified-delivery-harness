@@ -85,8 +85,9 @@ class Discovery:
     def __init__(self, model, ask: Callable[[str, str], str], brief: str, personas: list[dict], max_questions: int = 20, deadline_s: float = 600,
                  model_retries: int = 4, sleep=time.sleep, clock=time.monotonic, state: dict | None = None, save: Callable[[dict], None] | None = None,
                  check: Callable[[], None] = lambda: None, passthrough: tuple = (), coverage_required: bool = True,
-                 documents: tuple = (), omission: bool = False, usage: dict | None = None):
+                 documents: tuple = (), omission: bool = False, usage: dict | None = None, reference: str = ""):
         self.model, self.ask, self.brief, self.personas = model, ask, brief or "", personas
+        self.reference = reference
         self.ids = {p["id"] for p in personas}
         self.cap = max(0, min(int(max_questions), WORLD_CAP))
         self.cap1 = self.cap - (-(-self.cap // 4) if omission else 0)    # the interview's share is cap - ceil(cap/4); the rest is kept for asking about exception paths
@@ -336,6 +337,7 @@ class Discovery:
     def _prompt(self, feedback: str) -> str:
         return json.dumps({
             "brief": self.brief,
+            **({"reference": self.reference} if self.reference else {}),      # context only: _ref accepts no quote from it
             "personas": [{k: p.get(k) for k in ("id", "name", "role", "suggested_questions")} for p in self.personas],
             "ledger": list(self.items.values()),
             "transcript": [{"n": i + 1, "persona_id": t["persona_id"], "question": t["question"], "unknown_id": t["unknown_id"], "answer": (t.get("answer") or "")[:ANSWER_CAP] if t.get("answer") is not None else None, "error": t.get("error")}

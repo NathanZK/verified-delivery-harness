@@ -242,9 +242,9 @@ class ApiAgent:
         try:
             try:
                 text, actual, usage = self._parse(r.json())
+                text = text.strip()                            # a null reply is an unusable answer too
             except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                 raise AgentError("api_agent: the provider's response had no answer text", code="bad_answer") from None
-            text = text.strip()
             if text.startswith("```"):                         # some models fence their JSON despite the instruction
                 text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
             try:
