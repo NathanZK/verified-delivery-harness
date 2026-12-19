@@ -519,6 +519,7 @@ class Core:
             brief += "\n\nOperator reference from earlier attempts (context only, never a client rule; build to the client rules):\n" + self.reference
         if later := [r["text"] for r in ((found or {}).get("requirements") or {}).get("requirements", []) if str(r.get("why_no_rule")).startswith("deferred")]:
             brief += "\n\nOptional for this release. Each may be left out (answer `deferred`, change nothing) unless a change order asks for it. One that is built must be correct and must never act wrongly or harmfully:\n" + "\n".join(f"- {t}" for t in later)
+        brief += self._scenario_text(order_id, run_id)
         brief += self._service_tools(order_id, run_id, required=run_key is None)   # a change order keeps its old behaviour
         try:                                                       # fail closed: no pipeline run is started on absent or malformed product inputs
             inputs = resolve_inputs(self.product, brief, found)
@@ -538,6 +539,21 @@ class Core:
             self.s.diag("pipeline.not_released", {"order": order_id, "run": run_id, "state": out.get("state"), "reason": out.get("reason")})
             raise PipelineStopped(f"{out.get('state')}: {out.get('reason')}")
         return {**out["release"], **({"ledger": f"ledger/{out['run_id']}.jsonl"} if out.get("run_id") else {})}
+
+    def _scenario_text(self, order_id, run_id) -> str:
+        """The world's own instructions for the run: only they say which message kinds and payloads the app will be sent."""
+        try:
+            view = self._world_read(order_id, run_id, "scenario", lambda: self.world(run_id).call("view", {}, copy="practice"))
+            text = ((view or {}).get("scenario") or {}).get("instruction_md")
+        except Superseded:
+            raise
+        except Exception as e:
+            self.s.diag("world.scenario_unread", {"order": order_id, "err": self._scrubbed(f"{type(e).__name__}: {e}", run_id)[:200]})
+            return ""
+        if not isinstance(text, str) or not text.strip():
+            return ""
+        return ("\n\nHow this world runs the released app (context, never a client rule). Handle exactly the message kinds and payloads it names, "
+                "reading the details they leave out with the service tools:\n" + text[:4000])
 
     def _service_tools(self, order_id, run_id, required=False) -> str:
         """The world's own service tools and input schemas (practice copy) for the builder, so the app calls them by their real names.
@@ -869,7 +885,7 @@ class Core:
                 out = self._answer(request_id, r.status, r.summary, self.product.version_label(r.version))
         except Exception as e:
             self.s.diag("deliver.error", {"request": request_id, "err": f"{type(e).__name__}: {e}"[:300]})
-            out = self._answer(request_id, "deferred", "Temporary problem; the request is queued for review.", self._label(a, run_id))
+            out = self._answer(request_id, "deferred", "The request could not be completed and nothing is queued; it needs a person.", self._label(a, run_id))
         return self._record(run_id, a, out, "rejected" if out["status"] == "rejected" else "served", t0,
                             clauses=list(clauses), world_calls=self._stash.pop((run_id, request_id), []))
 
@@ -889,7 +905,9 @@ class Core:
             out = self._answer(request_id, r["status"], str(r.get("summary", "")), h.label)
         except Exception as e:
             self.s.diag("deliver.error", {"request": request_id, "err": f"{type(e).__name__}: {e}"[:300]})
-            out = self._answer(request_id, "deferred", "Temporary problem; the request is queued for review.", h.label if h else "")
+            summary = ("The live application did not finish this request; it may be partly done. Nothing is queued." if h else
+                       "No live application answered this request; nothing is queued.")
+            out = self._answer(request_id, "deferred", summary, h.label if h else "")
         return self._record(run_id, a, out, "rejected" if out["status"] == "rejected" else "served", t0, commit=h.commit if h else None)
 
     # ---- world webhooks (durable, then asynchronous) -------------------------------------------

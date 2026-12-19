@@ -153,7 +153,8 @@ def build(task: str, workspace: str, agent, run_tests, product: str = "smoke", m
             break
         res.files = read_files(workspace)
         res.test_exit, res.test_output = run_tests(workspace)
-        line.update(outcome="ok" if res.test_exit == 0 else "tests_failed", test_exit=res.test_exit)
+        line.update(outcome="ok" if res.test_exit == 0 else "tests_failed", test_exit=res.test_exit,
+                    **({} if res.test_exit == 0 else {"test_output": res.test_output[-3000:]}))
         res.ledger.append(line)
         res.outcome = line["outcome"]
         if on_line:

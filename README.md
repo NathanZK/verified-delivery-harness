@@ -26,7 +26,7 @@ The Wednesday submission, a rule-based Halden Trail refund desk (best run 83), i
 | Claude Code adapter (`claude -p`), the actual model read from its own result | `harness/claude_code.py` |
 | Capability check of one agent and model before anything depends on it (`python -m harness.agent_check`) | `harness/agent_check.py` |
 | Router: role -> agent and model from configuration, and the actual-model identity gate | `harness/router.py` |
-| Builder stage: agent writes code, the harness runs the visible tests, ledger line per round | `harness/build.py` |
+| Builder stage: agent writes code, the harness imports the code and then runs the visible tests, ledger line per round (with the failing output) | `harness/build.py` |
 | Hidden checks (each names the rule it covers) from a different model; verdict computed by the harness, out of process; planted-bug report | `harness/examiner.py` |
 | Bot-identity GitHub: identity check before every write, checks store, deterministic commit, push with SHA read-back | `harness/gitops.py` |
 | The build pipeline: repo and issues, routed stages, ledger, budget and kill switch, hidden-check gate, release | `harness/pipeline.py` |

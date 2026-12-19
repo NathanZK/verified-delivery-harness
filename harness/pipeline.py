@@ -612,6 +612,8 @@ class Pipeline:
                 run.set("step:evaluate", {"passed": False, "unexamined": True, "cases": 0, "failed": 0, "isolated": False,
                                           "tree_digest": run.get("step:freeze")["tree_digest"]})
                 break
+        if self.cfg.learning_release:
+            self._restore_best(run, ws, snap)
         self._planted(run, snap)
         return self._release(run, repo, ws, snap)
 
@@ -643,6 +645,48 @@ class Pipeline:
         if tree_digest(left := read_files(ws)) != tree_digest(read_files(snap)):
             self._keep(f"{snap}.abandoned-repair", left)     # evidence; what ships is what was judged
             self._keep(ws, read_files(snap))
+
+    def _score(self, run, v) -> list:
+        """How much validation a candidate has behind it: the gate, then hidden cases passed, then the builder's own tests."""
+        allowed = bool(v.get("passed") or self._only_non_critical(run, v))
+        return [int(allowed), v["cases"] - v["failed"], int(not run.get("build_failed"))]
+
+    def _remember(self, run, rec, verdict, decision):
+        """Keep the strongest examined candidate; a tie goes to the latest. A copy that cannot be kept is a defect: the verdict just recorded stands."""
+        score, best = self._score(run, rec), run.get("best")
+        if best is not None and score < best["score"]:
+            return
+        snap = self._snapshot_dir(run)
+        try:                                                     # one directory per tree: a failed write never damages the candidate already kept
+            self._keep(f"{snap}.best-{rec['tree_digest'][:16]}", read_files(snap))
+        except OSError as e:
+            self._defect(run, f"candidate_not_kept: {type(e).__name__}")
+            return
+        run.set("best", {"score": score, "evaluate": rec, "freeze": run.get("step:freeze"), "build_failed": run.get("build_failed"),
+                         "verdict": verdict, "decision": decision})
+
+    def _restore_best(self, run, ws, snap):
+        """A repair with less validation behind it than an earlier candidate does not replace it, and neither does one no examiner saw. The earlier
+        one ships with its own verdict. step:evaluate is written last, so a crash part way through redoes the whole restore."""
+        best, cur = run.get("best"), run.get("step:evaluate")
+        if not best or best["evaluate"]["tree_digest"] == cur["tree_digest"]:
+            return
+        score = self._score(run, cur)
+        if not (best["score"] > score or cur.get("unexamined") and best["score"] == score):
+            return
+        files = read_files(f"{snap}.best-{best['evaluate']['tree_digest'][:16]}")
+        if tree_digest(files) != best["evaluate"]["tree_digest"]:
+            raise Halt("failed", "release_failed", "the kept candidate no longer matches its recorded digest")
+        if tree_digest(current := read_files(snap)) == cur["tree_digest"]:       # not on a redo, when snap already holds the kept tree
+            self._keep(f"{snap}.replaced", current)
+        self._keep(snap, files)
+        self._keep(ws, files)
+        self._defect(run, "a later repair was not released: it had weaker results than this code")
+        self._evidence(run, {"verdict": best["verdict"], "release_decision": best["decision"],
+                             "restored_candidate": {"tree_digest": best["evaluate"]["tree_digest"], "replaced": cur["tree_digest"]}})
+        run.set("build_failed", best["build_failed"])
+        run.set("step:freeze", best["freeze"])
+        run.set("step:evaluate", best["evaluate"])
 
     def _step(self, run, key, fn):
         done = run.get(f"step:{key}")
@@ -955,7 +999,7 @@ class Pipeline:
                               "requested_model": bl.get("requested_model") or (er.model if bl.get("escalated") else route.model), "harness": bl.get("harness"), "model": bl.get("model"),
                               "identity_source": bl.get("identity_source"), "conversation_id": bl.get("conversation_id"), "tokens": bl.get("tokens"), "model_calls": bl.get("model_calls"),
                               "usage_raw": bl.get("usage_raw"), "cost_usd": bl.get("cost_usd"), "seconds": bl.get("seconds"), "outcome": bl.get("outcome"),
-                              "commit": None, "evidence": bl.get("evidence"), "round": bl.get("round"), "error": gitops.redact_all(bl.get("error") or "")[:200] or None})
+                              "commit": None, "evidence": bl.get("evidence"), "round": bl.get("round"), "test_output": gitops.redact_all(bl.get("test_output") or "") or None, "error": gitops.redact_all(bl.get("error") or "")[:200] or None})
         res = build(task, ws, ca, self._visible_tests, product=run.product, max_rounds=self.cfg.max_rounds,
                     stop=lambda: self.should_stop(run, agent=True), after_round=gate, on_line=write_line,
                     escalate=escalate, keep_going=True, escalate_times=self.cfg.escalate_runs,
@@ -1101,8 +1145,9 @@ class Pipeline:
         finally:
             cases = None
         digest = tree_digest(files)
-        self._evidence(run, {"verdict": {"cases": v["cases"], "failed": v["failed"], "failed_rules": v.get("failed_rules"), "isolated": v["isolated"],
-                                        "runs_per_rule": runs, **({"high_risk": v.get("executions")} if run.high_risk else {})}})
+        verdict = {"cases": v["cases"], "failed": v["failed"], "failed_rules": v.get("failed_rules"), "isolated": v["isolated"],
+                   "runs_per_rule": runs, **({"high_risk": v.get("executions")} if run.high_risk else {})}
+        self._evidence(run, {"verdict": verdict})
         for e in v.get("executions") or []:                       # one line per execution; its time is inside the `evaluate` line, so it carries none
             for n, x in enumerate(e["runs"], 1):
                 run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": "check_execution", "role": "harness",
@@ -1128,6 +1173,8 @@ class Pipeline:
         self._evidence(run, {"release_decision": decision})
         self._history(run, "verdict_history", decision)
         run.set("step:evaluate", rec)
+        if self.cfg.learning_release:
+            self._remember(run, rec, verdict, decision)
         self._hline(run, "evaluate", attempt, "ok" if v["passed"] else "verdict_failed", self.now() - t0, cases=v["cases"], failed=v["failed"])
         self._end(run)
         if not allowed:
