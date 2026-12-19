@@ -37,12 +37,12 @@ def test_the_builder_is_shown_the_worlds_service_tools_but_never_the_factory_too
     assert not any(t in brief for t in ("mark_build_complete", "ask_person", "report_change_live", "practice_reset")) and completes(e)
 
 
-def test_a_world_that_cannot_list_its_tools_still_builds_from_the_brief(tmp_path):
+def test_an_app_is_never_built_without_the_worlds_tool_inventory(tmp_path):
     e = env_with(tmp_path, {"state": "released", "reason": "", "release": {"commit": "f" * 40, "repo_url": "https://github.com/bot/p"}})
     e.fw.fail["__list_tools__"] = ["refuse"] * 5
     e.order("o1", "run1")
-    e.wait("o1", "live")
-    assert "World service tools" not in e.stub.specs[0]["brief"]
+    e.wait("o1", "failed")
+    assert e.stub.specs == [] and not completes(e)
     assert any(d["kind"] == "world.tools_unlisted" for d in e.core.s.query("SELECT kind FROM diagnostics"))
 
 

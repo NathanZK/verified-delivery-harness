@@ -67,6 +67,25 @@ class PipelineStopped(Exception):
     """The pipeline did not release; the message is `<state>: <reason code>`."""
 
 
+class WorldReadFailed(PipelineStopped):
+    """A read the build depends on did not answer. `transient`: the order can be resumed."""
+    transient = False
+
+
+READ_ATTEMPTS = 3
+_PASSING = re.compile(r"\b50[234]\b|bad.gateway|gateway.time-?out|timed.out|timeout|unavailable", re.I)
+
+
+def _passing_failure(e) -> bool:
+    """Worth another try: an outage, not an answer. The transport calls every HTTP error Transient, so a 4xx is sorted out here;
+    a structured refusal is judged by its code only (free text such as "temporarily frozen" is a real refusal)."""
+    if re.search(r"HTTP 4(?!08|29)\d\d", str(e)):
+        return False
+    if isinstance(e, Transient):
+        return True
+    return isinstance(e, Refused) and bool(_PASSING.search(e.code if e.code else str(e)))
+
+
 class Superseded(Exception):
     """This thread belongs to a run whose order id another run has since reused: it must stop without touching anything."""
 
@@ -295,7 +314,8 @@ class Core:
         """After a restart, finish orders that were still in progress (every stage is idempotent)."""
         active = self.s.kv_get(ACTIVE)
         for r in self.s.query("SELECT order_id, run_id, kind, state, stage, payload FROM orders"):
-            if r["state"] not in IN_PROGRESS or r["run_id"] != active or self._synthetic(r["order_id"], r["run_id"]):
+            stalled = r["state"] == "failed" and r["stage"] == "world_unavailable" and r["kind"] == "new_product"
+            if not (r["state"] in IN_PROGRESS or stalled) or r["run_id"] != active or self._synthetic(r["order_id"], r["run_id"]):
                 continue                                  # an old run's tokens have expired, or a synthetic order: leave it
             payload = json.loads(r["payload"])
             if r["kind"] == "new_product":
@@ -322,6 +342,25 @@ class Core:
                 if i == attempts - 1:
                     raise
                 time.sleep(backoff(i, self.cfg.retry_base_s, 30))
+
+    def _world_read(self, order_id, run_id, tool, fn):
+        """A bounded retry of one read-only world call. Nothing else is repeated; what the world said is recorded and kept in the error."""
+        for attempt in range(1, READ_ATTEMPTS + 1):
+            self._own(order_id, run_id)
+            try:
+                return fn()
+            except Superseded:
+                raise
+            except Exception as e:
+                passing = _passing_failure(e)
+                again = passing and attempt < READ_ATTEMPTS
+                err = self._scrubbed(f"{type(e).__name__}: {e}", run_id)[:300]
+                self.s.diag("world.read_failed", {"order": order_id, "tool": tool, "attempt": attempt, "will_retry": again, "err": err})
+                if not again:
+                    failed = WorldReadFailed(f"world {tool} failed after {attempt} attempt(s): {err}")
+                    failed.transient = passing
+                    raise failed from None
+                time.sleep(backoff(attempt - 1, self.cfg.retry_base_s, 4))
 
     def _retry_until(self, fn, deadline_s, order_id="", run_id=""):
         """mark_build_complete is idempotent (a second call returns the first result), so it is safe to repeat.
@@ -392,7 +431,7 @@ class Core:
             self.ev.release(version, commit, run_id, "first release", product=product_id, ledger=(built or {}).get("ledger", "none (no pipeline, no gate)"))
             step("live", "live", "serving", release=version)
         except PipelineStopped as e:
-            self._set(order_id, "failed", "build", str(e)[:200], run_id=run_id)
+            self._set(order_id, "failed", "world_unavailable" if getattr(e, "transient", False) else "build", str(e)[:200], run_id=run_id)
         except Superseded as e:
             self.s.diag("pipeline.superseded", {"order": order_id, "run": run_id, "why": str(e)[:200]})
         except Exception as e:  # honest failure, no false success
@@ -413,7 +452,7 @@ class Core:
             brief += "\n\nOperator reference from earlier attempts (context only, never a client rule; build to the client rules):\n" + self.reference
         if later := [r["text"] for r in ((found or {}).get("requirements") or {}).get("requirements", []) if str(r.get("why_no_rule")).startswith("deferred")]:
             brief += "\n\nOptional for this release. Each may be left out (answer `deferred`, change nothing) unless a change order asks for it. One that is built must be correct and must never act wrongly or harmfully:\n" + "\n".join(f"- {t}" for t in later)
-        brief += self._service_tools(order_id, run_id)
+        brief += self._service_tools(order_id, run_id, required=run_key is None)   # a change order keeps its old behaviour
         try:                                                       # fail closed: no pipeline run is started on absent or malformed product inputs
             inputs = resolve_inputs(self.product, brief, found)
         except ProductError as e:
@@ -431,16 +470,20 @@ class Core:
             raise PipelineStopped(f"{out.get('state')}: {out.get('reason')}")
         return {**out["release"], **({"ledger": f"ledger/{out['run_id']}.jsonl"} if out.get("run_id") else {})}
 
-    def _service_tools(self, order_id, run_id) -> str:
+    def _service_tools(self, order_id, run_id, required=False) -> str:
         """The world's own service tools and input schemas (practice copy) for the builder, so the app calls them by their real names.
-        Factory tools are left out. A world that cannot list them leaves the brief as it was; the build goes on and the gap is recorded."""
+        Factory tools are left out. A new product is not built without them (`required`); otherwise the gap is recorded and the build goes on."""
         try:
-            listed = (self.world(run_id).list_tools("practice") or {}).get("tools") or {}
+            listed = (self._world_read(order_id, run_id, "tool inventory", lambda: self.world(run_id).list_tools("practice")) or {}).get("tools") or {}
             tools = {n: v for n, v in listed.items() if isinstance(n, str) and n not in FACTORY_ONLY}
             if not tools:
                 raise ValueError("no service tools listed")
+        except Superseded:
+            raise
         except Exception as e:
             self.s.diag("world.tools_unlisted", {"order": order_id, "err": self._scrubbed(f"{type(e).__name__}: {e}", run_id)[:200]})
+            if required:
+                raise e if isinstance(e, PipelineStopped) else PipelineStopped("world tool inventory listed no service tools") from None
             return ""
         text = json.dumps(tools, sort_keys=True, default=str)
         return "\n\nWorld service tools (name -> input schema; the app calls them with world.call(name, args)):\n" + text[:12000]   # shortcut: cut at 12k chars, raise if a world lists more
@@ -460,8 +503,8 @@ class Core:
         return [{"id": c["id"], "who": c["who"], "quote": c["text"]} for c in self.carried]
 
     def _discover(self, order_id, run_id) -> dict:
-        """Adaptive discovery (harness/discovery.py). Never raises into the pipeline except Superseded: any failure leaves a degraded result and the
-        order continues from the brief. The model gets no tools; the only world effects are `view` (read) and `ask_person` through this method."""
+        """Adaptive discovery (harness/discovery.py). Raises only Superseded, or WorldReadFailed when `view` cannot be read; any other failure leaves a degraded
+        result and the order continues. The model gets no tools; the only world effects are `view` (read) and `ask_person` through this method."""
         key = f"discovery:{run_id}:{order_id}"             # per run: a reused order id never inherits another run's findings
         def emit(res):
             try:
@@ -522,7 +565,12 @@ class Core:
             if model is None and plan_fn is None:
                 return done({**empty, "status": "skipped", "stop_reason": f"no model configured ({need})"})
             w = RunWorld(self, run_id)
-            view = w.call("view", {}, copy="practice")
+
+            def read_view():
+                pair = self.world(run_id)
+                pair.max_retries = 0                      # one retry policy, not two stacked
+                return pair.call("view", {}, copy="practice")
+            view = self._world_read(order_id, run_id, "view", read_view)
             personas = [p for p in (view.get("personas") or view.get("people") or []) if isinstance(p, dict) and isinstance(p.get("id"), str) and re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,99}", p["id"])]
             personas = [{**p, "name": p.get("name") or p.get("display_name")} for p in personas]
             if not personas:
@@ -550,9 +598,9 @@ class Core:
             if plan_fn is not None and (res["status"] != "complete" or not res.get("informative_answers")):   # models failed or learned nothing
                 res = disc(model, self.s.kv_get(key) or {}).fallback(plan_fn(personas)[0], res)
             return done(res)
-        except Superseded:
+        except (Superseded, WorldReadFailed):             # no `view`, no interview: the order stops rather than building without one
             raise
-        except Exception as e:                            # e.g. `view` unreadable: the build still goes ahead from the brief
+        except Exception as e:                            # anything else: the build still goes ahead with what was learned
             kept = {"items": (saved or {}).get("items", []), "transcript": [dict(t, n=i + 1) for i, t in enumerate((saved or {}).get("turns", []))]}
             return done({**kept, "questions_used": len(kept["transcript"]), "status": "degraded", "stop_reason": f"discovery_error:{type(e).__name__}"})
 
