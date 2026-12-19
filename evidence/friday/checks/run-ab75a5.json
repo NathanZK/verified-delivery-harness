@@ -1,0 +1,132 @@
+{
+ "cases": [
+  {
+   "call": "app:cutoff_for",
+   "args": [
+    "Tuesday"
+   ],
+   "expect": {
+    "cutoff_day": "Sunday",
+    "cutoff_time": "18:00"
+   },
+   "covers": "E-1",
+   "repeat": 3
+  },
+  {
+   "call": "app:cutoff_for",
+   "args": [
+    "Thursday"
+   ],
+   "expect": {
+    "cutoff_day": "Tuesday",
+    "cutoff_time": "18:00"
+   },
+   "covers": "C-3",
+   "repeat": 3
+  },
+  {
+   "call": "app:applies_to",
+   "args": [
+    "Tuesday",
+    "2023-01-01T12:00:00Z"
+   ],
+   "expect": {
+    "applies": "this_delivery"
+   },
+   "covers": "C-3",
+   "repeat": 3
+  },
+  {
+   "call": "app:applies_to",
+   "args": [
+    "Tuesday",
+    "2023-01-01T20:00:00Z"
+   ],
+   "expect": {
+    "applies": "following_week"
+   },
+   "covers": "E-1",
+   "repeat": 3
+  },
+  {
+   "call": "app:missing_item_resolution",
+   "args": [
+    12.5
+   ],
+   "expect": {
+    "refund_amount": 12.5,
+    "method": "card"
+   },
+   "covers": "E-2",
+   "repeat": 3
+  },
+  {
+   "call": "app:missing_item_resolution",
+   "args": [
+    0
+   ],
+   "expect": {
+    "refund_amount": 0,
+    "method": "none"
+   },
+   "covers": "C-2",
+   "repeat": 3
+  },
+  {
+   "call": "app:spoiled_item_resolution",
+   "args": [
+    10,
+    true
+   ],
+   "expect": {
+    "credit_amount": 10,
+    "ask_for_photo": false
+   },
+   "covers": "E-3",
+   "repeat": 3
+  },
+  {
+   "call": "app:spoiled_item_resolution",
+   "args": [
+    10,
+    false
+   ],
+   "expect": {
+    "credit_amount": 0,
+    "ask_for_photo": true
+   },
+   "covers": "C-4",
+   "repeat": 3
+  },
+  {
+   "call": "app:swap_decision",
+   "args": [
+    [],
+    [
+     "nuts"
+    ]
+   ],
+   "expect": {
+    "allowed": true
+   },
+   "covers": "E-4",
+   "repeat": 3
+  },
+  {
+   "call": "app:swap_decision",
+   "args": [
+    [
+     "nuts"
+    ],
+    [
+     "nuts"
+    ]
+   ],
+   "expect": {
+    "allowed": false
+   },
+   "covers": "C-1",
+   "repeat": 3
+  }
+ ]
+}

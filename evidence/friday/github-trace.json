@@ -1,0 +1,141 @@
+{
+ "read_at": "2026-12-19",
+ "note": "Read from GitHub with the bot account after the runs. Commit messages, authors, dates and issues as GitHub returned them.",
+ "repositories": [
+  {
+   "name": "verified-delivery-bot-dev/vdh-discovered-larkspur-order-1-5dedc071",
+   "owner": "verified-delivery-bot-dev",
+   "created_at": "2026-12-19T17:30:54Z",
+   "commits": [
+    {
+     "sha": "332b5f3e33bf70ac35ee5cef111fc46992c22b04",
+     "author": "verified-delivery-harness",
+     "date": "2026-12-19T17:30:49Z",
+     "message": "Release discovered\n\nRefs #4\nRun: run-20261219T173049Z-b54ca7\nOrder: larkspur-order-1\nBuilt with: qwen/qwen3-coder, qwen/qwen4-max\nLEARNING RELEASE: examiner verdict FAILED, 10 of 10 hidden checks failed. Not a passing build.\nThe builder's own checks FAILED:\n- exit 2\nFailed hidden check: rule E-1, case 0\nFailed hidden check: rule C-2, case 1\nFailed hidden check: rule E-1, case 2\nFailed hidden check: rule C-2, case 3\nFailed hidden check: rule E-2, case 4\nFailed hidden check: rule C-3, case 5\nFailed hidden check: rule E-3, case 6\nFailed hidden check: rule E-3, case 7\nFailed hidden check: rule E-4, case 8\nFailed hidden check: rule E-4, case 9"
+    },
+    {
+     "sha": "2ce86a5207d13e1f294a49bda8c1a5da928ab39a",
+     "author": "verified-delivery-harness",
+     "date": "2026-12-19T17:30:49Z",
+     "message": "Initialise product repository\n\nRefs #1\nRun: run-20261219T173049Z-b54ca7"
+    }
+   ],
+   "issues": [
+    {
+     "number": 1,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T17:30:59Z",
+     "title": "discovered: order larkspur-order-1"
+    },
+    {
+     "number": 2,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T17:31:09Z",
+     "title": "discovered: analyse"
+    },
+    {
+     "number": 3,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T17:31:51Z",
+     "title": "discovered: plan"
+    },
+    {
+     "number": 4,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T17:32:30Z",
+     "title": "discovered: implement"
+    }
+   ]
+  },
+  {
+   "name": "verified-delivery-bot-dev/vdh-discovered-larkspur-order-1-af2a7233",
+   "owner": "verified-delivery-bot-dev",
+   "created_at": "2026-12-19T18:34:57Z",
+   "commits": [
+    {
+     "sha": "70633fdf63b29a4ccb4da389111052412cb02141",
+     "author": "verified-delivery-harness",
+     "date": "2026-12-19T18:34:53Z",
+     "message": "Release discovered\n\nRefs #4\nRun: run-20261219T183453Z-ab75a5\nOrder: larkspur-order-1\nBuilt with: qwen/qwen3-coder, qwen/qwen4-max\nLEARNING RELEASE: examiner verdict FAILED, 1 of 10 hidden checks failed. Not a passing build.\nDefect: implement_agent_error\nFailed hidden check: rule C-2, case 5"
+    },
+    {
+     "sha": "f46156b4de94c315604e6001e1149cb79ebc56b5",
+     "author": "verified-delivery-harness",
+     "date": "2026-12-19T18:34:53Z",
+     "message": "Initialise product repository\n\nRefs #1\nRun: run-20261219T183453Z-ab75a5"
+    }
+   ],
+   "issues": [
+    {
+     "number": 1,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T18:35:02Z",
+     "title": "discovered: order larkspur-order-1"
+    },
+    {
+     "number": 2,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T18:35:14Z",
+     "title": "discovered: analyse"
+    },
+    {
+     "number": 3,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T18:36:12Z",
+     "title": "discovered: plan"
+    },
+    {
+     "number": 4,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T18:36:34Z",
+     "title": "discovered: implement"
+    }
+   ]
+  },
+  {
+   "name": "verified-delivery-bot-dev/vdh-discovered-larkspur-change-1-691b72a6",
+   "owner": "verified-delivery-bot-dev",
+   "created_at": "2026-12-19T19:02:12Z",
+   "commits": [
+    {
+     "sha": "6a4f7461b2a5d3c6efda8b2cb59f11a7fe1cdbc4",
+     "author": "verified-delivery-harness",
+     "date": "2026-12-19T19:02:09Z",
+     "message": "Release discovered\n\nRefs #4\nRun: run-20261219T190209Z-8cea7b\nOrder: larkspur-change-1\nBuilt with: qwen/qwen3-coder, qwen/qwen4-max\nLEARNING RELEASE: examiner verdict PASSED. Not a passing build.\nThe builder's own checks FAILED:\n- test_app.py::test_missing_item_is_never_a_swap"
+    },
+    {
+     "sha": "2e1a2a09787d408bdeb4c18682474864430e9a35",
+     "author": "verified-delivery-harness",
+     "date": "2026-12-19T19:02:09Z",
+     "message": "Initialise product repository\n\nRefs #1\nRun: run-20261219T190209Z-8cea7b"
+    }
+   ],
+   "issues": [
+    {
+     "number": 1,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T19:02:16Z",
+     "title": "discovered: order larkspur-change-1"
+    },
+    {
+     "number": 2,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T19:02:31Z",
+     "title": "discovered: analyse"
+    },
+    {
+     "number": 3,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T19:03:47Z",
+     "title": "discovered: plan"
+    },
+    {
+     "number": 4,
+     "opened_by": "verified-delivery-bot-dev",
+     "created_at": "2026-12-19T19:04:11Z",
+     "title": "discovered: implement"
+    }
+   ]
+  }
+ ]
+}

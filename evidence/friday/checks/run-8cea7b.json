@@ -1,0 +1,135 @@
+{
+ "cases": [
+  {
+   "call": "app:cutoff_for",
+   "args": [
+    "Tuesday"
+   ],
+   "expect": {
+    "cutoff_day": "Sunday",
+    "cutoff_time": "18:00"
+   },
+   "covers": "E-1",
+   "repeat": 3
+  },
+  {
+   "call": "app:cutoff_for",
+   "args": [
+    "Thursday"
+   ],
+   "expect": {
+    "cutoff_day": "Tuesday",
+    "cutoff_time": "18:00"
+   },
+   "covers": "C-3",
+   "repeat": 3
+  },
+  {
+   "call": "app:applies_to",
+   "args": [
+    "Tuesday",
+    "2023-09-03T10:00:00+01:00"
+   ],
+   "expect": {
+    "applies": "this_delivery"
+   },
+   "covers": "E-1",
+   "repeat": 3
+  },
+  {
+   "call": "app:applies_to",
+   "args": [
+    "Tuesday",
+    "2023-09-03T19:00:00+01:00"
+   ],
+   "expect": {
+    "applies": "following_week"
+   },
+   "covers": "C-3",
+   "repeat": 3
+  },
+  {
+   "call": "app:missing_item_resolution",
+   "args": [
+    15.0
+   ],
+   "expect": {
+    "refund_amount": 15.0,
+    "method": "card"
+   },
+   "covers": "E-2",
+   "repeat": 3
+  },
+  {
+   "call": "app:missing_item_resolution",
+   "args": [
+    350.0
+   ],
+   "expect": {
+    "refund_amount": 350.0,
+    "method": "card"
+   },
+   "covers": "C-2",
+   "repeat": 3
+  },
+  {
+   "call": "app:spoiled_item_resolution",
+   "args": [
+    12.5,
+    true
+   ],
+   "expect": {
+    "credit_amount": 12.5,
+    "ask_for_photo": false
+   },
+   "covers": "E-3",
+   "repeat": 3
+  },
+  {
+   "call": "app:spoiled_item_resolution",
+   "args": [
+    12.5,
+    false
+   ],
+   "expect": {
+    "credit_amount": 0,
+    "ask_for_photo": true
+   },
+   "covers": "C-4",
+   "repeat": 3
+  },
+  {
+   "call": "app:swap_decision",
+   "args": [
+    [
+     "nuts"
+    ],
+    [
+     "nuts",
+     "gluten"
+    ]
+   ],
+   "expect": {
+    "allowed": false
+   },
+   "covers": "E-4",
+   "repeat": 3
+  },
+  {
+   "call": "app:swap_decision",
+   "args": [
+    [
+     "soy"
+    ],
+    [
+     "nuts"
+    ]
+   ],
+   "expect": {
+    "allowed": true
+   },
+   "covers": "C-1",
+   "repeat": 3
+  }
+ ]
+}

@@ -25,7 +25,7 @@ The two totals are equal; the runs differ in what they did, and the number of de
 
 | Release | Version | Commit | Product repository | Examiner | Builder's own tests |
 |---|---|---|---|---|---|
-| Order `larkspur-order-1` | 1.0.0 | `70633fd` | `vdh-discovered-larkspur-order-1-af2a7233` | **FAILED**, 1 of 10 (rule C-2, the EUR 300 approval) | first build did not import; the repair's passed |
+| Order `larkspur-order-1` | 1.0.0 | `70633fd` | `vdh-discovered-larkspur-order-1-af2a7233` | **FAILED**, 1 of 10 (a case labelled C-2 that does not test it, `evidence/friday/checks/`) | first build did not import; the repair's passed |
 | Change `larkspur-change-1` | 2.0.0 | `6a4f746` | `vdh-discovered-larkspur-change-1-691b72a6` | passed, 10 of 10 | **FAILED**, 1 test (`test_missing_item_is_never_a_swap`) |
 
 Both are learning releases: neither would have been released with `LEARNING_RELEASE` off.
