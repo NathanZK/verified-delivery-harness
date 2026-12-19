@@ -10,7 +10,7 @@ import sys
 import threading
 
 from harness.config import Config
-from harness.core import Core
+from harness.core import Core, start_blocker
 from harness.product import ProductError, load_product
 from harness.store import Store
 
@@ -32,6 +32,9 @@ def main():
         sys.exit(f"refusing to start: {e}")
     if getattr(product, "requires_pipeline", False) and not cfg.pipeline:
         sys.exit("refusing to start: this product is built by the pipeline; set PIPELINE=1")
+    blocker = start_blocker(os.environ.get("HARNESS_START", ""), cfg.db_path)
+    if blocker:
+        sys.exit(f"refusing to start: {blocker}")
     os.makedirs(os.path.dirname(cfg.db_path) or ".", exist_ok=True)
     store = Store(cfg.db_path)
     pipe = None

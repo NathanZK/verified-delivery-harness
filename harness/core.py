@@ -86,6 +86,39 @@ def _passing_failure(e) -> bool:
     return isinstance(e, Refused) and bool(_PASSING.search(e.code if e.code else str(e)))
 
 
+def start_blocker(mode: str, db_path: str, world_factory=None) -> str | None:
+    """Why the harness must not start, or None. "fresh" takes only a new database; "resume" only one whose run the world still has open;
+    unset, no check. Read before Core is built, because building Core resumes."""
+    if not mode:
+        return None
+    if mode not in ("fresh", "resume"):
+        return f"HARNESS_START must be 'fresh' or 'resume', got {mode!r}"
+    if mode == "fresh":
+        return f"{db_path} exists; a fresh run needs a new database (HARNESS_START=resume continues it)" if os.path.exists(db_path) else None
+    if not os.path.exists(db_path):
+        return f"nothing to resume: {db_path} does not exist"
+    s = Store(db_path)
+    run = s.kv_get(ACTIVE)
+    rows = s.query("SELECT state, stage, kind FROM orders WHERE run_id=?", (run,)) if run else []
+    if not any(r["state"] in (*IN_PROGRESS, "live") or (r["state"], r["stage"], r["kind"]) == ("failed", "world_unavailable", "new_product") for r in rows):
+        return "nothing to resume: no order of the last run is in progress, serving, or stopped by an outage"
+    blocks = s.kv_get(f"worlds:{run}", [])
+    if not blocks or s.kv_get(f"ended:{run}"):
+        return f"run {run} has ended or has no world"
+    pair = (world_factory or (lambda w: WorldPair(w["mcp_url"], w["factory_token"], w["app_token"])))(blocks[-1])
+    pair.max_retries = 0
+    for attempt in range(READ_ATTEMPTS):
+        try:
+            view = pair.call("view", {}, copy="practice")
+        except Exception as e:
+            if _passing_failure(e) and attempt + 1 < READ_ATTEMPTS:
+                time.sleep(backoff(attempt, 0.5, 4))
+                continue
+            err = _scrub(f"{type(e).__name__}: {e}", blocks[-1].get("factory_token", ""), blocks[-1].get("app_token", ""))
+            return f"cannot confirm run {run} is still open: {err[:200]}"
+        return f"run {run} has ended" if (view.get("run") or {}).get("ended") else None
+
+
 class Superseded(Exception):
     """This thread belongs to a run whose order id another run has since reused: it must stop without touching anything."""
 
