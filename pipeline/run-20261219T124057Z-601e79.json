@@ -1,0 +1,35 @@
+{
+ "product_inputs": {
+  "rules_digest": "0239bc1f3ad8eb96f9ccb37499fb39c2bbb2049468bf4fe50eee0d97a45bb6b0",
+  "rules_version": "",
+  "rules_source": "discovery: the client's people (ask_person), frozen requirements record",
+  "rule_ids": [
+   "C-1",
+   "C-2",
+   "D-1",
+   "D-2",
+   "D-3",
+   "D-4",
+   "D-5"
+  ],
+  "high_risk_rules": [
+   "C-1",
+   "C-2",
+   "D-1",
+   "D-2",
+   "D-3",
+   "D-4",
+   "D-5"
+  ],
+  "constraints": {}
+ },
+ "run_id": "run-20261219T124057Z-601e79",
+ "agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root",
+ "outcome": {
+  "run_id": "run-20261219T124057Z-601e79",
+  "state": "failed",
+  "reason": "provider_quota",
+  "detail": "AgentError: api_agent: quota: HTTP 429 Provider returned error (after 2 call(s))",
+  "release": null
+ }
+}

@@ -42,13 +42,23 @@ Guarantees the core keeps whatever the product: a repeated request returns its f
 
 | Name | What it is | Observed |
 |---|---|---|
-| `api` | One bounded API call per stage; providers `openrouter`, `groq`, `gemini` | Local stand-in runs completed stages and one release (`evidence/e2e-api/`) |
+| `api` | One bounded API call per stage; providers `openrouter`, `groq`, `gemini` | Local stand-in runs (`evidence/e2e-api/`) and the Friday Sim Hours runs (`ledger/`) |
 | `antigravity` | Antigravity CLI (experimental) | One local smoke run with memory-held checks (`evidence/e2e/smoke.json`); a later run did not finish analyse |
 | `claude-code` | `claude -p` | No successful call: the CLI was not logged in (`evidence/agent-checks/`) |
 | `claude-desktop` | Bridge to the Claude Desktop app | Parked: needs relay sessions started by hand; a real attempt was refused (`docs/E2E_SMOKE.md`) |
 
-**Models that have answered through this harness** (from committed records, none in a Sim Hours run): `z-ai/glm-5.3:free`, `openai/gpt-oss-120b`,
-`gemini-3.5-flash-lite` (`evidence/e2e-api/`), `gemini-4-hydrogen` variants (`evidence/e2e/smoke.json`). No model or agent is built in.
+**Models used in the submitted Friday run** (from `ledger/` and `conversations/larkspur-order-1.md`):
+
+| Role | Model | Provider |
+|---|---|---|
+| discovery | `gemini-3.5-flash-lite`, falling back to `openai/gpt-oss-120b` | Gemini, Groq |
+| `analyse`, `plan` | `z-ai/glm-5.3` | OpenRouter |
+| `implement` | `qwen/qwen3-coder` | OpenRouter |
+| `implement.escalate` | `qwen/qwen4-max` | OpenRouter |
+| `checks` | `openai/gpt-oss-120b` | Groq |
+
+**Other models that have answered** (local records, not Sim Hours): `z-ai/glm-5.3:free` (`evidence/e2e-api/`, also the first Friday runs),
+`gemini-4-hydrogen` variants (`evidence/e2e/smoke.json`). No model or agent is built in.
 
 **How routing is configured:** `HARNESS_ROUTES`, one JSON entry per role; see "The build pipeline". `describe` currently reports empty `harnesses` and
 `models` lists. Discovery takes its model from `DISCOVERY_MODEL_SOURCE`, not from the routes.
@@ -64,7 +74,7 @@ Guarantees the core keeps whatever the product: a repeated request returns its f
 
 ## Records of a run
 
-Written by the harness, tracked in git, never edited by hand: `ledger/`, `deliveries/`, `conversations/`, `requirements/`, `mold/`, `pipeline/`,
+Written by the harness, tracked in git, never edited by hand (except that local directory and user names are replaced in the Friday copies; see `evidence/friday/`): `ledger/`, `deliveries/`, `conversations/`, `requirements/`, `mold/`, `pipeline/`,
 `RELEASES.md`. Each folder's README says what it holds and which files are historical copies. For a run to be recorded here, leave `EVIDENCE_DIR` and
 `LEDGER_DIR` unset (or point them at this checkout). Commit and push `harness/` before starting: a worker whose code differs from `HEAD` reports no commit.
 
@@ -216,16 +226,14 @@ Discovery also writes `requirements/<order>.json` (the frozen record: every requ
 
 ## Known gaps
 
-- No Sim Hours run has been recorded with this version's pipeline. Against the local stand-in world (`docs/E2E_SMOKE.md`):
-  - with the pipeline off, the relay, MCP, front door, desk, replay and change-order (version schedule) paths ran end to end;
-  - with the pipeline on, every stage ran through to release, app deploy and change-over, but only with **deterministic agent doubles**;
-  - with real models through the `api` agent, one run built and released (`evidence/e2e-api/`), but the released app then failed the client check (a lost response was never retried), and the change order was refused (`bad_checks`).
+- The submitted Friday run on Sim Hours scored 55: the pipeline built, released and changed the product, both times as a learning release, and the live app
+  handled 19 of 280 recorded deliveries (`RESULTS.md`, `CLAIMS.md`). Earlier local runs against the stand-in world are in `docs/E2E_SMOKE.md` and `evidence/`.
 
   The Wednesday run used a hand-written product in this repository, without the pipeline.
 - Relay item shapes and the `endpoint_reply` output format are only partly documented; `harness/relay.py::parse_item` is defensive and records every new shape (`relay.shape`).
 - The step ledger tables in `harness/store.py` (`steps`, `pins`, `approvals`, `ops`) use the factory's own vocabulary (request, target, value); a `value` is an opaque string the product defines.
 - `Tools` only classifies tools by name; a world that renames a tool silently makes it a read until the product's declaration is updated.
-- Discovery now produces a provenance-classed requirements record that feeds the rules (#22), tested only against fakes: no real client or model has run it yet (docs/DISCOVERY_APPROACH.md). Side-by-side versioned deployment with traffic switching (#21) is built for products that declare `app` and tested only with local processes and fakes; not built yet: the sandbox OCI image. The pipeline has run only against fakes: the first live run needs the owner's go-ahead (see the pipeline section), and whether Claude Code works headless from this machine is recorded in `evidence/agent-checks/`.
+- No Sim Hours sandbox run of the container image is recorded in this repository. Whether Claude Code works headless from this machine is recorded in `evidence/agent-checks/`.
 
 ## Credit
 

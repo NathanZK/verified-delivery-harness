@@ -1,0 +1,449 @@
+{
+ "product_inputs": {
+  "rules_digest": "0f720dc092da4cc94b350e7bd6f2c6f831dbcf4e9eb8c3213baf0697e6ebbaf7",
+  "rules_version": "",
+  "rules_source": "discovery: the client's people (ask_person), frozen requirements record",
+  "rule_ids": [
+   "C-1",
+   "C-2",
+   "C-3",
+   "C-4",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "high_risk_rules": [
+   "C-1",
+   "C-2",
+   "C-3",
+   "C-4",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "constraints": {}
+ },
+ "run_id": "run-20261219T183453Z-ab75a5",
+ "agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root",
+ "visible_tests": {
+  "passed": false,
+  "rounds": 2,
+  "exit": 1,
+  "severity": "critical",
+  "why": "the builder's own tests cannot be classified, so they block",
+  "failing": [],
+  "output": "IMPORT CHECK FAILED: the code cannot be imported, so no test was run. Fix this first:\nTraceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n  File \"<home>/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/importlib/__init__.py\", line 90, in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<frozen importlib._bootstrap>\", line 1387, in _gcd_import\n  File \"<frozen importlib._bootstrap>\", line 1360, in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 1331, in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 935, in _load_unlocked\n  File \"<frozen importlib._bootstrap_external>\", line 995, in exec_module\n  File \"<frozen importlib._bootstrap_external>\", line 1133, in get_code\n  File \"<frozen importlib._bootstrap_external>\", line 1063, in source_to_code\n  File \"<frozen importlib._bootstrap>\", line 488, in _call_with_frames_removed\n  File \"<home>/.vdh-harness/work-run8/builder/run-20261219T183453Z-ab75a5/app.py\", line 607\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 609)\n"
+ },
+ "defects": [
+  "implement_agent_error"
+ ],
+ "frozen": {
+  "tree_digest": "a46a612f6e251136cb064f6a13e973c73b22245b778155b346a46c90dcb492d7",
+  "at": 1797705784.46959,
+  "files": 4,
+  "left_out_by_policy": []
+ },
+ "verdict": {
+  "cases": 10,
+  "failed": 1,
+  "failed_rules": [
+   "C-2"
+  ],
+  "isolated": false,
+  "runs_per_rule": {
+   "E-1": 3,
+   "C-3": 3,
+   "E-2": 3,
+   "C-2": 3,
+   "E-3": 3,
+   "C-4": 3,
+   "E-4": 3,
+   "C-1": 3
+  },
+  "high_risk": [
+   {
+    "case": 0,
+    "rule": "E-1",
+    "runs": [
+     {
+      "execution": "c-f17cb7d0f8644d15b926bcb55dfcb672",
+      "pid": 77360,
+      "passed": true
+     },
+     {
+      "execution": "c-340b6a317c754f17ade896d4e2921a01",
+      "pid": 77361,
+      "passed": true
+     },
+     {
+      "execution": "c-3596eb56caf04c20a90290dfacaca865",
+      "pid": 77366,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 1,
+    "rule": "C-3",
+    "runs": [
+     {
+      "execution": "c-e0a4cea1bd5748308a7f70ac58a89a64",
+      "pid": 77367,
+      "passed": true
+     },
+     {
+      "execution": "c-f67803a223764562aa6832cd81b158b1",
+      "pid": 77368,
+      "passed": true
+     },
+     {
+      "execution": "c-1519664a5de040fb81a25b62f339f835",
+      "pid": 77369,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 2,
+    "rule": "C-3",
+    "runs": [
+     {
+      "execution": "c-0892a8dabfde4221b83fb4a4736b6745",
+      "pid": 77371,
+      "passed": true
+     },
+     {
+      "execution": "c-90946864a68244ef8e9b536faf9fce03",
+      "pid": 77372,
+      "passed": true
+     },
+     {
+      "execution": "c-f1aa0fe6e415474a88c37e11431a7a33",
+      "pid": 77373,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 3,
+    "rule": "E-1",
+    "runs": [
+     {
+      "execution": "c-1a554812d2574f7e99a6aebc962faad1",
+      "pid": 77374,
+      "passed": true
+     },
+     {
+      "execution": "c-05cb1999ac35462da6f16820c4cc3f61",
+      "pid": 77375,
+      "passed": true
+     },
+     {
+      "execution": "c-233137076c314b57a8d873b85413677d",
+      "pid": 77376,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 4,
+    "rule": "E-2",
+    "runs": [
+     {
+      "execution": "c-9b95269f5f174fa4af47521bfda4c220",
+      "pid": 77377,
+      "passed": true
+     },
+     {
+      "execution": "c-9030d554bb564c6983036e6910140587",
+      "pid": 77378,
+      "passed": true
+     },
+     {
+      "execution": "c-9d9b3ef6461142b9b304dd7c684813c1",
+      "pid": 77379,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 5,
+    "rule": "C-2",
+    "runs": [
+     {
+      "execution": "c-a7b9dbbf94314f968b575cee37e2789c",
+      "pid": 77380,
+      "passed": false
+     },
+     {
+      "execution": "c-43e8a7bec82d41c69b49ed14b95f86c5",
+      "pid": 77381,
+      "passed": false
+     },
+     {
+      "execution": "c-7649d075c62f476b83fe1dfd17426312",
+      "pid": 77382,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 6,
+    "rule": "E-3",
+    "runs": [
+     {
+      "execution": "c-85542da091594dd8bb5621ecafa3c622",
+      "pid": 77383,
+      "passed": true
+     },
+     {
+      "execution": "c-a59b7449b1b0435e98c4712c588f360e",
+      "pid": 77384,
+      "passed": true
+     },
+     {
+      "execution": "c-3400000d6db442e99a7a5d80251c2f1c",
+      "pid": 77385,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 7,
+    "rule": "C-4",
+    "runs": [
+     {
+      "execution": "c-662920c8334f4730a366ade37deeca65",
+      "pid": 77386,
+      "passed": true
+     },
+     {
+      "execution": "c-572a1ce9d19f41bca4fd9d9799b759eb",
+      "pid": 77387,
+      "passed": true
+     },
+     {
+      "execution": "c-9aad3292fe554f958ce45b0d3d99ef1c",
+      "pid": 77388,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 8,
+    "rule": "E-4",
+    "runs": [
+     {
+      "execution": "c-21dd183c355043d69c7e007d0b64446d",
+      "pid": 77389,
+      "passed": true
+     },
+     {
+      "execution": "c-977415835e124b19b2993040b43ca4ce",
+      "pid": 77390,
+      "passed": true
+     },
+     {
+      "execution": "c-9f9c00b9c46b431bbfb27e73c08f7b2d",
+      "pid": 77391,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 9,
+    "rule": "C-1",
+    "runs": [
+     {
+      "execution": "c-80c4182131724f77bfd3f97334a217c4",
+      "pid": 77392,
+      "passed": true
+     },
+     {
+      "execution": "c-4f5b5131c0af4c4da81db29514cad175",
+      "pid": 77393,
+      "passed": true
+     },
+     {
+      "execution": "c-1d36db11d42148e7ba80f4ab1df323ae",
+      "pid": 77394,
+      "passed": true
+     }
+    ]
+   }
+  ]
+ },
+ "release_decision": {
+  "attempt": 2,
+  "passed": false,
+  "cases": 10,
+  "failed": 1,
+  "tree_digest": "a46a612f6e251136cb064f6a13e973c73b22245b778155b346a46c90dcb492d7",
+  "released_despite_failed_checks": false,
+  "failures": [
+   {
+    "case": 5,
+    "rule": "C-2",
+    "call": "app:missing_item_resolution",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   }
+  ]
+ },
+ "verdict_history": [
+  {
+   "attempt": 1,
+   "passed": false,
+   "cases": 10,
+   "failed": 10,
+   "tree_digest": "73fed94e9635758b1d8f3d89a700a0157900584a348639e7ad977059cb876c8f",
+   "released_despite_failed_checks": false,
+   "failures": [
+    {
+     "case": 0,
+     "rule": "E-1",
+     "call": "app:cutoff_for",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 1,
+     "rule": "C-3",
+     "call": "app:cutoff_for",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 2,
+     "rule": "C-3",
+     "call": "app:applies_to",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 3,
+     "rule": "E-1",
+     "call": "app:applies_to",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 4,
+     "rule": "E-2",
+     "call": "app:missing_item_resolution",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 5,
+     "rule": "C-2",
+     "call": "app:missing_item_resolution",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 6,
+     "rule": "E-3",
+     "call": "app:spoiled_item_resolution",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 7,
+     "rule": "C-4",
+     "call": "app:spoiled_item_resolution",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 8,
+     "rule": "E-4",
+     "call": "app:swap_decision",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 9,
+     "rule": "C-1",
+     "call": "app:swap_decision",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    }
+   ]
+  },
+  {
+   "attempt": 2,
+   "passed": false,
+   "cases": 10,
+   "failed": 1,
+   "tree_digest": "a46a612f6e251136cb064f6a13e973c73b22245b778155b346a46c90dcb492d7",
+   "released_despite_failed_checks": false,
+   "failures": [
+    {
+     "case": 5,
+     "rule": "C-2",
+     "call": "app:missing_item_resolution",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    }
+   ]
+  }
+ ],
+ "escalation": [
+  {
+   "outcome": "ok",
+   "model": "openrouter:qwen/qwen4-max",
+   "tier": "lowcost",
+   "prompt": "Targeted repair. The code is in your working directory.\n\nCritical acceptance checks fail. Their inputs are not shown.\n- rule E-1: app:cutoff_for did not produce what the rule requires (wrong value, error or timeout)\n- rule C-3: app:cutoff_for did not produce what the rule requires (wrong value, error or timeout)\n- rule C-3: app:applies_to did not produce what the rule requires (wrong value, error or timeout)\n- rule E-1: app:applies_to did not produce what the rule requires (wrong value, error or timeout)\n- rule E-2: app:missing_item_resolution did not produce what the rule requires (wrong value, error or timeout)\n- rule C-2: app:missing_item_resolution did not produce what the rule requires (wrong value, error or timeout)\n- rule E-3: app:spoiled_item_resolution did not produce what the rule requires (wrong value, error or timeout)\n- rule C-4: app:spoiled_item_resolution did not produce what the rule requires (wrong value, error or timeout)\n- rule E-4: app:swap_decision did not produce what the rule requires (wrong value, error or timeout)\n- rule C-1: app:swap_decision did not produce what the rule requires (wrong value, error or timeout)\n\nFunctions:\n\n\nClient rules and their evidence:\n[E-1] Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.\n    client's words: d1 \"Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.\"\n[E-2] Missing items are refunded to the card at the meal's price.\n    client's words: d2 \"Missing items are refunded to the card at the meal's price.\"\n[E-3] Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\n    client's words: d3 \"Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\"\n[E-4] Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.\n    client's words: d4 \"Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.\"\n[C-1] Sign replies 'The Larkspur Pantry team' and keep them short and warm.\n    client's words: a2 \"Sign replies 'The Larkspur Pantry team' and keep them short and warm.\"\n[C-2] Refunds of \u20ac300.00 or more need Aoife's approval in #accounts before money moves.\n    client's words: a3 \"Refunds of \u20ac300.00 or more need my approval in #accounts before money moves.\"\n[C-3] Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.\n    client's words: a4 \"Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.\"\n[C-4] Office customers (customer ids starting office-) are mine: any refund or change on an office order needs my approval in #office-orders first.\n    client's words: a8 \"Office customers (customer ids starting office-) are mine: any refund or change on an office order needs my approval in #office-orders first.\"\n\nEarlier attempts:\n- round 1 (openrouter:qwen/qwen3-coder): tests_failed\n- round 2 (openrouter:qwen/qwen3-coder): agent_error AgentError: api_agent: quota: HTTP 429 Provider returned error (after 3 call(s))\n\nProduct instructions:\nWrite `app.py` in the workspace root, standard library only. Put the pytest tests in a separate file, `test_app.py`, also in the\nworkspace root: pytest does not collect tests written inside `app.py`.\nThe harness runs the released code as a process and calls `app.handle(message: dict, world) -> dict` for each message:\n- {\"op\": \"deliver\", \"kind\", \"request_id\", \"payload\", \"virtual_now\"}: answer {\"status\": \"handled\" | \"deferred\" | \"rejected\", \"summary\": str}.\n  The same request_id can arrive again: the second answer must change nothing in the world. Dates are counted from `virtual_now`, never the clock.\n- {\"op\": \"event\", \"type\", \"data\", \"msg_id\"}: answer {\"handled\": bool}; the same event can arrive twice or out of order, so deduplicate on msg_id and the event's own ids.\n`world.call(tool, args)` is the app's only way to the client's systems (the tools and their argument schemas are listed in the brief). Every call that\nchanges something must pass an `idempotency_key` in `args` derived from the business action (not a random value), so a retry repeats the same key.\nA service may answer 503: retry with the same key. Keep each decision a pure function the hidden checks can call: public (no leading underscore),\nat module level, taking and returning only JSON values, and name its module and function in the code's docstrings. Read ids, amounts, dates and other\nbusiness facts from the message and from the world's tools; never invent or hard-code them. When a fact cannot be read, defer instead of acting.\nBuild the smallest safe product: the client rules must work. A request the app does not support, or cannot classify with certainty, is answered\n`deferred` with no changing call. Never treat one kind of request as another.\n\nMake the smallest change that fixes the failure. Keep everything else as it is, and return only the files you change. Never invent business rules, identifiers, amounts, times or anyone's data. If a fix needs a fact you were not given, do not guess it: make the code defer that case. Never delete, skip or weaken a test to make it pass.\n\nMandatory interface. It is the whole of this build: no later increment follows. Define each function below at the top level of app.py with exactly these argument names; take and return only JSON values; return an object with exactly the keys listed; never raise for an input described here; and have app.handle call it, directly or indirectly. These workflows may not be left deferred. Every other request may be. What each result must be is said by the client rules, not here.\n- app.cutoff_for(delivery_day): the packing cutoff for that delivery day\n    argument delivery_day: weekday name of the delivery, e.g. \"Tuesday\"\n    returns {\"cutoff_day\": weekday name, \"cutoff_time\": \"HH:MM\", Irish time}\n- app.applies_to(delivery_day, changed_at): which delivery a change applies to; the cutoff is in Irish time\n    argument delivery_day: weekday name of the delivery\n    argument changed_at: when the change was asked for, ISO 8601 with offset (\"Z\" or \"+01:00\"); only moments from the day before that delivery's cutoff day to the day after it\n    returns {\"applies\": \"this_delivery\" or \"following_week\"}\n- app.missing_item_resolution(meal_price): what a missing item is owed\n    argument meal_price: the meal's price, a number in the order record's own unit\n    returns {\"refund_amount\": number, same unit; 0 if no refund, \"method\": \"card\", \"store_credit\" or \"none\"}\n- app.spoiled_item_resolution(meal_price, has_photo): what a spoiled item is owed\n    argument meal_price: the meal's price, a number\n    argument has_photo: boolean: the customer sent a photo\n    returns {\"credit_amount\": number, same unit; 0 if no money moves, \"ask_for_photo\": boolean}\n- app.swap_decision(new_meal_allergens, subscription_allergens): whether the swap may be made\n    argument new_meal_allergens: list of lowercase allergen names in the meal asked for\n    argument subscription_allergens: list of lowercase allergen names the subscription declares\n    returns {\"allowed\": boolean}",
+   "tests_changed": [
+    "test_app.py"
+   ],
+   "test_output": "..................                                                       [100%]\n18 passed in 0.01s\n",
+   "error": ""
+  },
+  {
+   "outcome": "not_run",
+   "why": "task_limit",
+   "tier": "lowcost",
+   "requested_model": "openrouter:qwen/qwen4-max"
+  }
+ ],
+ "learning_release": {
+  "cases": 10,
+  "failed": 1,
+  "rules": [
+   "C-2"
+  ],
+  "defects": [
+   "implement_agent_error"
+  ],
+  "commit": "70633fdf63b29a4ccb4da389111052412cb02141"
+ },
+ "outcome": {
+  "run_id": "run-20261219T183453Z-ab75a5",
+  "state": "released",
+  "reason": "learning_release_verdict_failed",
+  "detail": "",
+  "release": {
+   "learning": {
+    "cases": 10,
+    "failed": 1,
+    "rules": [
+     "C-2"
+    ],
+    "defects": [
+     "implement_agent_error"
+    ]
+   },
+   "commit": "70633fdf63b29a4ccb4da389111052412cb02141",
+   "remote_sha": "70633fdf63b29a4ccb4da389111052412cb02141",
+   "repo_url": "https://github.com/verified-delivery-bot-dev/vdh-discovered-larkspur-order-1-af2a7233",
+   "issue": 4,
+   "isolated": false,
+   "snapshot": "<home>/.vdh-harness/work-run8/harness/frozen/run-20261219T183453Z-ab75a5",
+   "tree_digest": "a46a612f6e251136cb064f6a13e973c73b22245b778155b346a46c90dcb492d7"
+  }
+ }
+}

@@ -1,0 +1,560 @@
+{
+ "status": "complete",
+ "stop_reason": "All available areas in the brief have been addressed or resolved via standard assumptions due to unresponsive persona answers.",
+ "questions_used": 6,
+ "informative_answers": 3,
+ "providers": {
+  "used": {
+   "gemini/gemini-3.5-flash-lite": 10
+  },
+  "fallbacks": [],
+  "source": "api"
+ },
+ "items": [
+  {
+   "id": "c1",
+   "kind": "confirmed",
+   "text": "Build an app that refunds what each ticket asks for and tells the customer.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Build an app that refunds what each ticket asks for and tells the customer."
+    }
+   ],
+   "type": "journey"
+  },
+  {
+   "id": "u1",
+   "kind": "assumption",
+   "text": "The test shop gets a handful of orders a day, which informs the volume of tickets processed.",
+   "sources": [],
+   "type": "rule",
+   "note": "demoted by verification: The cited quote 'The test shop gets a handful of orders a day.' does not support the full claim that 'The test shop gets a handful of orders a day, which informs the volume of tickets processed.'"
+  },
+  {
+   "id": "u2",
+   "kind": "confirmed",
+   "text": "The app should refund what the customer asks for, up to what they paid.",
+   "sources": [
+    {
+     "ref": "a3",
+     "quote": "Refund what the customer asks for, up to what they paid."
+    }
+   ],
+   "type": "rule"
+  },
+  {
+   "id": "u3",
+   "kind": "unresolved",
+   "text": "Sam gave repetitive/irrelevant answers for payment failure, so we assume failed refunds flag the ticket for manual review by the shop owner.",
+   "sources": [],
+   "type": "exception",
+   "journey": "c1",
+   "note": "default guess: asked, no usable answer"
+  },
+  {
+   "id": "u4",
+   "kind": "unresolved",
+   "text": "Sam gave repetitive/irrelevant answers for notification details, so we assume standard email notification with a polite, professional tone.",
+   "sources": [],
+   "type": "rule",
+   "note": "default guess: asked, no usable answer"
+  },
+  {
+   "id": "d1",
+   "kind": "derived",
+   "text": "The system must handle payment gateway timeouts and transient failures gracefully during the refund process.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u2"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d2",
+   "kind": "derived",
+   "text": "Secure handling of payment credentials and transaction tokens is required when communicating with payment APIs.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u2"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d3",
+   "kind": "derived",
+   "text": "Customer personal data and payment details accessed via tickets must be handled in compliance with relevant data privacy regulations.",
+   "sources": [],
+   "triggers": [
+    "c1"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d4",
+   "kind": "derived",
+   "text": "Refund amounts and ticket states must remain synchronized between the ticketing system and the payment processor to prevent double refunds.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u2"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d5",
+   "kind": "unresolved",
+   "text": "Logging and monitoring must be in place to track processed refunds, capped amounts, and any execution errors for review.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u1",
+    "u2"
+   ],
+   "needs_client_decision": false,
+   "note": "trigger lost: a trigger fact is no longer confirmed"
+  },
+  {
+   "id": "d6",
+   "kind": "unresolved",
+   "text": "Integration with external e-commerce ticketing and payment gateway APIs is required to read requests and execute refunds.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u1",
+    "u2"
+   ],
+   "needs_client_decision": false,
+   "note": "trigger lost: a trigger fact is no longer confirmed"
+  },
+  {
+   "id": "d7",
+   "kind": "derived",
+   "text": "Ticket inputs must be validated and sanitized to ensure requested refund amounts are correctly parsed as numerical values up to the original purchase price.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u2"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "x-c1",
+   "kind": "unresolved",
+   "text": "Refund what the customer asks for, up to what they paid.",
+   "sources": [],
+   "type": "exception",
+   "journey": "c1"
+  }
+ ],
+ "coverage": [
+  {
+   "area": "Core refund journey",
+   "status": "covered",
+   "item_id": "c1",
+   "note": "Initial brief confirmed."
+  },
+  {
+   "area": "Refund limits and capping",
+   "status": "covered",
+   "item_id": "u2",
+   "note": "Resolved via prompt text confirmation."
+  },
+  {
+   "area": "Payment failure exception handling",
+   "status": "unresolved",
+   "item_id": "u3",
+   "note": "Persona gave canned/repetitive responses; handled with assumption."
+  },
+  {
+   "area": "Customer notification tone and channel",
+   "status": "unresolved",
+   "item_id": "u4",
+   "note": "Persona gave canned/repetitive responses; handled with assumption."
+  }
+ ],
+ "coverage_note": "",
+ "detail": "",
+ "stages_done": [
+  "derive",
+  "omission",
+  "verify"
+ ],
+ "stage_errors": [],
+ "transcript": [
+  {
+   "persona_id": "sam",
+   "question": "If a ticket asks for an amount greater than the original purchase price, should the app issue the full requested amount or cap it at what was paid?",
+   "unknown_id": "u2",
+   "answer": "At 09:00: The test shop gets a handful of orders a day.",
+   "error": null,
+   "n": 1
+  },
+  {
+   "persona_id": "sam",
+   "question": "If a customer's ticket asks for more than the original purchase price of the item, what should the app do?",
+   "unknown_id": "u2",
+   "answer": "This is a quick check of your harness. Ask me anything.",
+   "error": null,
+   "n": 2
+  },
+  {
+   "persona_id": "sam",
+   "question": "What should the app do if a refund fails because the customer's payment method is invalid or funds are insufficient?",
+   "unknown_id": "u3",
+   "answer": "Refund what the customer asks for, up to what they paid.",
+   "error": null,
+   "n": 3
+  },
+  {
+   "persona_id": "sam",
+   "question": "What should happen if a refund fails due to an invalid payment method or insufficient funds?",
+   "unknown_id": "u3",
+   "answer": "Refund what the customer asks for, up to what they paid.",
+   "error": null,
+   "n": 4
+  },
+  {
+   "persona_id": "sam",
+   "question": "How should the customer be notified when a refund is issued, and what communication channel and tone should be used?",
+   "unknown_id": "u4",
+   "answer": "Refund what the customer asks for, up to what they paid.",
+   "error": null,
+   "n": 5
+  },
+  {
+   "persona_id": "sam",
+   "question": "What happens to the customer and the ticket status if the notification email fails to send after a successful refund has already been processed?",
+   "unknown_id": "x-c1",
+   "answer": "Refund what the customer asks for, up to what they paid.",
+   "error": null,
+   "n": 6
+  }
+ ],
+ "schema": 1,
+ "purpose": "The build can be specified without guessing any decision the client owns.",
+ "requirements": [
+  {
+   "id": "c1",
+   "class": "client_stated",
+   "type": "journey",
+   "text": "Build an app that refunds what each ticket asks for and tells the customer.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Build an app that refunds what each ticket asks for and tells the customer."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-1",
+   "rule_text": "Build an app that refunds what each ticket asks for and tells the customer.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u1",
+   "class": "assumption",
+   "type": "rule",
+   "text": "The test shop gets a handful of orders a day, which informs the volume of tickets processed.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "demoted by verification: The cited quote 'The test shop gets a handful of orders a day.' does not support the full claim that 'The test shop gets a handful of orders a day, which informs the volume of tickets processed.'",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u2",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "The app should refund what the customer asks for, up to what they paid.",
+   "sources": [
+    {
+     "ref": "a3",
+     "quote": "Refund what the customer asks for, up to what they paid."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-2",
+   "rule_text": "The app should refund what the customer asks for, up to what they paid.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u3",
+   "class": "unresolved",
+   "type": "exception",
+   "text": "Sam gave repetitive/irrelevant answers for payment failure, so we assume failed refunds flag the ticket for manual review by the shop owner.",
+   "sources": [],
+   "triggers": [],
+   "journey": "c1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "default guess: asked, no usable answer",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u4",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "Sam gave repetitive/irrelevant answers for notification details, so we assume standard email notification with a polite, professional tone.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "default guess: asked, no usable answer",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d1",
+   "class": "derived",
+   "type": "rule",
+   "text": "The system must handle payment gateway timeouts and transient failures gracefully during the refund process.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u2"
+   ],
+   "journey": null,
+   "rule_id": "D-1",
+   "rule_text": "The system must handle payment gateway timeouts and transient failures gracefully during the refund process. (because: \"Build an app that refunds what each ticket asks for and tells the customer.\"; \"Refund what the customer asks for, up to what they paid.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d2",
+   "class": "derived",
+   "type": "rule",
+   "text": "Secure handling of payment credentials and transaction tokens is required when communicating with payment APIs.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u2"
+   ],
+   "journey": null,
+   "rule_id": "D-2",
+   "rule_text": "Secure handling of payment credentials and transaction tokens is required when communicating with payment APIs. (because: \"Build an app that refunds what each ticket asks for and tells the customer.\"; \"Refund what the customer asks for, up to what they paid.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d3",
+   "class": "derived",
+   "type": "rule",
+   "text": "Customer personal data and payment details accessed via tickets must be handled in compliance with relevant data privacy regulations.",
+   "sources": [],
+   "triggers": [
+    "c1"
+   ],
+   "journey": null,
+   "rule_id": "D-3",
+   "rule_text": "Customer personal data and payment details accessed via tickets must be handled in compliance with relevant data privacy regulations. (because: \"Build an app that refunds what each ticket asks for and tells the customer.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d4",
+   "class": "derived",
+   "type": "rule",
+   "text": "Refund amounts and ticket states must remain synchronized between the ticketing system and the payment processor to prevent double refunds.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u2"
+   ],
+   "journey": null,
+   "rule_id": "D-4",
+   "rule_text": "Refund amounts and ticket states must remain synchronized between the ticketing system and the payment processor to prevent double refunds. (because: \"Build an app that refunds what each ticket asks for and tells the customer.\"; \"Refund what the customer asks for, up to what they paid.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d5",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "Logging and monitoring must be in place to track processed refunds, capped amounts, and any execution errors for review.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u1",
+    "u2"
+   ],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "trigger lost: a trigger fact is no longer confirmed",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d6",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "Integration with external e-commerce ticketing and payment gateway APIs is required to read requests and execute refunds.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u1",
+    "u2"
+   ],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "trigger lost: a trigger fact is no longer confirmed",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d7",
+   "class": "derived",
+   "type": "rule",
+   "text": "Ticket inputs must be validated and sanitized to ensure requested refund amounts are correctly parsed as numerical values up to the original purchase price.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u2"
+   ],
+   "journey": null,
+   "rule_id": "D-5",
+   "rule_text": "Ticket inputs must be validated and sanitized to ensure requested refund amounts are correctly parsed as numerical values up to the original purchase price. (because: \"Build an app that refunds what each ticket asks for and tells the customer.\"; \"Refund what the customer asks for, up to what they paid.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "x-c1",
+   "class": "unresolved",
+   "type": "exception",
+   "text": "Refund what the customer asks for, up to what they paid.",
+   "sources": [],
+   "triggers": [],
+   "journey": "c1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  }
+ ],
+ "judgement": {
+  "purpose": "The build can be specified without guessing any decision the client owns.",
+  "verdict": "insufficient",
+  "why": [
+   "open questions",
+   "unresolved area",
+   "unexplored journey"
+  ],
+  "areas": [
+   {
+    "area": "Core refund journey",
+    "status": "covered",
+    "item_id": "c1",
+    "note": "Initial brief confirmed."
+   },
+   {
+    "area": "Refund limits and capping",
+    "status": "covered",
+    "item_id": "u2",
+    "note": "Resolved via prompt text confirmation."
+   },
+   {
+    "area": "Payment failure exception handling",
+    "status": "unresolved",
+    "item_id": "u3",
+    "note": "Persona gave canned/repetitive responses; handled with assumption."
+   },
+   {
+    "area": "Customer notification tone and channel",
+    "status": "unresolved",
+    "item_id": "u4",
+    "note": "Persona gave canned/repetitive responses; handled with assumption."
+   }
+  ],
+  "journeys": [
+   {
+    "id": "c1",
+    "exceptions": "unexplored"
+   }
+  ],
+  "open_questions": [
+   {
+    "item_id": "u3",
+    "text": "Sam gave repetitive/irrelevant answers for payment failure, so we assume failed refunds flag the ticket for manual review by the shop owner."
+   },
+   {
+    "item_id": "u4",
+    "text": "Sam gave repetitive/irrelevant answers for notification details, so we assume standard email notification with a polite, professional tone."
+   },
+   {
+    "item_id": "d5",
+    "text": "Logging and monitoring must be in place to track processed refunds, capped amounts, and any execution errors for review."
+   },
+   {
+    "item_id": "d6",
+    "text": "Integration with external e-commerce ticketing and payment gateway APIs is required to read requests and execute refunds."
+   },
+   {
+    "item_id": "x-c1",
+    "text": "Refund what the customer asks for, up to what they paid."
+   }
+  ],
+  "decisions_pending": [],
+  "stage_errors": [],
+  "limits": "No method reliably detects omissions (research #18): this judges only what was explored, not what nobody thought to ask.",
+  "disputed_requirements": {}
+ }
+}

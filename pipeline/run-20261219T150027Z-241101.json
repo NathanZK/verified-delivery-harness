@@ -1,0 +1,29 @@
+{
+ "product_inputs": {
+  "rules_digest": "9baa622bd7dab5cf279115896b2711a3c96e08767a620b62facaec85edd53dde",
+  "rules_version": "",
+  "rules_source": "discovery: the client's people (ask_person), frozen requirements record",
+  "rule_ids": [
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "high_risk_rules": [
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "constraints": {}
+ },
+ "run_id": "run-20261219T150027Z-241101",
+ "agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root",
+ "outcome": {
+  "run_id": "run-20261219T150027Z-241101",
+  "state": "stopped",
+  "reason": "kill_switch",
+  "detail": "",
+  "release": null
+ }
+}

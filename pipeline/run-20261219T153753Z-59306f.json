@@ -1,0 +1,392 @@
+{
+ "product_inputs": {
+  "rules_digest": "c0e6d1eba5e348ccc5428f87db077c4bc164864cb3abe959834d0516e38438b5",
+  "rules_version": "",
+  "rules_source": "discovery: the client's people (ask_person), frozen requirements record",
+  "rule_ids": [
+   "C-1",
+   "C-2",
+   "C-3",
+   "C-4",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "high_risk_rules": [
+   "C-1",
+   "C-2",
+   "C-3",
+   "C-4",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "constraints": {}
+ },
+ "run_id": "run-20261219T153753Z-59306f",
+ "agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root",
+ "frozen": {
+  "tree_digest": "86d77b9fa119b2af562af78fabb6f1222cb2c7dceba0cb7e85e350d8cf6eaf41",
+  "at": 1797694781.109422,
+  "files": 4,
+  "left_out_by_policy": []
+ },
+ "examiner_saw": [],
+ "verdict": {
+  "cases": 8,
+  "failed": 8,
+  "failed_rules": [
+   "C-1",
+   "C-2",
+   "C-3",
+   "C-4",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "isolated": false,
+  "runs_per_rule": {
+   "E-1": 3,
+   "C-1": 3,
+   "C-2": 3,
+   "E-2": 3,
+   "C-3": 3,
+   "E-3": 3,
+   "C-4": 3,
+   "E-4": 3
+  },
+  "high_risk": [
+   {
+    "case": 0,
+    "rule": "E-1",
+    "runs": [
+     {
+      "execution": "c-6157da87358b461fa0d608d66a981d43",
+      "pid": 26819,
+      "passed": false
+     },
+     {
+      "execution": "c-2af898746c8c4e64aa2addb62f633076",
+      "pid": 26820,
+      "passed": false
+     },
+     {
+      "execution": "c-626e7bbfca1a4979ab1b433c1e386e67",
+      "pid": 26821,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 1,
+    "rule": "C-1",
+    "runs": [
+     {
+      "execution": "c-69a12fc0863248dcabfa2de00430f6d2",
+      "pid": 26822,
+      "passed": false
+     },
+     {
+      "execution": "c-13b8ee9fbb4941d08cd1d909da90b249",
+      "pid": 26823,
+      "passed": false
+     },
+     {
+      "execution": "c-99fe7ae9c9414e1497bdf105b7fd8934",
+      "pid": 26824,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 2,
+    "rule": "C-2",
+    "runs": [
+     {
+      "execution": "c-727e0127666d445a9a574a6316338784",
+      "pid": 26825,
+      "passed": false
+     },
+     {
+      "execution": "c-580b49c48d6e47f58730ffdd35f5c4a1",
+      "pid": 26826,
+      "passed": false
+     },
+     {
+      "execution": "c-fe7baff8f45b422ea5931f5922301e75",
+      "pid": 26827,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 3,
+    "rule": "E-2",
+    "runs": [
+     {
+      "execution": "c-4552d6e1208b46f58a81a9e5b8357001",
+      "pid": 26828,
+      "passed": false
+     },
+     {
+      "execution": "c-f2adc8f310354a1d92b7dcb2da71e2b4",
+      "pid": 26829,
+      "passed": false
+     },
+     {
+      "execution": "c-132b02c0316a401c8745c7f51a5fdc29",
+      "pid": 26830,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 4,
+    "rule": "C-3",
+    "runs": [
+     {
+      "execution": "c-a95eb460152945a3bebd91984ec26d83",
+      "pid": 26831,
+      "passed": false
+     },
+     {
+      "execution": "c-ee252f07561242e19f660af2cf758a24",
+      "pid": 26832,
+      "passed": false
+     },
+     {
+      "execution": "c-6f695ec8432545609888b264fbbb6330",
+      "pid": 26833,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 5,
+    "rule": "E-3",
+    "runs": [
+     {
+      "execution": "c-5983de01c4c643e89a3cbcd0afc898bb",
+      "pid": 26834,
+      "passed": false
+     },
+     {
+      "execution": "c-7322f69ae2d24b2e87c5321f82b4951f",
+      "pid": 26835,
+      "passed": false
+     },
+     {
+      "execution": "c-0cb8d4b33632410c9d662945304c8860",
+      "pid": 26836,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 6,
+    "rule": "C-4",
+    "runs": [
+     {
+      "execution": "c-4ed53c4de0264dff833b3bd221edbb66",
+      "pid": 26837,
+      "passed": false
+     },
+     {
+      "execution": "c-0fcc80497bee4481a1b47c88df2a2b02",
+      "pid": 26838,
+      "passed": false
+     },
+     {
+      "execution": "c-9785073cc5e346f4918e0d102f01faf7",
+      "pid": 26839,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 7,
+    "rule": "E-4",
+    "runs": [
+     {
+      "execution": "c-83c48a3ecc084043bc119b9bc5e1a524",
+      "pid": 26840,
+      "passed": false
+     },
+     {
+      "execution": "c-6a43061aa54c486ab5d0556b5eceed43",
+      "pid": 26841,
+      "passed": false
+     },
+     {
+      "execution": "c-5a6a74019156498ca6743e116e077859",
+      "pid": 26842,
+      "passed": false
+     }
+    ]
+   }
+  ]
+ },
+ "release_decision": {
+  "attempt": 1,
+  "passed": false,
+  "cases": 8,
+  "failed": 8,
+  "tree_digest": "86d77b9fa119b2af562af78fabb6f1222cb2c7dceba0cb7e85e350d8cf6eaf41",
+  "released_despite_failed_checks": false,
+  "failures": [
+   {
+    "case": 0,
+    "rule": "E-1",
+    "call": "delivery:cutoff_for_day",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 1,
+    "rule": "C-1",
+    "call": "delivery:cutoff_for_day",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 2,
+    "rule": "C-2",
+    "call": "delivery:is_after_cutoff",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 3,
+    "rule": "E-2",
+    "call": "refunds:refund_missing",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 4,
+    "rule": "C-3",
+    "call": "refunds:refund_missing",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 5,
+    "rule": "E-3",
+    "call": "spoilage:process_spoiled",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 6,
+    "rule": "C-4",
+    "call": "spoilage:process_spoiled",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 7,
+    "rule": "E-4",
+    "call": "swap:validate_swap",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   }
+  ]
+ },
+ "verdict_history": [
+  {
+   "attempt": 1,
+   "passed": false,
+   "cases": 8,
+   "failed": 8,
+   "tree_digest": "86d77b9fa119b2af562af78fabb6f1222cb2c7dceba0cb7e85e350d8cf6eaf41",
+   "released_despite_failed_checks": false,
+   "failures": [
+    {
+     "case": 0,
+     "rule": "E-1",
+     "call": "delivery:cutoff_for_day",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 1,
+     "rule": "C-1",
+     "call": "delivery:cutoff_for_day",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 2,
+     "rule": "C-2",
+     "call": "delivery:is_after_cutoff",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 3,
+     "rule": "E-2",
+     "call": "refunds:refund_missing",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 4,
+     "rule": "C-3",
+     "call": "refunds:refund_missing",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 5,
+     "rule": "E-3",
+     "call": "spoilage:process_spoiled",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 6,
+     "rule": "C-4",
+     "call": "spoilage:process_spoiled",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 7,
+     "rule": "E-4",
+     "call": "swap:validate_swap",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    }
+   ]
+  }
+ ],
+ "escalation": [
+  {
+   "outcome": "tests_failed",
+   "model": "openrouter:qwen/qwen4-max",
+   "tier": "lowcost",
+   "prompt": "Targeted repair. The code is in your working directory.\n\nCritical acceptance checks fail. Their inputs are not shown.\n- rule E-1: delivery:cutoff_for_day did not produce what the rule requires (wrong value, error or timeout)\n- rule C-1: delivery:cutoff_for_day did not produce what the rule requires (wrong value, error or timeout)\n- rule C-2: delivery:is_after_cutoff did not produce what the rule requires (wrong value, error or timeout)\n- rule E-2: refunds:refund_missing did not produce what the rule requires (wrong value, error or timeout)\n- rule C-3: refunds:refund_missing did not produce what the rule requires (wrong value, error or timeout)\n- rule E-3: spoilage:process_spoiled did not produce what the rule requires (wrong value, error or timeout)\n- rule C-4: spoilage:process_spoiled did not produce what the rule requires (wrong value, error or timeout)\n- rule E-4: swap:validate_swap did not produce what the rule requires (wrong value, error or timeout)\n\nFunctions:\n\n\nClient rules and their evidence:\n[E-1] Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.\n    client's words: d1 \"Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.\"\n[E-2] Missing items are refunded to the card at the meal's price.\n    client's words: d2 \"Missing items are refunded to the card at the meal's price.\"\n[E-3] Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\n    client's words: d3 \"Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\"\n[E-4] Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.\n    client's words: d4 \"Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.\"\n[C-1] Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.\n    client's words: a2 \"Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.\"\n[C-2] An action at exactly 18:00 counts as after the cutoff, applying the change to the following week.\n    client's words: a2 \"Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.\"\n[C-3] Missing items are refunded to the card at the meal's price.\n    client's words: a3 \"Missing items are refunded to the card at the meal's price.\"\n[C-4] Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\n    client's words: a3 \"Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\"\n\nEarlier attempts:\n- round 1 (openrouter:qwen/qwen3-coder): ok\n\nProduct instructions:\nWrite `app.py` in the workspace root, standard library only. Put the pytest tests in a separate file, `test_app.py`, also in the\nworkspace root: pytest does not collect tests written inside `app.py`.\nThe harness runs the released code as a process and calls `app.handle(message: dict, world) -> dict` for each message:\n- {\"op\": \"deliver\", \"kind\", \"request_id\", \"payload\", \"virtual_now\"}: answer {\"status\": \"handled\" | \"deferred\" | \"rejected\", \"summary\": str}.\n  The same request_id can arrive again: the second answer must change nothing in the world. Dates are counted from `virtual_now`, never the clock.\n- {\"op\": \"event\", \"type\", \"data\", \"msg_id\"}: answer {\"handled\": bool}; the same event can arrive twice or out of order, so deduplicate on msg_id and the event's own ids.\n`world.call(tool, args)` is the app's only way to the client's systems (the tools and their argument schemas are listed in the brief). Every call that\nchanges something must pass an `idempotency_key` in `args` derived from the business action (not a random value), so a retry repeats the same key.\nA service may answer 503: retry with the same key. Keep each decision a pure function the hidden checks can call: public (no leading underscore),\nat module level, taking and returning only JSON values, and name its module and function in the code's docstrings. Read ids, amounts, dates and other\nbusiness facts from the message and from the world's tools; never invent or hard-code them. When a fact cannot be read, defer instead of acting.\nBuild the smallest safe product: the client rules must work. A request the app does not support, or cannot classify with certainty, is answered\n`deferred` with no changing call. Never treat one kind of request as another.\n\nMake the smallest change that fixes the failure. Keep everything else as it is, and return only the files you change. Never invent business rules, identifiers, amounts, times or anyone's data. If a fix needs a fact you were not given, do not guess it: make the code defer that case. Never delete, skip or weaken a test to make it pass.",
+   "tests_changed": [
+    "test_app.py"
+   ],
+   "test_output": "r_cutoff_boundary[2026-03-08T18:00:00Z-True] ___________\n\nnow = '2026-03-08T18:00:00Z', expected = True\n\n    @pytest.mark.parametrize(\"now,expected\", [\n        (\"2026-03-08T17:59:59Z\", False),\n        (\"2026-03-08T18:00:00Z\", True),\n        (\"2026-03-08T18:00:01Z\", True),\n    ])\n    def test_is_after_cutoff_boundary(now, expected):\n        result = is_after_cutoff(now, \"Tuesday\")\n>       assert result[\"after_cutoff\"] is expected\nE       assert None is True\n\ntest_app.py:113: AssertionError\n___________ test_is_after_cutoff_boundary[2026-03-08T18:00:01Z-True] ___________\n\nnow = '2026-03-08T18:00:01Z', expected = True\n\n    @pytest.mark.parametrize(\"now,expected\", [\n        (\"2026-03-08T17:59:59Z\", False),\n        (\"2026-03-08T18:00:00Z\", True),\n        (\"2026-03-08T18:00:01Z\", True),\n    ])\n    def test_is_after_cutoff_boundary(now, expected):\n        result = is_after_cutoff(now, \"Tuesday\")\n>       assert result[\"after_cutoff\"] is expected\nE       assert None is True\n\ntest_app.py:113: AssertionError\n_______________________ test_is_after_cutoff_summer_time _______________________\n\n    def test_is_after_cutoff_summer_time():\n        # 2026-07-05 is a Sunday; Irish time is UTC+1, so 17:00Z is 18:00 Irish.\n>       assert is_after_cutoff(\"2026-07-05T17:00:00Z\", \"Tuesday\")[\"after_cutoff\"] is True\nE       assert None is True\n\ntest_app.py:125: AssertionError\n_________________ test_is_after_cutoff_days_around_the_cutoff __________________\n\n    def test_is_after_cutoff_days_around_the_cutoff():\n        # Monday is past Sunday's cutoff for the Tuesday box.\n>       assert is_after_cutoff(\"2026-03-09T09:00:00Z\", \"Tuesday\")[\"after_cutoff\"] is True\nE       assert None is True\n\ntest_app.py:131: AssertionError\n_______________________ test_is_after_cutoff_other_days ________________________\n\n    def test_is_after_cutoff_other_days():\n>       assert is_after_cutoff(\"2026-03-10T18:00:00Z\", \"Thursday\")[\"after_cutoff\"] is True\nE       assert None is True\n\ntest_app.py:137: AssertionError\n_____________________ test_validate_swap_allows_safe_meal ______________________\n\n    def test_validate_swap_allows_safe_meal():\n        result = validate_swap({\"declared_allergens\": [\"milk\"]},\n                               {\"allergens\": [\"soy\"]})\n>       assert result[\"allowed\"] is True\nE       assert False is True\n\ntest_app.py:219: AssertionError\n=========================== short test summary info ============================\nFAILED test_app.py::test_is_after_cutoff_boundary[2026-03-08T17:59:59Z-False]\nFAILED test_app.py::test_is_after_cutoff_boundary[2026-03-08T18:00:00Z-True]\nFAILED test_app.py::test_is_after_cutoff_boundary[2026-03-08T18:00:01Z-True]\nFAILED test_app.py::test_is_after_cutoff_summer_time - assert None is True\nFAILED test_app.py::test_is_after_cutoff_days_around_the_cutoff - assert None...\nFAILED test_app.py::test_is_after_cutoff_other_days - assert None is True\nFAILED test_app.py::test_validate_swap_allows_safe_meal - assert False is True\n7 failed, 21 passed in 0.04s\n",
+   "error": ""
+  },
+  {
+   "outcome": "not_run",
+   "why": "task_limit",
+   "tier": "lowcost",
+   "requested_model": "openrouter:qwen/qwen4-max"
+  }
+ ],
+ "outcome": {
+  "run_id": "run-20261219T153753Z-59306f",
+  "state": "failed",
+  "reason": "verdict_failed",
+  "detail": "8 of 8 hidden check(s) failed",
+  "release": null
+ }
+}

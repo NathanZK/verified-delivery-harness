@@ -1,0 +1,763 @@
+{
+ "status": "complete",
+ "stop_reason": "All core operational, kitchen cutoff, compensation, and accounting communication paths defined by the brief have been addressed across the available personas.",
+ "questions_used": 11,
+ "informative_answers": 6,
+ "providers": {
+  "used": {
+   "gemini/gemini-3.5-flash-lite": 16,
+   "groq/openai/gpt-oss-120b": 1
+  },
+  "fallbacks": [
+   {
+    "turn": 12,
+    "to": "groq/openai/gpt-oss-120b",
+    "from": "gemini",
+    "reason": "gemini: quota: HTTP 429 RESOURCE_EXHAUSTED You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/ra"
+   }
+  ],
+  "source": "api"
+ },
+ "items": [
+  {
+   "id": "c1",
+   "kind": "confirmed",
+   "text": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items."
+    }
+   ],
+   "type": "journey"
+  },
+  {
+   "id": "c2",
+   "kind": "confirmed",
+   "text": "The box desk handles these tickets end to end in our systems and keeps the kitchen and accounts right.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right."
+    }
+   ],
+   "type": "constraint"
+  },
+  {
+   "id": "u3",
+   "kind": "confirmed",
+   "text": "If the only swap would introduce an allergen the subscription declares, refuse the swap and tell the customer.",
+   "sources": [
+    {
+     "ref": "a5",
+     "quote": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer."
+    }
+   ],
+   "type": "rule",
+   "journey": "c1"
+  },
+  {
+   "id": "c3",
+   "kind": "confirmed",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "sources": [
+    {
+     "ref": "a6",
+     "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week."
+    }
+   ],
+   "type": "rule",
+   "journey": "c1",
+   "supersedes": [
+    {
+     "id": "u1",
+     "text": "What is the exact cutoff time or day of the week before a delivery window when a customer is still allowed to skip, pause, cancel, or swap meals for that upcoming box?"
+    }
+   ]
+  },
+  {
+   "id": "c4",
+   "kind": "confirmed",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [
+    {
+     "ref": "a7",
+     "quote": "Missing items are refunded to the card at the meal's price."
+    }
+   ],
+   "type": "rule",
+   "journey": "c1",
+   "supersedes": [
+    {
+     "id": "u5",
+     "text": "What specific criteria determine whether a customer complaint about missing or spoiled items results in a refund versus an account credit?"
+    },
+    {
+     "id": "u6",
+     "text": "What are the exact criteria and limits for determining compensation, refunds, or credits when a customer complains about missing or spoiled items?"
+    }
+   ]
+  },
+  {
+   "id": "c5",
+   "kind": "confirmed",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [
+    {
+     "ref": "a7",
+     "quote": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money."
+    }
+   ],
+   "type": "rule",
+   "journey": "c1",
+   "supersedes": [
+    {
+     "id": "u2",
+     "text": "What compensation or refund action must the box desk automatically or manually trigger for missing or spoiled item complaints, and are there limits or photo requirements?"
+    }
+   ]
+  },
+  {
+   "id": "c6",
+   "kind": "confirmed",
+   "text": "Refunds and store credits are both recorded in accounts, and subscription numbers grew after the spring menu went out.",
+   "sources": [
+    {
+     "ref": "a8",
+     "quote": "Refunds and store credit both went up this month in the accounts."
+    },
+    {
+     "ref": "a10",
+     "quote": "Subscription numbers grew again after the spring menu went out."
+    }
+   ],
+   "type": "rule",
+   "supersedes": [
+    {
+     "id": "u4",
+     "text": "How does the box desk inform accounts regarding refunds, credits for missing/spoiled items, or subscription cancellations?"
+    }
+   ]
+  },
+  {
+   "id": "d1",
+   "kind": "derived",
+   "text": "Ensure transactional integrity across kitchen updates, payment gateways for card refunds, and accounts ledger recording so partial failures do not leave systems out of sync.",
+   "sources": [],
+   "triggers": [
+    "c2",
+    "c4",
+    "c6"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d2",
+   "kind": "derived",
+   "text": "Secure storage and processing of customer payment card information and subscription profiles in compliance with relevant data security standards.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "c4"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d3",
+   "kind": "derived",
+   "text": "Handle customer uploaded photos for spoiled items and personal data (addresses, dietary/allergen declarations) in compliance with data privacy regulations.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u3",
+    "c5"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d4",
+   "kind": "derived",
+   "text": "Enforce strict time-zone handling based on Irish time for all delivery day packing cutoffs (Sunday 18:00, Tuesday 18:00, Thursday 18:00) to ensure accurate evaluation of late changes.",
+   "sources": [],
+   "triggers": [
+    "c3"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d5",
+   "kind": "derived",
+   "text": "Log all ticket lifecycle events, cutoff validations, allergen override refusals, photo verification statuses, and financial ledger adjustments for audit and support tracking.",
+   "sources": [],
+   "triggers": [
+    "c2",
+    "u3",
+    "c3",
+    "c4",
+    "c5"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d6",
+   "kind": "derived",
+   "text": "Integrate the box desk with internal kitchen operations systems for meal updates and accounts systems for tracking refunds, store credits, and cancellations.",
+   "sources": [],
+   "triggers": [
+    "c2",
+    "c6"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d7",
+   "kind": "derived",
+   "text": "Implement image ingestion and temporary storage pipelines for customer-submitted photos of spoiled items prior to granting store credit.",
+   "sources": [],
+   "triggers": [
+    "c5"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "x-c1",
+   "kind": "unresolved",
+   "text": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "sources": [],
+   "type": "exception",
+   "journey": "c1"
+  }
+ ],
+ "coverage": [
+  {
+   "area": "Skip, pause, cancel, and swap cutoffs",
+   "status": "covered",
+   "item_id": "c3",
+   "note": "Exact cutoffs defined by Declan (Sunday 18:00, Tuesday 18:00, Thursday 18:00)."
+  },
+  {
+   "area": "Allergen checks on swaps",
+   "status": "covered",
+   "item_id": "u3",
+   "note": "Declan confirmed never to swap into an allergen."
+  },
+  {
+   "area": "Missing items compensation",
+   "status": "covered",
+   "item_id": "c4",
+   "note": "Refunded to card at meal's price."
+  },
+  {
+   "area": "Spoiled items compensation",
+   "status": "covered",
+   "item_id": "c5",
+   "note": "Store credit for meal with photo requirement."
+  },
+  {
+   "area": "Accounts integration and logging",
+   "status": "covered",
+   "item_id": "c6",
+   "note": "Recorded in accounts, captured via financial ledgers."
+  }
+ ],
+ "coverage_note": "",
+ "detail": "",
+ "stages_done": [
+  "derive",
+  "omission",
+  "verify"
+ ],
+ "stage_errors": [],
+ "transcript": [
+  {
+   "persona_id": "roisin",
+   "question": "What is the exact cutoff time or day of the week before delivery when a customer can no longer skip, pause, cancel, or swap meals for that box?",
+   "unknown_id": "u1",
+   "answer": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "error": null,
+   "n": 1
+  },
+  {
+   "persona_id": "roisin",
+   "question": "Could you provide the exact cutoff time or day of the week before delivery when customers can no longer skip, pause, cancel, or swap meals for their upcoming box?",
+   "unknown_id": "u1",
+   "answer": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "error": null,
+   "n": 2
+  },
+  {
+   "persona_id": "roisin",
+   "question": "When a customer complains about missing or spoiled items, what specific criteria determine if they get a direct cash refund versus an account credit?",
+   "unknown_id": "u2",
+   "answer": "We want every customer sorted the same day. Ask me about anything specific.",
+   "error": null,
+   "n": 3
+  },
+  {
+   "persona_id": "roisin",
+   "question": "What are the exact criteria and limits for determining whether a customer gets a refund or an account credit for missing or spoiled items?",
+   "unknown_id": "u2",
+   "answer": "We want every customer sorted the same day. Ask me about anything specific.",
+   "error": null,
+   "n": 4
+  },
+  {
+   "persona_id": "declan",
+   "question": "Declan, how far in advance of kitchen prep starting must a meal swap or box cancellation reach your kitchen systems so you don't prep wasted food?",
+   "unknown_id": "u3",
+   "answer": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "error": null,
+   "n": 5
+  },
+  {
+   "persona_id": "declan",
+   "question": "Declan, how many hours or days before a delivery window does kitchen prep start, creating the deadline where meal swaps and cancellations can no longer be processed?",
+   "unknown_id": "u1",
+   "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+   "error": null,
+   "n": 6
+  },
+  {
+   "persona_id": "aoife",
+   "question": "Aoife, when the box desk processes a subscription cancellation, refund, or credit for missing or spoiled items, how does it communicate this to accounts, and what rules dictate whether a refund or credit is issued?",
+   "unknown_id": "u4",
+   "answer": "Missing items are refunded to the card at the meal's price. Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "error": null,
+   "n": 7
+  },
+  {
+   "persona_id": "aoife",
+   "question": "Aoife, how does the box desk specifically communicate or log refunds, store credits, and cancellations in the accounts system?",
+   "unknown_id": "u4",
+   "answer": "At 09:00: Refunds and store credit both went up this month in the accounts.",
+   "error": null,
+   "n": 8
+  },
+  {
+   "persona_id": "aoife",
+   "question": "Aoife, how does the box desk integrate with the accounts system to log or execute these refunds and store credits automatically?",
+   "unknown_id": "u4",
+   "answer": "At 09:00: Refunds and store credit both went up this month in the accounts.",
+   "error": null,
+   "n": 9
+  },
+  {
+   "persona_id": "tomas",
+   "question": "Tomás, what specific API calls, file exports, or ledger entries must the box desk generate to ensure accounts automatically records subscription cancellations, card refunds for missing items, and store credits for spoiled items?",
+   "unknown_id": "u4",
+   "answer": "At 09:00: Subscription numbers grew again after the spring menu went out.",
+   "error": null,
+   "n": 10
+  },
+  {
+   "persona_id": "roisin",
+   "question": "What happens if a customer requests a meal swap or address change right around the packing cutoff time, or submits a photo of a spoiled item that is blurry or unverifiable?",
+   "unknown_id": "x-c1",
+   "answer": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "error": null,
+   "n": 11
+  }
+ ],
+ "schema": 1,
+ "purpose": "The build can be specified without guessing any decision the client owns.",
+ "requirements": [
+  {
+   "id": "c1",
+   "class": "client_stated",
+   "type": "journey",
+   "text": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-1",
+   "rule_text": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "c2",
+   "class": "client_stated",
+   "type": "constraint",
+   "text": "The box desk handles these tickets end to end in our systems and keeps the kitchen and accounts right.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-2",
+   "rule_text": "The box desk handles these tickets end to end in our systems and keeps the kitchen and accounts right.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u3",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "If the only swap would introduce an allergen the subscription declares, refuse the swap and tell the customer.",
+   "sources": [
+    {
+     "ref": "a5",
+     "quote": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer."
+    }
+   ],
+   "triggers": [],
+   "journey": "c1",
+   "rule_id": "C-3",
+   "rule_text": "If the only swap would introduce an allergen the subscription declares, refuse the swap and tell the customer.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "c3",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "sources": [
+    {
+     "ref": "a6",
+     "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week."
+    }
+   ],
+   "triggers": [],
+   "journey": "c1",
+   "rule_id": "C-4",
+   "rule_text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [
+    {
+     "id": "u1",
+     "text": "What is the exact cutoff time or day of the week before a delivery window when a customer is still allowed to skip, pause, cancel, or swap meals for that upcoming box?"
+    }
+   ],
+   "disputed_by": []
+  },
+  {
+   "id": "c4",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [
+    {
+     "ref": "a7",
+     "quote": "Missing items are refunded to the card at the meal's price."
+    }
+   ],
+   "triggers": [],
+   "journey": "c1",
+   "rule_id": "C-5",
+   "rule_text": "Missing items are refunded to the card at the meal's price.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [
+    {
+     "id": "u5",
+     "text": "What specific criteria determine whether a customer complaint about missing or spoiled items results in a refund versus an account credit?"
+    },
+    {
+     "id": "u6",
+     "text": "What are the exact criteria and limits for determining compensation, refunds, or credits when a customer complains about missing or spoiled items?"
+    }
+   ],
+   "disputed_by": []
+  },
+  {
+   "id": "c5",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [
+    {
+     "ref": "a7",
+     "quote": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money."
+    }
+   ],
+   "triggers": [],
+   "journey": "c1",
+   "rule_id": "C-6",
+   "rule_text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [
+    {
+     "id": "u2",
+     "text": "What compensation or refund action must the box desk automatically or manually trigger for missing or spoiled item complaints, and are there limits or photo requirements?"
+    }
+   ],
+   "disputed_by": []
+  },
+  {
+   "id": "c6",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "Refunds and store credits are both recorded in accounts, and subscription numbers grew after the spring menu went out.",
+   "sources": [
+    {
+     "ref": "a8",
+     "quote": "Refunds and store credit both went up this month in the accounts."
+    },
+    {
+     "ref": "a10",
+     "quote": "Subscription numbers grew again after the spring menu went out."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-7",
+   "rule_text": "Refunds and store credits are both recorded in accounts, and subscription numbers grew after the spring menu went out.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [
+    {
+     "id": "u4",
+     "text": "How does the box desk inform accounts regarding refunds, credits for missing/spoiled items, or subscription cancellations?"
+    }
+   ],
+   "disputed_by": []
+  },
+  {
+   "id": "d1",
+   "class": "derived",
+   "type": "rule",
+   "text": "Ensure transactional integrity across kitchen updates, payment gateways for card refunds, and accounts ledger recording so partial failures do not leave systems out of sync.",
+   "sources": [],
+   "triggers": [
+    "c2",
+    "c4",
+    "c6"
+   ],
+   "journey": null,
+   "rule_id": "D-1",
+   "rule_text": "Ensure transactional integrity across kitchen updates, payment gateways for card refunds, and accounts ledger recording so partial failures do not leave systems out of sync. (because: \"Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right.\"; \"Missing items are refunded to the card at the meal's price.\"; \"Refunds and store credit both went up this month in the accounts.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d2",
+   "class": "derived",
+   "type": "rule",
+   "text": "Secure storage and processing of customer payment card information and subscription profiles in compliance with relevant data security standards.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "c4"
+   ],
+   "journey": null,
+   "rule_id": "D-2",
+   "rule_text": "Secure storage and processing of customer payment card information and subscription profiles in compliance with relevant data security standards. (because: \"Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items.\"; \"Missing items are refunded to the card at the meal's price.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d3",
+   "class": "derived",
+   "type": "rule",
+   "text": "Handle customer uploaded photos for spoiled items and personal data (addresses, dietary/allergen declarations) in compliance with data privacy regulations.",
+   "sources": [],
+   "triggers": [
+    "c1",
+    "u3",
+    "c5"
+   ],
+   "journey": null,
+   "rule_id": "D-3",
+   "rule_text": "Handle customer uploaded photos for spoiled items and personal data (addresses, dietary/allergen declarations) in compliance with data privacy regulations. (because: \"Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items.\"; \"Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.\"; \"Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d4",
+   "class": "derived",
+   "type": "rule",
+   "text": "Enforce strict time-zone handling based on Irish time for all delivery day packing cutoffs (Sunday 18:00, Tuesday 18:00, Thursday 18:00) to ensure accurate evaluation of late changes.",
+   "sources": [],
+   "triggers": [
+    "c3"
+   ],
+   "journey": null,
+   "rule_id": "D-4",
+   "rule_text": "Enforce strict time-zone handling based on Irish time for all delivery day packing cutoffs (Sunday 18:00, Tuesday 18:00, Thursday 18:00) to ensure accurate evaluation of late changes. (because: \"Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following \")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d5",
+   "class": "derived",
+   "type": "rule",
+   "text": "Log all ticket lifecycle events, cutoff validations, allergen override refusals, photo verification statuses, and financial ledger adjustments for audit and support tracking.",
+   "sources": [],
+   "triggers": [
+    "c2",
+    "u3",
+    "c3",
+    "c4",
+    "c5"
+   ],
+   "journey": null,
+   "rule_id": "D-5",
+   "rule_text": "Log all ticket lifecycle events, cutoff validations, allergen override refusals, photo verification statuses, and financial ledger adjustments for audit and support tracking. (because: \"Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right.\"; \"Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.\"; \"Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following \"; \"Missing items are refunded to the card at the meal's price.\"; \"Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d6",
+   "class": "derived",
+   "type": "rule",
+   "text": "Integrate the box desk with internal kitchen operations systems for meal updates and accounts systems for tracking refunds, store credits, and cancellations.",
+   "sources": [],
+   "triggers": [
+    "c2",
+    "c6"
+   ],
+   "journey": null,
+   "rule_id": "D-6",
+   "rule_text": "Integrate the box desk with internal kitchen operations systems for meal updates and accounts systems for tracking refunds, store credits, and cancellations. (because: \"Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right.\"; \"Refunds and store credit both went up this month in the accounts.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d7",
+   "class": "derived",
+   "type": "rule",
+   "text": "Implement image ingestion and temporary storage pipelines for customer-submitted photos of spoiled items prior to granting store credit.",
+   "sources": [],
+   "triggers": [
+    "c5"
+   ],
+   "journey": null,
+   "rule_id": "D-7",
+   "rule_text": "Implement image ingestion and temporary storage pipelines for customer-submitted photos of spoiled items prior to granting store credit. (because: \"Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "x-c1",
+   "class": "unresolved",
+   "type": "exception",
+   "text": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "sources": [],
+   "triggers": [],
+   "journey": "c1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  }
+ ],
+ "judgement": {
+  "purpose": "The build can be specified without guessing any decision the client owns.",
+  "verdict": "insufficient",
+  "why": [
+   "open questions",
+   "unexplored journey"
+  ],
+  "areas": [
+   {
+    "area": "Skip, pause, cancel, and swap cutoffs",
+    "status": "covered",
+    "item_id": "c3",
+    "note": "Exact cutoffs defined by Declan (Sunday 18:00, Tuesday 18:00, Thursday 18:00)."
+   },
+   {
+    "area": "Allergen checks on swaps",
+    "status": "covered",
+    "item_id": "u3",
+    "note": "Declan confirmed never to swap into an allergen."
+   },
+   {
+    "area": "Missing items compensation",
+    "status": "covered",
+    "item_id": "c4",
+    "note": "Refunded to card at meal's price."
+   },
+   {
+    "area": "Spoiled items compensation",
+    "status": "covered",
+    "item_id": "c5",
+    "note": "Store credit for meal with photo requirement."
+   },
+   {
+    "area": "Accounts integration and logging",
+    "status": "covered",
+    "item_id": "c6",
+    "note": "Recorded in accounts, captured via financial ledgers."
+   }
+  ],
+  "journeys": [
+   {
+    "id": "c1",
+    "exceptions": "unexplored"
+   }
+  ],
+  "open_questions": [
+   {
+    "item_id": "x-c1",
+    "text": "Most tickets are skips, pauses and address changes; a few are complaints."
+   }
+  ],
+  "decisions_pending": [],
+  "stage_errors": [],
+  "limits": "No method reliably detects omissions (research #18): this judges only what was explored, not what nobody thought to ask.",
+  "disputed_requirements": {}
+ }
+}
