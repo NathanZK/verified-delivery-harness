@@ -661,6 +661,8 @@ class Core:
             if not personas:
                 return done({**empty, "status": "skipped", "stop_reason": "the world listed no people to ask"})
             brief = "\n\n".join(x for x in (((self.s.get_order(order_id) or {}).get("payload") or {}).get("request_text"), view.get("brief")) if isinstance(x, str) and x)
+            told = (view.get("scenario") or {}).get("instruction_md")      # how the app will be run; platform text, so never quotable
+            context = told[:4000] if isinstance(told, str) else ""
 
             def ask(persona_id, question):
                 pair = self.world(run_id)
@@ -677,7 +679,7 @@ class Core:
                                  state=state, save=lambda st: self.s.kv_set(key, st),
                                  check=lambda: self._own(order_id, run_id), passthrough=(Superseded,), sleep=self.discovery_sleep, omission=True,
                                  model_retries=2 if hasattr(m, "fallback") else 4,          # with a fallback each attempt already tried two providers
-                                 usage=usage, reference=self.reference, earlier=self._earlier())
+                                 usage=usage, reference=self.reference, earlier=self._earlier(), context=context)
             res = disc(model, saved).run() if model is not None else \
                 {**empty, "status": "skipped", "stop_reason": f"no model configured ({need})"}
             if plan_fn is not None and (res["status"] != "complete" or not res.get("informative_answers")):   # models failed or learned nothing

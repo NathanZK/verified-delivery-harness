@@ -98,7 +98,7 @@ def test_an_interview_of_canned_answers_is_partial_not_complete():
              {"updates": [], "next": ask("sam", "How is the customer told?", "u1")},
              {"updates": [], "next": stop("all avenues exhausted")}]
     res, _ = run(steps, answer="This is a quick check of your harness. Ask me anything.")
-    assert res["status"] == "partial" and res["informative_answers"] == 0 and res["questions_used"] == 3
+    assert res["status"] == "partial" and res["informative_answers"] == 0 and res["questions_used"] == 2      # the third rewording is not sent
     assert "all avenues exhausted" in res["stop_reason"]
 
 

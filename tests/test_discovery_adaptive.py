@@ -437,7 +437,7 @@ def test_discovery_runs_inside_the_order_lifecycle_and_lands_in_the_mold_and_con
     assert env.fw.calls[0][1] == "view" and [c[1] for c in env.fw.calls].count("mark_build_complete") == 1
     conv = (tmp_path / "ev" / "conversations" / "o1.md").read_text()
     mold = (tmp_path / "ev" / "mold" / "charge.md").read_text()
-    assert "What is the limit?" in conv and "answer from tomas" in conv and "## Confirmed" in mold and "Discovery (complete: done; 1 questions)" in mold
+    assert "What is the limit?" in conv and "answer from tomas" in conv and "## Confirmed" in mold and "Discovery (complete: coverage NOT verified, 0 items unresolved (stop: done); 1 questions)" in mold
     assert env.core.model.prompts[0]["brief"] == "Build a desk. Refunds need sign-off."
     assert env.store.diags("discovery.result")[0]["status"] == "complete"
 

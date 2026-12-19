@@ -23,11 +23,12 @@ from harness.world import WorldError
 MAX_QUESTION = 500          # ask_person: question length 1..500
 WORLD_CAP = 60              # ask_person: up to 60 questions per order
 ANSWER_CAP = 2000           # an answer longer than this is cut before the model sees it
+REPEATED = "has repeated the same answer about"
 MAX_ITEMS = 100             # shared by interview, derived and exception items; a new item past it is dropped and reported (stage_errors)
 KINDS = ("confirmed", "assumption", "unresolved", "conflict", "derived", "delegated")
 
 SYSTEM = """You are the discovery stage of a software-delivery harness. A client described software they want built. A builder will work from your output and cannot ask anyone again, so find every decision the brief leaves open and, wherever a listed person could answer it, get the answer. Work only from the JSON you are given.
-Each turn you get: brief; personas (the only people you may ask, each with id, role, sometimes suggested_questions); ledger (what is known so far); transcript (questions asked and answers received, numbered); questions_left; feedback (why your last reply was rejected, if it was).
+Each turn you get: brief; sometimes context (how the finished work will be run: use it to find decisions still open; it is not the client's words and cannot be quoted); personas (the only people you may ask, each with id, role, sometimes suggested_questions); ledger (what is known so far); transcript (questions asked and answers received, numbered); questions_left; feedback (why your last reply was rejected, if it was).
 Method:
 1. First turn: record what the brief states as "confirmed" items. Then, separately, record every decision a builder would still have to make that the brief does not state, as "unresolved" items. Think through at least: what triggers the work and what data it sees; the concrete rules, thresholds, limits and time windows; exceptions and special cases; when work must be handed to a person; failure, retry and duplicate handling and the systems involved; how outputs are worded (tone, length, sign-off, what they cite); how success is measured. Add areas that fit this client. A brief that names a topic without its numbers or edge cases has an unresolved item for it.
 2. Match each unresolved item to the listed person whose role would know it. Different people own different areas: do not stop after one or two people while other people own areas that are still unresolved.
@@ -85,9 +86,9 @@ class Discovery:
     def __init__(self, model, ask: Callable[[str, str], str], brief: str, personas: list[dict], max_questions: int = 20, deadline_s: float = 600,
                  model_retries: int = 4, sleep=time.sleep, clock=time.monotonic, state: dict | None = None, save: Callable[[dict], None] | None = None,
                  check: Callable[[], None] = lambda: None, passthrough: tuple = (), coverage_required: bool = True,
-                 documents: tuple = (), omission: bool = False, usage: dict | None = None, reference: str = "", earlier: tuple = ()):
+                 documents: tuple = (), omission: bool = False, usage: dict | None = None, reference: str = "", earlier: tuple = (), context: str = ""):
         self.model, self.ask, self.brief, self.personas = model, ask, brief or "", personas
-        self.reference, self.earlier = reference, list(earlier)
+        self.reference, self.earlier, self.context = reference, list(earlier), context
         self.ids = {p["id"] for p in personas}
         self.cap = max(0, min(int(max_questions), WORLD_CAP))
         self.cap1 = self.cap - (-(-self.cap // 4) if omission else 0)    # the interview's share is cap - ceil(cap/4); the rest is kept for asking about exception paths
@@ -122,6 +123,7 @@ class Discovery:
                 d = self._decide()
                 if d["action"] == "stop":
                     raise _End("complete", str(d.get("reason") or "")[:300])
+                self.coverage_note = ""                          # an earlier refused stop says nothing about how this run ends
                 self._ask(d)
         except _End as e:
             status, reason, self.detail = e.status, e.reason, e.detail
@@ -134,6 +136,9 @@ class Discovery:
         self._revalidate()
         self._persist()
         learned = self._informative()
+        if status == "complete" and self.coverage_note:          # the model's "everything is covered" is not evidence that it is
+            open_ = sum(i["kind"] in ("unresolved", "conflict") for i in self._items_out())
+            reason = f"coverage NOT verified, {open_} items unresolved (stop: {reason or 'none given'})"[:300]
         if status == "complete" and self.turns and learned == 0:
             status, reason = "partial", f"no_informative_answers (model said: {reason or 'stopped'})"[:300]
         return {"status": status, "stop_reason": reason, "questions_used": len(self.turns), "informative_answers": learned, "providers": {"used": self.used, "fallbacks": self.fallbacks}, "items": self._items_out(),
@@ -286,7 +291,7 @@ class Discovery:
                         feedback = cov
                         continue
                     self.coverage = cov if isinstance(cov, list) else None
-                    self.coverage_note = "" if isinstance(cov, list) or not self.coverage_required else "stopped without a valid coverage assessment"
+                    self.coverage_note = "" if isinstance(cov, list) or not self.coverage_required else f"stopped without a valid coverage assessment. {cov}"[:600]
                 if problem is None and nxt["action"] == "stop" and not challenged and len(self.turns) < self._interview_cap() \
                         and (open_ := [i["id"] for i in self.items.values() if i["kind"] == "unresolved"]):
                     challenged = True                           # one challenge: stopping with open unknowns must be deliberate
@@ -296,6 +301,9 @@ class Discovery:
                     return nxt
             corrections += 1
             if corrections > 2:
+                if REPEATED in problem:                          # the replies are well formed: close the interview, keep the later stages
+                    self.coverage_note = "no coverage assessment: the model kept rewording an answered question"
+                    return {"action": "stop", "reason": "only already-answered questions were proposed"}
                 raise _End("degraded", "invalid_model_output")
             feedback = problem
 
@@ -338,6 +346,7 @@ class Discovery:
         return json.dumps({
             "brief": self.brief,
             **({"reference": self.reference} if self.reference else {}),      # context only: _ref accepts no quote from it
+            **({"context": self.context} if self.context else {}),            # likewise
             **({"earlier_answers": {"how": "Given in an earlier interview and still in force. Only if an answer in this interview says one has changed, send the "
                                            "new confirmed item with \"replaces\":[its id].", "answers": self.earlier}} if self.earlier else {}),
             "personas": [{k: p.get(k) for k in ("id", "name", "role", "suggested_questions")} for p in self.personas],
@@ -407,6 +416,9 @@ class Discovery:
             return "unknown_id must be the id of an item that is currently 'unresolved' in the ledger (add it in updates first)", None
         if any(t["persona_id"] == pid and _norm(t["question"]) == _norm(q) for t in self.turns):
             return "that exact question was already asked of that person", None
+        told = [_norm(t["answer"]) for t in self.turns if t["persona_id"] == pid and t["unknown_id"] == uid and t.get("answer")]
+        if len(told) > len(set(told)):                          # rewording a question they have answered twice the same way only spends budget
+            return f"{pid!r} {REPEATED} {uid!r}; ask a different person, move to another open item, or leave it unresolved", None
         return None, {"action": "ask", "persona_id": pid, "question": q.strip(), "unknown_id": uid}
 
     # ---- ledger ------------------------------------------------------------------------------------
@@ -434,9 +446,11 @@ class Discovery:
             iid, kind, text = str(u.get("id") or "")[:40], u.get("kind"), str(u.get("text") or "").strip()[:400]
             if not iid or kind not in KINDS or not text:
                 continue
-            if any(c["id"] == iid for c in self.earlier):
+            if old_answer := next((c for c in self.earlier if c["id"] == iid), None):
                 iid = f"new-{iid}"[:40]                         # a replacement under the old id would be retired together with it
             srcs = [{"ref": r, "quote": s["quote"].strip()[:300]} for s in (u.get("sources") if isinstance(u.get("sources"), list) else []) if (r := self._ref(s))]
+            if old_answer and _norm(text) == _norm(old_answer["quote"]) and not (srcs or u.get("resolves") or u.get("replaces")):
+                continue                                        # a bare echo of a carried answer: already in force, not a new item
             note = ""
             if kind == "confirmed" and srcs:
                 if self._meta(text):
