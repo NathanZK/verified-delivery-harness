@@ -34,10 +34,12 @@ again (under learning release the strongest examined candidate is the one kept).
 
 The examiner writes checks from the rules alone. They are stored at once in the **bot account's private checks repository**, named by
 `HARNESS_CHECKS_REPO` (`verified-delivery-bot-dev/vdh-hidden-checks` in the current setup, `docs/SIM_HOURS_READINESS.md`), and read back into memory only
-to evaluate. They are never written to a workspace, prompt, ledger or issue, and no agent is given the GitHub credential. **This is ordering and
+to evaluate. They are never written to a workspace, prompt, ledger or issue, and no agent is given the GitHub credential. Copies of the Friday checks, made after
+those runs closed, are in `evidence/friday/checks/`; the gate's records are `pipeline/<run>.json`. **This is ordering and
 credential separation, not operating-system isolation:** agents run as the harness's user and could read what that user can read. (§10)
 
-Every rule must be covered by at least one case. A product may name rules **high-risk** (`high_risk`, the only risk label): the harness attaches no
+Every rule id must be named by at least one case; the harness does not verify that the case tests it, and on Friday
+three did not (CLAIMS.md). A product may name rules **high-risk** (`high_risk`, the only risk label): the harness attaches no
 domain meaning to it, so "moves money" is the product's judgement. Every case of such a rule runs at least twice, each execution in its own process,
 working directory and copy of the code; both outcomes are recorded, and, without learning release, release is refused unless every case has two distinct executions that passed. A
 discovered product names all its rules high-risk, since nothing in the factory can rank an unseen client's rules. Other cases run once unless the
@@ -61,7 +63,10 @@ without `app` is answered by an in-process desk.
 ## Version routing and going live
 
 A change order either activates a new version at a virtual time on the same code (version schedule), or rebuilds from the mold, starts the new
-version beside the old, switches only when it is healthy, and lets the old one finish what it accepted before stopping it. A rebuild is pushed to a new product repository. Process
+version beside the old, switches only when it is healthy, and lets the old one finish what it accepted before stopping it. **A delivery arriving during
+the switch** takes a reference on whichever version is live at that instant, in one locked step (`Deployments.acquire` and `switch`,
+`harness/deploy.py`): before the pointer moves the old version answers it, after that the new one does, and nothing is paused. The old process is stopped
+once its references reach zero, or after 30 s, so an answer still running then is cut off. A rebuild is pushed to a new product repository. Process
 isolation is an empty environment only. One Sim Hours run has exercised the rebuild and switch; the new version passed its checks and then handled no
 delivery (CLAIMS.md), because a health check and hidden cases do not show behaviour on live responses.
 
