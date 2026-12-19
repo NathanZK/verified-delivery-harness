@@ -6,6 +6,7 @@ import os
 import pytest
 
 from harness.agent import AgentError
+from harness import examiner
 from harness.core import Core, learning_note
 from harness.pipeline import PipelineConfig
 from tests.pipeline_support import GOOD, ROUTES, RULES, TESTS, Rig, ScriptAgent
@@ -221,3 +222,110 @@ def test_a_release_that_cannot_be_deployed_is_still_submitted_and_says_so(tmp_pa
     sent = completes(env)
     assert len(sent) == 1 and "deployment FAILED" in sent[0][2]["release"]["notes"] and "deployment FAILED" in st["note"]
     assert "passed its health check" not in sent[0][2]["release"]["notes"]
+
+
+# ---- the strongest examined candidate is what ships --------------------------------------------------------------------
+HALF = "def celsius_to_fahrenheit(c):\n    return c * 9 / 5 + (32 if c in (100, -40) else 30)\n"      # passes its own test, fails 1 of 2 hidden
+NONE = WRONG + "# repaired\n"                                                                          # passes its own test, fails 2 of 2 hidden
+
+
+def repaired(tmp_path, monkeypatch, first, second):
+    routes = {**ROUTES, "implement.escalate": {"agent": "fake", "model": "m-strong", "accepts": ["id-strong"], "tier": "free"}}
+    rig = rig_(tmp_path, monkeypatch, routes=routes, builder_files={"temperature.py": first, "test_temperature.py": TESTS})
+    rig.agents["implement.escalate"] = ScriptAgent(model_id="id-strong", scripts=[{"temperature.py": second}])
+    rig.pipeline = rig.make()
+    rig.pipeline.cfg.learning_release = True
+    return rig
+
+
+def shipped(out):
+    return open(out["release"]["snapshot"] + "/temperature.py").read()
+
+
+@pytest.mark.parametrize("first, second, best, failed", [(HALF, NONE, HALF, 1), (WRONG, HALF, HALF, 1), (WRONG, NONE, NONE, 2)],
+                         ids=["a worse repair is dropped", "a better repair is kept", "all fail: the latest, marked failed"])
+def test_the_strongest_examined_candidate_ships_still_marked_failed(tmp_path, monkeypatch, first, second, best, failed):
+    rig = repaired(tmp_path, monkeypatch, first, second)
+    out = released_but(rig)
+    assert shipped(out) == best and out["release"]["learning"]["failed"] == failed
+    decision = json.load(open(out["evidence_path"]))["release_decision"]
+    assert decision["passed"] is False and decision["failed"] == failed and decision["tree_digest"] == out["release"]["tree_digest"]
+    assert f"examiner verdict FAILED, {failed} of 2" in released_message(rig)
+    assert rig.run(resume=True)["release"]["commit"] == out["release"]["commit"]
+
+
+def test_a_repair_that_cannot_be_examined_does_not_replace_an_examined_candidate(tmp_path, monkeypatch):
+    rig = repaired(tmp_path, monkeypatch, HALF, NONE)
+    real, calls = examiner.examine, []
+
+    def once(*a, **k):
+        calls.append(1)
+        if len(calls) > 1:
+            raise RuntimeError("examiner down")
+        return real(*a, **k)
+    monkeypatch.setattr(examiner, "examine", once)
+    out = released_but(rig)
+    assert len(calls) == 2 and shipped(out) == HALF and out["release"]["learning"]["failed"] == 1
+
+
+def test_when_every_build_round_fails_the_latest_code_is_released_as_failed(tmp_path, monkeypatch):
+    rig = rig_(tmp_path, monkeypatch)
+    rig.agents["implement"] = ScriptAgent(scripts=[{"temperature.py": WRONG + f"# round {n}\n", "test_temperature.py": OWN_TEST_FAILS} for n in (1, 2, 3)])
+    rig.pipeline = rig.make()
+    rig.pipeline.cfg.learning_release = True
+    out = released_but(rig)
+    assert shipped(out).endswith("# round 3\n") and out["release"]["learning"]["builder_checks"]
+
+
+def test_a_crash_while_restoring_still_releases_the_candidate_with_its_failed_checks_named(tmp_path, monkeypatch):
+    rig = repaired(tmp_path, monkeypatch, HALF, NONE)
+    rig.builder.finished = False                                 # recorded as failed builder checks, with the one repair still unused
+    real, seen = rig.store.kv_set, []
+
+    class Crash(BaseException):
+        pass
+
+    def crashing(key, value):
+        if key.endswith("step:evaluate") and value:
+            seen.append(value["failed"])
+            if len(seen) == 3:                                   # the restore writing the earlier verdict back
+                raise Crash
+        real(key, value)
+    monkeypatch.setattr(rig.store, "kv_set", crashing)
+    with pytest.raises(Crash):
+        rig.run()
+    out = rig.run(resume=True)
+    assert seen[:3] == [1, 2, 1] and out["state"] == "released", (seen, out)
+    assert shipped(out) == HALF and out["release"]["learning"]["builder_checks"]
+    assert "builder's own checks FAILED" in released_message(rig) and "examiner verdict FAILED, 1 of 2" in released_message(rig)
+    ev = json.load(open(out["evidence_path"]))
+    assert ev["release_decision"]["tree_digest"] == out["release"]["tree_digest"] and ev["verdict"]["failed"] == 1
+    assert open(out["release"]["snapshot"] + ".replaced/temperature.py").read() == NONE
+
+
+def test_an_unexaminable_repair_never_replaces_even_a_wholly_failed_examination(tmp_path, monkeypatch):
+    rig = repaired(tmp_path, monkeypatch, WRONG, NONE)
+    real, calls = examiner.examine, []
+
+    def once(*a, **k):
+        calls.append(1)
+        if len(calls) > 1:
+            raise RuntimeError("examiner down")
+        return real(*a, **k)
+    monkeypatch.setattr(examiner, "examine", once)
+    out = released_but(rig)
+    assert shipped(out) == WRONG and "examiner verdict FAILED, 2 of 2" in released_message(rig)
+    assert "a later repair was not released" in released_message(rig)
+
+
+def test_failing_to_keep_a_copy_never_erases_the_recorded_verdict(tmp_path, monkeypatch):
+    rig = rig_(tmp_path, monkeypatch)
+    real = rig.pipeline._keep
+
+    def full_disk(d, files):
+        if ".best" in d:
+            raise OSError("disk full")
+        real(d, files)
+    monkeypatch.setattr(rig.pipeline, "_keep", full_disk)
+    out = released_but(rig)
+    assert out["release"]["learning"]["failed"] == 2 and "examiner verdict FAILED, 2 of 2" in released_message(rig)

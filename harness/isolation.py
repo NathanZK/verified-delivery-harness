@@ -25,6 +25,7 @@ isolated=False, and nothing may claim isolation from it.
 from __future__ import annotations
 
 import os
+import re
 import pwd
 import grp
 import shutil
@@ -196,14 +197,26 @@ def write_files(ws: str, files: dict[str, str]):
         raise OSError(f"writing the model's files failed: {out[-300:]}")
 
 
+_IMPORT_ALL = ("import importlib,pathlib,sys\n"
+               "sys.path.insert(0,'.')\n"
+               "for f in sorted(pathlib.Path('.').glob('*.py')):\n"
+               " if not (f.stem.startswith('test_') or f.stem.endswith('_test') or f.stem=='conftest'): importlib.import_module(f.stem)\n")
+
+
 def visible_tests(ws: str, timeout: float = 120) -> tuple[int, str]:
-    """The builder's own tests, run as the builder."""
+    """The builder's own tests, run as the builder, after every root module imports. A pass needs at least one test that ran and passed."""
     # a rewrite within the same second and size would otherwise run the agent's stale bytecode
     for d, subdirs, _ in os.walk(ws):
         if "__pycache__" in subdirs:
             shutil.rmtree(os.path.join(d, "__pycache__"), ignore_errors=True)
     chown_tree(ws, BUILDER)
-    return run_as(BUILDER, [sys.executable, "-B", "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider"], ws, timeout)
+    code, out = run_as(BUILDER, [sys.executable, "-B", "-P", "-c", _IMPORT_ALL], ws, timeout)
+    if code != 0:
+        return code, f"IMPORT CHECK FAILED: the code cannot be imported, so no test was run. Fix this first:\n{out}"
+    code, out = run_as(BUILDER, [sys.executable, "-B", "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider"], ws, timeout)
+    if code == 0 and not re.search(r"\b\d+ passed\b", out):
+        return 1, out + "\nFAILED no test ran and passed"
+    return code, out
 
 
 def store_checks(product: str, cases: list) -> str:

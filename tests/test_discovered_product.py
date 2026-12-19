@@ -52,3 +52,12 @@ def test_the_harness_refuses_to_start_this_product_without_the_pipeline(monkeypa
     monkeypatch.setenv("TRANSPORT", "https"); monkeypatch.setenv("HARNESS_PRODUCT", "harness.product:DiscoveredProduct"); monkeypatch.delenv("PIPELINE", raising=False)
     with pytest.raises(SystemExit, match="PIPELINE=1"):
         main()
+
+
+def test_the_builder_is_shown_how_sim_hours_delivers_work(tmp_path):
+    """view.scenario.instruction_md holds the message kinds and payloads; an app built without it routes none of them."""
+    e = env_with(tmp_path, {"state": "released", "reason": "", "release": {"commit": "f" * 40, "repo_url": "https://github.com/bot/p"}})
+    e.fw.view_extra = {"scenario": {"instruction_md": "Tickets arrive as `ticket.created`."}}
+    e.order("o1", "run1")
+    e.wait("o1", "live")
+    assert "ticket.created" in e.stub.specs[0]["brief"]

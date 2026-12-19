@@ -309,3 +309,21 @@ def test_repeating_a_request_never_charges_twice_even_if_the_app_changes_its_key
     assert e.d("k1", {"charge": True, "key": "a-third"}) == first
     assert e.d("k2", {"charge": True, "key": "ck1"})["status"] == "handled"   # the same action under a new request id: the app's own key holds it
     assert len(e.fw.effects_of("ledger_charge")) == 1
+
+
+def test_a_delivery_with_no_live_application_says_so_and_promises_nothing(rig):
+    e = rig
+    e.live()
+    e.core.deploy.stop_all()
+    e.core.deploy._live.clear()
+    a = e.d("d1", {"charge": True, "key": "k1"})
+    assert a["status"] == "deferred" and a["served_by_version"] == ""
+    assert a["summary"] == "No live application answered this request; nothing is queued."
+    assert e.d("d1", {"charge": True, "key": "k1"}) == a and e.fw.effects_of("ledger_charge") == []
+
+
+def test_a_live_application_that_fails_mid_delivery_never_claims_nothing_changed(rig):
+    e = rig
+    e.live()
+    out = e.d("x", {"die": True})
+    assert out["summary"] == "The live application did not finish this request; it may be partly done. Nothing is queued."
