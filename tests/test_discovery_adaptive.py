@@ -462,11 +462,11 @@ def test_model_failures_never_fail_the_order(tmp_path, fn, why):
     assert env.fw.effects_of("ask_person") and [c[1] for c in env.fw.calls].count("mark_build_complete") == 1
 
 
-def test_a_world_that_refuses_view_or_lists_nobody_still_goes_live_from_the_brief(tmp_path):
+def test_a_world_that_refuses_view_stops_the_order_and_one_that_lists_nobody_goes_live_from_the_brief(tmp_path):
     env = DEnv(tmp_path, two_question_model())
     env.fw.fail["view"] = ["refuse"] * 3
-    env.order("o1", "run1"); env.wait("o1", "live")
-    assert env.store.diags("discovery.result")[0]["status"] == "degraded"
+    env.order("o1", "run1"); env.wait("o1", "failed")
+    assert not env.fw.effects_of("mark_build_complete")
     (tmp_path / "b").mkdir()
     env2 = DEnv(tmp_path / "b", two_question_model())
     env2.fw.people = []
@@ -724,9 +724,9 @@ def test_a_core_level_failure_keeps_the_questions_already_recorded(tmp_path):
     env.fw.people = [{"id": "tomas", "name": "T"}]
     env.store.kv_set("discovery:run1:o1", {"items": [unk("u")], "turns": [{"persona_id": "tomas", "question": "kept?", "unknown_id": "u", "answer": "yes", "error": None}]})
     env.fw.fail["view"] = ["refuse"] * 3
-    env.order("o1", "run1"); env.wait("o1", "live")
-    r = env.store.kv_get("discovery:run1:o1")["done"]
-    assert r["status"] == "degraded" and r["questions_used"] == 1 and r["transcript"][0]["answer"] == "yes" and r["items"]
+    env.order("o1", "run1"); env.wait("o1", "failed")
+    saved = env.store.kv_get("discovery:run1:o1")                  # nothing is marked done, and nothing recorded is lost
+    assert "done" not in saved and saved["turns"][0]["answer"] == "yes" and saved["items"]
 
 
 def test_gemini_thought_parts_are_not_part_of_the_answer_and_a_missing_model_says_so():
