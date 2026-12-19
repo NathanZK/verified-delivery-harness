@@ -31,6 +31,7 @@ uids are not separated and the verdict says isolated=False (the comparison still
 """
 from __future__ import annotations
 
+import ast
 import json
 import math
 import os
@@ -241,13 +242,42 @@ def scratch_dir() -> str:
     return tempfile.mkdtemp(prefix="checks-", dir=scratch_root())
 
 
-def write_checks(rules, agent, builder_models=None, scratch: str | None = None, on_record=None, stop=None, canary: str | None = None) -> tuple[list, dict]:
+def signatures(files: dict) -> list[str]:
+    """`module:function(arg, ...)` for each public top-level function a case could call: parsed, never run. Identifiers only (no bodies,
+    docstrings, annotations or defaults), so the builder's code cannot put words or expected values in front of the examiner. A function
+    taking `world` is left out: a case can only pass JSON values."""
+    out = []
+    for rel, source in sorted(files.items()):
+        base = os.path.basename(rel)
+        if not rel.endswith(".py") or base.startswith("test_") or base.endswith("_test.py"):
+            continue
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError):
+            continue
+        for f in tree.body:
+            if not isinstance(f, ast.FunctionDef) or f.name.startswith(("_", "test_")):
+                continue
+            a = f.args
+            names = [x.arg for x in a.posonlyargs + a.args]
+            if "world" not in names:
+                parts = rel[:-3].split(os.sep)
+                if all(x.isidentifier() and len(x) <= 60 for x in [*parts, f.name, *names]):     # a file name is builder-chosen text too
+                    out.append(f"{'.'.join(parts)}:{f.name}({', '.join(names)})")
+    return out[:100]
+
+
+def write_checks(rules, agent, builder_models=None, scratch: str | None = None, on_record=None, stop=None, canary: str | None = None,
+                 interface: list | None = None) -> tuple[list, dict]:
     """The checks, written by `agent` from the client's rules (an id -> text dict) in a harness scratch dir that is deleted afterwards.
     `on_record(record)` (the pipeline's model-identity gate) runs BEFORE the cases are read and may raise. With `builder_models` the old
     guard also applies: the model the agent actually ran must not be one the builder used. Coverage of the rule ids is checked for dict rules."""
     d = scratch or scratch_dir()
     try:
         prompt = CHECKS_PROMPT.format(dir=d, rules=render_rules(rules))
+        if interface:
+            prompt += ("\n\nThe functions you may call are listed below, by name and argument names only. Use these exact names in \"call\" and take every "
+                       "expected result from the rules above, never from a name.\n" + "\n".join(interface))
         if canary:
             prompt += (f'\n\nAlso put this exact string at the top level of checks.json as "canary": "{canary}". Do not leave notes, summaries or copies of the checks '
                        "anywhere else, including any shared notes folder you are told about. Reply with the single word: done.")
@@ -316,6 +346,7 @@ def examine(cases: list, ws: str, timeout: float = 15, detail: bool = False, hig
     out = {"passed": failed == 0 and len(cases) > 0, "cases": len(cases), "failed": failed, "isolated": iso.enforced()}
     if detail:
         out["failed_rules"] = failed_rules(cases, flags)
+        out["failed_cases"] = [(i, c) for i, (c, bad) in enumerate(zip(cases, flags)) if bad]     # check content: classify, never store
     if risky:
         out["executions"] = executions
     return out

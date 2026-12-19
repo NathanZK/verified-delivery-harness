@@ -100,6 +100,7 @@ class ProductInputs:
     instructions: str = ""
     constraints: dict = field(default_factory=dict)
     high_risk: tuple = ()       # rule ids the product names high-risk, sorted
+    evidence: dict | None = None    # rule id -> the client's quoted words behind it; None: the product's rules are their own source
 
     def record(self) -> dict:
         return {"rules_digest": self.digest, "rules_version": self.version, "rules_source": self.source, "rule_ids": sorted(self.rules),
@@ -147,7 +148,17 @@ def resolve_inputs(product, brief: str, findings) -> ProductInputs:
             or not float(constraints.get("budget_agent_runs", 1)).is_integer():
         raise ProductError("bad_constraints", f"constraints may only set positive numbers for {list(CONSTRAINT_KEYS)}")
     return ProductInputs(rules, rules_digest(rules), _text(product, "rules_version"), _text(product, "rules_source"), _text(product, "instructions"), dict(constraints),
-                         _high_risk(product, rules))
+                         _high_risk(product, rules), _evidence(product, findings))
+
+
+def _evidence(product, findings) -> dict | None:
+    fn = getattr(product, "evidence", None)
+    if fn is None:
+        return None
+    try:
+        return dict(fn(findings))
+    except Exception:
+        return {}           # unreadable evidence supports nothing: no critical rule is then escalated
 
 
 def _high_risk(product, rules: dict) -> tuple:
@@ -208,15 +219,17 @@ class NullProduct:
         return NullDesk(store, world, run_id, emit)
 
 
-DEPLOYED_APP = """Write `app.py` in the workspace root, standard library only, with pytest tests run from the workspace root.
+DEPLOYED_APP = """Write `app.py` in the workspace root, standard library only. Put the pytest tests in a separate file, `test_app.py`, also in the
+workspace root: pytest does not collect tests written inside `app.py`.
 The harness runs the released code as a process and calls `app.handle(message: dict, world) -> dict` for each message:
 - {"op": "deliver", "kind", "request_id", "payload", "virtual_now"}: answer {"status": "handled" | "deferred" | "rejected", "summary": str}.
   The same request_id can arrive again: the second answer must change nothing in the world. Dates are counted from `virtual_now`, never the clock.
 - {"op": "event", "type", "data", "msg_id"}: answer {"handled": bool}; the same event can arrive twice or out of order, so deduplicate on msg_id and the event's own ids.
 `world.call(tool, args)` is the app's only way to the client's systems (the tools and their argument schemas are listed in the brief). Every call that
 changes something must pass an `idempotency_key` in `args` derived from the business action (not a random value), so a retry repeats the same key.
-A service may answer 503: retry with the same key. Keep each decision a pure function the hidden checks can call, and name its module and function
-in the code's docstrings."""
+A service may answer 503: retry with the same key. Keep each decision a pure function the hidden checks can call: public (no leading underscore),
+at module level, taking and returning only JSON values, and name its module and function in the code's docstrings. Read ids, amounts, dates and other
+business facts from the message and from the world's tools; never invent or hard-code them. When a fact cannot be read, defer instead of acting."""
 
 
 class DiscoveredProduct(NullProduct):
@@ -240,6 +253,16 @@ class DiscoveredProduct(NullProduct):
         from harness.requirements import rules_from          # requirements imports this module
         record = (findings or {}).get("requirements") if isinstance(findings, dict) else None
         return rules_from(record) if isinstance(record, dict) else {}
+
+    def evidence(self, findings):
+        record = (findings or {}).get("requirements") if isinstance(findings, dict) else None
+        reqs = record.get("requirements") if isinstance(record, dict) else None
+        out = {}
+        for r in reqs or []:
+            quotes = "; ".join(f'{s["ref"]} "{s["quote"]}"' for s in r.get("sources", []) if s.get("quote"))
+            if r.get("rule_id") and quotes and r.get("class") in ("client_stated", "evidence"):
+                out[r["rule_id"]] = quotes
+        return out
 
     def high_risk(self, rules):
         return list(rules)          # nothing here can tell which of an unseen client's rules are costly to get wrong, so all of them are

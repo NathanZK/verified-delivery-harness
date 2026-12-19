@@ -79,14 +79,17 @@ TASK_FAILURES = ("tests_failed", "bad_answer")   # the model could not do the ta
 
 
 def build(task: str, workspace: str, agent, run_tests, product: str = "smoke", max_rounds: int = 3,
-          ledger_path: str | None = None, stop=None, after_round=None, on_line=None, escalate=None) -> StageResult:
+          ledger_path: str | None = None, stop=None, after_round=None, on_line=None, escalate=None,
+          keep_going: bool = False, escalate_times: int = 1, escalate_prompt=None) -> StageResult:
     """agent.run(prompt, workspace) -> record; run_tests(workspace) -> (exit, output).
     `escalate` (optional): (agent, after_round, reason_fn). Only then an unusable answer (AgentError code `bad_answer`) counts as a failed round
     instead of ending the stage, and when EVERY one of the max_rounds rounds ended in a task failure, ONE more round runs on that agent with
     the task, the current files and the last visible failure. reason_fn(evidence) -> None to allow it, or a reason it may not run (a
-    budget). Without `escalate` the stage behaves exactly as before."""
+    budget). Without `escalate` the stage behaves exactly as before.
+    `keep_going`: once a round's code has been tested, a later round that returns nothing usable is a failed round, not the end of the stage.
+    `escalate_times` escalated rounds may run, each needing its own reason_fn approval; `escalate_prompt(res)` replaces their default prompt."""
     res, prompt, t0 = StageResult(ok=False), task, time.time()
-    plan = [(agent, after_round, False)] * max_rounds + ([(escalate[0], escalate[1], True)] if escalate else [])
+    plan = [(agent, after_round, False)] * max_rounds + ([(escalate[0], escalate[1], True)] * escalate_times if escalate else [])
     failures: list = []
     for rnd, (ag, gate, escalated) in enumerate(plan, 1):
         if escalated:
@@ -103,8 +106,9 @@ def build(task: str, workspace: str, agent, run_tests, product: str = "smoke", m
                 res.escalation = {"escalated": False, "reason": res.outcome, "refused": refused}
                 break
             res.escalation = {"escalated": True, "reason": res.outcome}
-            prompt = (f"{task}\n\nAnother model could not complete this in {max_rounds} rounds; its files are in {workspace}. "
-                      f"Its last result ({res.outcome}):\n{evidence}\nFix the code or the tests.")
+            prompt = escalate_prompt(res) if escalate_prompt else (
+                f"{task}\n\nAnother model could not complete this in {max_rounds} rounds; its files are in {workspace}. "
+                f"Its last result ({res.outcome}):\n{evidence}\nFix the code or the tests.")
         res.rounds = rnd
         line = {"product": product, "stage": "implement", "round": rnd, "at": time.time(), "harness": getattr(ag, "name", "agent"),
                 **({"escalated": True} if escalated else {})}
@@ -117,7 +121,7 @@ def build(task: str, workspace: str, agent, run_tests, product: str = "smoke", m
             res.ledger.append(line); res.error, res.outcome, res.error_code = line["error"], line["outcome"], code
             if on_line:
                 on_line(line)
-            if not bad:
+            if not bad and not (keep_going and code == "bad_answer" and res.test_exit is not None):
                 break
             failures.append("bad_answer")
             prompt = f"{task}\n\nYour previous answer could not be used ({res.error[:300]}). Answer again, completely."
