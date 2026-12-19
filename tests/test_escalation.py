@@ -118,11 +118,12 @@ def test_a_provider_failure_during_the_escalation_is_reported_and_nothing_else_i
 
 
 # 6. hidden-check failures never escalate
-def test_a_hidden_check_failure_never_escalates_not_even_on_resume(tmp_path, monkeypatch):
-    r = rig(tmp_path, monkeypatch, files={"temperature.py": BUGGY, "test_temperature.py": TESTS})
+def test_a_hidden_check_failure_escalates_within_the_limit_and_resume_adds_no_call(tmp_path, monkeypatch):
+    broken = {"temperature.py": BUGGY, "test_temperature.py": TESTS}
+    r = rig(tmp_path, monkeypatch, files=broken, esc=ScriptAgent(model_id="id-strong", scripts=[broken]))
     out = r.run()
-    assert out["state"] == "failed" and out["reason"] == "verdict_failed" and not r.esc.prompts
-    assert r.run(resume=True)["state"] == "failed" and not r.esc.prompts
+    assert out["state"] == "failed" and out["reason"] == "verdict_failed" and len(r.esc.prompts) == 1
+    assert r.run(resume=True)["state"] == "failed" and len(r.esc.prompts) == 1 and len(r.checker.prompts) == 1
 
 
 # 7. budgets prevent escalation
@@ -148,7 +149,7 @@ def test_the_escalation_model_may_not_be_the_checks_model(tmp_path, monkeypatch)
 def test_a_limit_of_zero_disables_escalation_and_the_limit_is_capped_at_one(tmp_path, monkeypatch):
     r = rig(tmp_path, monkeypatch, escalate_runs=0)
     assert r.run()["reason"] == "tests_failed" and not r.esc.prompts
-    assert pl.PipelineConfig.from_env({"ESCALATE_MAX_RUNS": "5"}).escalate_runs == 1
+    assert pl.PipelineConfig.from_env({"ESCALATE_MAX_RUNS": "5"}).escalate_runs == 2
     assert pl.PipelineConfig.from_env({}).escalate_runs == 1
 
 

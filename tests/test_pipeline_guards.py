@@ -322,3 +322,45 @@ def test_the_pipeline_and_router_name_no_agent_model_or_product():
         src = open(mod.__file__).read().lower()
         for word in ("sonnet", "opus", "haiku", "gemini", "antigravity", "claude", "halden"):
             assert word not in src, word
+
+
+def test_signatures_carry_names_only():
+    from harness.examiner import signatures
+    src = ('def price(order, meal="SECRET-DEFAULT") -> "SECRET-TYPE":\n    """SECRET-DOC"""\n    return "SECRET-BODY"\n'
+           'def handle(message, world):\n    return {}\ndef _private(x):\n    return x\n')
+    assert signatures({"app.py": src, "test_app.py": "def helper(a):\n    pass\n", "bad.py": "def ("}) == ["app:price(order, meal)"]
+
+
+def test_examiner_sees_signatures_only_when_asked(tmp_path, monkeypatch):
+    for name, on in (("off", False), ("on", True)):
+        (tmp_path / name).mkdir()
+        rig = Rig(tmp_path / name, monkeypatch, checks_see_signatures=on)
+        out = rig.run()
+        assert out["state"] == "released"
+        assert ("temperature:celsius_to_fahrenheit(c)" in rig.checker.prompts[0]) is on
+        assert "return" not in rig.checker.prompts[0].partition("by name and argument names only")[2]
+    assert pl.PipelineConfig.from_env(env={"CHECKS_SEE_SIGNATURES": "1"}).checks_see_signatures is True
+    assert pl.PipelineConfig.from_env(env={}).checks_see_signatures is False
+
+
+def test_a_first_answer_that_cannot_be_used_still_fails(tmp_path, monkeypatch):
+    from harness.agent import AgentError
+    rig = Rig(tmp_path, monkeypatch)
+
+    def cut_off(n, wd, stop):
+        raise AgentError("finish_reason length", code="bad_answer")
+    rig.builder.on_run = cut_off
+    out = rig.run()
+    assert out["state"] == "failed" and out["reason"] == "bad_answer" and out["release"] is None
+
+
+def test_pytest_collects_test_app_py_and_not_tests_written_inside_app_py(tmp_path, monkeypatch):
+    from harness import isolation as iso
+    monkeypatch.setenv("HARNESS_WORKDIR", str(tmp_path / "work"))
+    iso.setup()
+    ws = iso.workspace("collect")
+    iso.write_files(ws, {"app.py": "def test_inline():\n    assert True\n"})
+    assert iso.visible_tests(ws)[0] == 5                                        # pytest: no tests collected
+    iso.write_files(ws, {"test_app.py": "import app\n\ndef test_app():\n    app.test_inline()\n"})
+    code, out = iso.visible_tests(ws)
+    assert code == 0 and "1 passed" in out

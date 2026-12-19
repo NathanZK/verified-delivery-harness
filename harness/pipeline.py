@@ -84,6 +84,7 @@ _ACTIVE_LOCK = threading.Lock()
 _RUN_LOCK = threading.Lock()                   # one pipeline run at a time per process: the examiner kills the builder role's processes, and Sim Hours allows one open run
 FINAL_CODES = ("scrub_failed", "isolation_violation")    # outcomes that end a run for good (state `refused`); resume cannot reach a release from them
 RUN_KEY = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
+CALL = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,120}:[A-Za-z_][A-Za-z0-9_]{0,60}")
 SHADOW_NAMES = set(iso.SHADOWED) | {"sitecustomize", "usercustomize"}
 
 
@@ -100,8 +101,10 @@ class PipelineConfig:
     git_name: str = "verified-delivery-harness"
     git_email: str = "harness@invalid.local"
     max_rounds: int = 3
+    noncritical_rules: tuple = ()              # RELEASE_NONCRITICAL_RULES=id,id: operator-named rules whose failed checks may ship; never a high-risk rule
+    checks_see_signatures: bool = False        # CHECKS_SEE_SIGNATURES=1: the examiner is told function and argument names, nothing else
     extra: dict = field(default_factory=dict)
-    # escalation (route `implement.escalate`): at most this many extra implement attempts per task (0 or 1); paid tiers only when allowed
+    # escalation (route `implement.escalate`): at most this many extra implement attempts per task (0 to 2); paid tiers only when allowed
     escalate_runs: int = 1
     allow_paid: bool = False
     allow_premium: bool = False
@@ -111,7 +114,7 @@ class PipelineConfig:
     paid_per_run: int = 2               # paid escalations per overall run (a Sim Hours run: its order and its change orders)
 
     def __post_init__(self):
-        self.escalate_runs = min(1, max(0, int(self.escalate_runs)))
+        self.escalate_runs = min(2, max(0, int(self.escalate_runs)))
         self.lowcost_usd = _validate_usd("lowcost_usd", self.lowcost_usd, HARD_LOWCOST_USD)
         self.premium_usd = _validate_usd("premium_usd", self.premium_usd, HARD_PREMIUM_USD)
         self.paid_ceiling_usd = _validate_usd("paid_ceiling_usd", self.paid_ceiling_usd, HARD_PAID_CEILING_USD)
@@ -131,8 +134,10 @@ class PipelineConfig:
                    checks_repo=(e.get("HARNESS_CHECKS_REPO") or "").strip(), owner=(e.get("HARNESS_PRODUCT_OWNER") or e.get("HARNESS_GITHUB_LOGIN") or "").strip(),
                    allow_writes=e.get("HARNESS_ALLOW_GITHUB_WRITES") == "1", git_name=e.get("HARNESS_GIT_NAME", "verified-delivery-harness"),
                    git_email=e.get("HARNESS_GIT_EMAIL", "harness@invalid.local"),
-                   escalate_runs=min(1, max(0, num("ESCALATE_MAX_RUNS", 1, int))), allow_paid=e.get("ESCALATE_ALLOW_PAID") == "1",
+                   escalate_runs=min(2, max(0, num("ESCALATE_MAX_RUNS", 1, int))), allow_paid=e.get("ESCALATE_ALLOW_PAID") == "1",
                    allow_premium=e.get("ESCALATE_ALLOW_PREMIUM") == "1",
+                   noncritical_rules=tuple(x.strip() for x in (e.get("RELEASE_NONCRITICAL_RULES") or "").split(",") if x.strip()),
+                   checks_see_signatures=e.get("CHECKS_SEE_SIGNATURES") == "1",
                    lowcost_usd=_parse_env_usd(e, "ESCALATE_LOWCOST_USD", HARD_LOWCOST_USD, HARD_LOWCOST_USD),
                    premium_usd=_parse_env_usd(e, "ESCALATE_PREMIUM_USD", HARD_PREMIUM_USD, HARD_PREMIUM_USD),
                    paid_ceiling_usd=_parse_env_usd(e, "ESCALATE_PAID_CEILING_USD", HARD_PAID_CEILING_USD, HARD_PAID_CEILING_USD),
@@ -239,6 +244,7 @@ class _Run:
         self.budget_runs = min(p.cfg.budget_runs, int(cons.get("budget_agent_runs", p.cfg.budget_runs)))
         self.instructions = getattr(inputs, "instructions", "") or ""
         self.high_risk = sorted(getattr(inputs, "high_risk", ()) or ())
+        self.grounds = getattr(inputs, "evidence", None)      # rule id -> the client's quoted words; None: the rules are their own source
         self.seg_start = p.now()
         self.sep = Separation.restore(self.get("sep"))
         self.evidence: dict = {}
@@ -486,6 +492,15 @@ class Pipeline:
     def _evidence_path(self, run) -> str:
         return os.path.join(self.cfg.evidence_dir, "pipeline", f"{run.id}.json")
 
+    def _history(self, run, key, item):
+        """Append to a list in the evidence: an earlier verdict or repair is never overwritten by a later one."""
+        try:
+            with open(self._evidence_path(run)) as fh:
+                cur = json.load(fh).get(key) or []
+        except (OSError, ValueError):
+            cur = []
+        self._evidence(run, {key: [*cur, item]})
+
     def _evidence(self, run, data: dict):
         """Harness-only evidence (per-rule detail, planted bugs). Never served, never in the order note."""
         path = self._evidence_path(run)
@@ -524,6 +539,10 @@ class Pipeline:
         if first_risk is not None and first_risk != run.high_risk:   # a resume cannot quietly lower how hard a rule is checked
             raise Halt("refused", "rules_changed", "the high-risk rules differ from those this run started with")
         run.set("high_risk", run.high_risk)
+        allowed_rules = sorted(self.cfg.noncritical_rules)
+        if run.get("noncritical_rules") not in (None, allowed_rules):   # nor widen what may fail, after seeing what did
+            raise Halt("refused", "rules_changed", "the non-critical rules differ from those this run started with")
+        run.set("noncritical_rules", allowed_rules)
         run.set("rules_digest", digest)
         inputs = spec.get("inputs")
         record = inputs.record() if inputs is not None else {"rules_digest": digest, "rule_ids": sorted(spec["rules"])}
@@ -545,7 +564,14 @@ class Pipeline:
         self._implement(run, repo, ws)
         snap = self._freeze(run, ws)
         self._checks(run, ws)
-        self._evaluate(run, snap)
+        while True:
+            try:
+                self._evaluate(run, snap)
+                break
+            except Halt:
+                if not self._repair(run, ws):
+                    raise
+                snap = self._freeze(run, ws)                  # every check, including those that passed, is run again on the repaired tree
         self._planted(run, snap)
         return self._release(run, repo, ws, snap)
 
@@ -705,7 +731,10 @@ class Pipeline:
             def on_rec(rec):
                 self._observe(run, "checks", "checks", route, rec, ca.ordinals[-1] if ca.ordinals else attempt, rec.get("seconds") or 0)
             try:
-                cases, _ = examiner.write_checks(run.rules, ca, on_record=on_rec, canary=canary)
+                seen = examiner.signatures(read_files(self._snapshot_dir(run))) if self.cfg.checks_see_signatures else None
+                if seen is not None:
+                    self._evidence(run, {"examiner_saw": seen})
+                cases, _ = examiner.write_checks(run.rules, ca, on_record=on_rec, canary=canary, interface=seen)
             except examiner.ChecksRefused as e:
                 self._hline(run, "checks_stored", attempt, "refused", error=e.code)
                 raise
@@ -827,7 +856,7 @@ class Pipeline:
             i = len(written)
             written.append(bl)
             mine = eca.ordinals if bl.get("escalated") else ca.ordinals
-            j = 0 if bl.get("escalated") else i
+            j = sum(bool(w.get("escalated")) for w in written[:i]) if bl.get("escalated") else i
             sp = esc.get("spend")
             extra = {"escalation": {
                 **esc,
@@ -846,7 +875,9 @@ class Pipeline:
                               "commit": None, "evidence": bl.get("evidence"), "round": bl.get("round"), "error": gitops.redact_all(bl.get("error") or "")[:200] or None})
         res = build(task, ws, ca, iso.visible_tests, product=run.product, max_rounds=self.cfg.max_rounds,
                     stop=lambda: self.should_stop(run, agent=True), after_round=gate, on_line=write_line,
-                    escalate=escalate)
+                    escalate=escalate, keep_going=True, escalate_times=self.cfg.escalate_runs,
+                    escalate_prompt=lambda res: (f"{task}\n\nAnother model could not complete this in {self.cfg.max_rounds} rounds.\n\n"
+                                                 + self._repair_package(run, ws, self._test_failures(res.test_output, res.error))))
         if res.escalation and not res.escalation["escalated"]:   # considered and refused: recorded, and the stage fails as it would have without it
             rem_usd = None
             if er.tier in HARD_TIER_CAPS:
@@ -863,6 +894,13 @@ class Pipeline:
             self._end(run)
             return
         oc, err = res.outcome, res.error or ""
+        if res.files:                                             # the last code that was actually tested, kept whatever happens next
+            self._keep(self._snapshot_dir(run) + ".last-tested", res.files)
+        if res.test_exit not in (None, 0):
+            self._evidence(run, {"visible_tests": {"passed": False, "rounds": res.rounds, "exit": res.test_exit, "severity": "critical",
+                                                   "why": "the builder's own tests cannot be classified, so they block",
+                                                   "failing": re.findall(r"^FAILED (.+)$", res.test_output or "", re.M),
+                                                   "output": gitops.redact_all((res.test_output or "")[-6000:])}})
         if oc == "stopped":
             raise Halt("stopped", res.stopped)
         if oc == "model_substituted":
@@ -969,11 +1007,152 @@ class Pipeline:
                "checks_blob_sha": run.get("step:checks")["blob_sha"]}
         if run.high_risk:
             rec.update(executions=v.get("executions"), high_risk_cases=risky_cases)
+        allowed = v["passed"]
+        if not v["passed"]:
+            failures = []
+            for i, c in v.get("failed_cases") or []:
+                ok = self._may_fail(run, c["covers"])
+                failures.append({"case": i, "rule": c["covers"], "call": c["call"], "severity": "non_critical" if ok else "critical",
+                                 "reason": "named non-critical by the operator" if ok else
+                                 "a high-risk rule" if c["covers"] in run.high_risk else "not named non-critical, so critical"})
+            rec["failures"] = failures
+            allowed = self._only_non_critical(run, rec)
+        decision = {"attempt": attempt, "passed": v["passed"], "cases": v["cases"], "failed": v["failed"], "tree_digest": digest,
+                    "released_despite_failed_checks": allowed and not v["passed"], "failures": rec.get("failures") or []}
+        self._evidence(run, {"release_decision": decision})
+        self._history(run, "verdict_history", decision)
         run.set("step:evaluate", rec)
         self._hline(run, "evaluate", attempt, "ok" if v["passed"] else "verdict_failed", self.now() - t0, cases=v["cases"], failed=v["failed"])
         self._end(run)
-        if not v["passed"]:
+        if not allowed:
             raise Halt("failed", "verdict_failed", f"{v['failed']} of {v['cases']} hidden check(s) failed")
+
+    def _may_fail(self, run, rule) -> bool:
+        return rule in self.cfg.noncritical_rules and rule not in run.high_risk
+
+    def _only_non_critical(self, run, v) -> bool:
+        """The stored verdict's failures may ship: every failed case is accounted for, and each rule is one the operator named (never high-risk)."""
+        failures = v.get("failures") or []
+        return bool(failures and len(failures) == v.get("failed") and all(self._may_fail(run, f.get("rule")) for f in failures))
+
+    # -- critical-failure escalation
+
+    @staticmethod
+    def _keep(d, files):
+        shutil.rmtree(d, ignore_errors=True)
+        for rel, content in files.items():
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            with open(os.path.join(d, rel), "w", encoding="utf-8") as fh:
+                fh.write(content)
+
+    @staticmethod
+    def _test_failures(output, error) -> str:
+        return f"The builder's own tests fail. Exact output:\n{output[-6000:]}" if output else f"The last answer could not be used: {error}"
+
+    def _repair_package(self, run, ws, failing: str) -> str:
+        """What an escalated model gets. Never a hidden check's inputs or expected values: it could then write code to the check."""
+        grounds = run.grounds or {}
+        rules = "\n".join(f"[{k}] {v}" + (f"\n    client's words: {grounds[k]}" if grounds.get(k) else
+                                          "\n    no client quote supports this rule: do not invent details for it" if run.grounds is not None else "")
+                          for k, v in run.rules.items())
+        history = "\n".join(f"- round {x.get('round')} ({x.get('requested_model')}): {x.get('outcome')} {x.get('error') or ''}".rstrip()
+                            for x in run.ledger.lines() if x.get("stage") == "implement" and not x.get("summary"))
+        return (f"Targeted repair. The code is in your working directory.\n\n{failing}\n\nFunctions:\n" + "\n".join(examiner.signatures(read_files(ws)))
+                + f"\n\nClient rules and their evidence:\n{rules}\n\nEarlier attempts:\n{history}\n\nProduct instructions:\n{run.instructions}"
+                + "\n\nMake the smallest change that fixes the failure. Keep everything else as it is, and return only the files you change. Never invent "
+                  "business rules, identifiers, amounts, times or anyone's data. If a fix needs a fact you were not given, do not guess it: make the "
+                  "code defer that case. Never delete, skip or weaken a test to make it pass.")
+
+    def _repair(self, run, ws) -> bool:
+        """After a verdict blocked on critical checks: one escalated repair at a time, until the builder's tests pass on a repair (True: freeze and
+        judge every check again) or no further attempt is allowed (False). The checks are never rewritten."""
+        v = run.get("step:evaluate")
+        if not v or v.get("passed") or self._only_non_critical(run, v):
+            return False
+        critical = [f for f in v.get("failures") or [] if not self._may_fail(run, f["rule"])]
+        er = self.routes.optional(ESCALATE) if self.cfg.escalate_runs else None
+
+        def refuse(why, **extra):
+            self._history(run, "escalation", {"outcome": "not_run", "why": why, **extra})
+            run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": "escalation", "attempt": run.bump("escalation_refusals"),
+                              "outcome": "refused", "refused": why, **extra})
+            return False
+        if not critical:
+            return False
+        if er is None:
+            return refuse("no escalation route is configured")
+        if self.boundary is not None:
+            return refuse("escalation is not supported in bridge mode")
+        if er.agent != "api" and er.agent in ADAPTERS and not iso.enforced():
+            return refuse("an agent with file access could read the hidden checks", tier=er.tier, requested_model=er.model)
+        if run.grounds is not None:
+            unsupported = sorted({f["rule"] for f in critical if not run.grounds.get(f["rule"])})
+            if unsupported:
+                return refuse("missing client evidence: a person must settle these rules", rules=unsupported)
+        eagent, note = self._agent(er), ""
+        while True:
+            if stopped := self.should_stop(run, agent=True):
+                refuse(f"stopped: {stopped}")
+                raise Halt("stopped", stopped)
+            esc = {}
+            why = self._escalation_refused(run, er, eagent, "verdict_failed", esc)
+            if why:
+                return refuse(why, tier=er.tier, requested_model=er.model)
+            agent = CountedAgent(run, er, eagent, stage="implement")
+            failed = "\n".join(f"- rule {f['rule']}: {f['call'] if CALL.fullmatch(f['call']) else 'a function'} did not produce what the rule requires (wrong value, "
+                               "error or timeout)" for f in critical)
+            t0, rec, error, outcome, output = self.now(), {}, None, "ok", ""
+            package = self._repair_package(run, ws, f"Critical acceptance checks fail. Their inputs are not shown.\n{failed}{note}")
+            tests = self._tests(ws)
+            try:
+                rec = agent.run(package, ws, title=f"{run.product}-repair")
+                if rec.get("stopped"):
+                    outcome = "stopped"
+                elif not rec.get("finished"):
+                    outcome = "agent_unfinished"
+                else:
+                    run.sep.observe("implement", identity_check(er, rec))
+                    run.set("sep", run.sep.snapshot())
+                    code, output = iso.visible_tests(ws)
+                    outcome = "ok" if code == 0 else "tests_failed"
+            except IdentityError as e:
+                outcome, error = "model_substituted", str(e)
+            except AgentError as e:
+                outcome, error, rec = "agent_error", f"{getattr(e, 'code', None) or ''}: {e}", getattr(e, "record", {})
+            run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": "implement", "role": ESCALATE,
+                              "attempt": agent.ordinals[-1] if agent.ordinals else run.bump("escalation_refusals"), "requested_agent": er.agent,
+                              "requested_model": er.model, "model": rec.get("models_used"), "tokens": rec.get("tokens"), "usage_raw": rec.get("usage_raw"),
+                              "model_calls": rec.get("model_calls"), "cost_usd": rec.get("cost_usd"), "seconds": round(self.now() - t0, 2),
+                              "outcome": outcome, "error": gitops.redact_all(error or "")[:200] or None,
+                              "escalation": self._escalation_record(esc, rec)})
+            after = self._tests(ws)
+            snap = self._snapshot_dir(run)
+            self._history(run, "escalation", {"outcome": outcome, "model": er.model, "tier": er.tier, "prompt": gitops.redact_all(package),
+                                              "tests_changed": sorted(k for k in {*tests, *after} if tests.get(k) != after.get(k)),
+                                              "test_output": gitops.redact_all(output[-3000:]), "error": gitops.redact_all(error or "")[:200]})
+            if outcome == "model_substituted":
+                raise Halt("refused", "model_substituted", error)
+            if outcome == "stopped":
+                raise Halt("stopped", rec["stopped"])
+            if outcome == "ok":
+                self._keep(f"{snap}.before-repair-{run.get('agent_runs')}", read_files(snap))     # a repair may do worse: the judged tree is kept
+                run.set("step:evaluate", None)
+                run.set("step:freeze", None)
+                return True
+            if outcome != "tests_failed" and not (error or "").startswith("bad_answer"):
+                return False                                  # provider or unfinished: never retried elsewhere
+            note = f"\n\nThe previous repair attempt ended: {outcome}.\n{output[-3000:] or error}"
+
+    @staticmethod
+    def _tests(ws) -> dict:
+        return {k: v for k, v in read_files(ws).items() if os.path.basename(k).startswith("test_") or k.endswith("_test.py")
+                or os.path.basename(k) in iso.CONFIG_FILES}
+
+    @staticmethod
+    def _escalation_record(esc, rec) -> dict:
+        sp = esc.get("spend")
+        return {**{k: v for k, v in esc.items() if k != "spend"}, "reservation_id": getattr(sp, "last_reservation_id", None),
+                "reserved_usd": getattr(sp, "last_reserved_usd", None), "cost_usd": rec.get("cost_usd"), "remaining_usd": sp.remaining() if sp else None}
 
     def _planted(self, run, snap):
         """Which planted bugs the checks catch: evidence only. It informs and never gates: anything that goes wrong here (a bad mutant, a GitHub error fetching the
@@ -995,7 +1174,7 @@ class Pipeline:
 
     def _release(self, run, repo, ws, snap) -> dict:
         v = run.get("step:evaluate")
-        if not v or v.get("passed") is not True:
+        if not v or (v.get("passed") is not True and not self._only_non_critical(run, v)):
             raise Halt("failed", "verdict_failed", "no passing verdict is recorded")      # the gate: release never trusts a caller's flag
         if problems := examiner.unproven_high_risk(v.get("executions"), run.high_risk, v.get("high_risk_cases")):
             raise Halt("failed", "verdict_failed", "high-risk checks are not proven: " + "; ".join(problems[:5]))
@@ -1019,8 +1198,11 @@ class Pipeline:
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 with open(dst, "w", encoding="utf-8") as fh:
                     fh.write(content)
-            models = sorted({m for x in run.ledger.lines() if x.get("role") == "implement" for m in (x.get("model") or [])})
-            sha = gitops.commit_all(d, f"Release {run.product}\n\nRefs #{info['implement']}\nRun: {run.id}\nOrder: {run.order}\nBuilt with: {', '.join(models)}",
+            models = sorted({m for x in run.ledger.lines() if x.get("stage") == "implement" for m in (x.get("model") or [])})
+            caveat = "".join(f"\nFailed hidden check (non-critical): rule {f['rule']}, case {f['case']}: {f['reason']}" for f in v.get("failures") or [])
+            if caveat:
+                caveat = "\nReleased with non-critical failures:" + caveat
+            sha = gitops.commit_all(d, f"Release {run.product}\n\nRefs #{info['implement']}\nRun: {run.id}\nOrder: {run.order}\nBuilt with: {', '.join(models)}{caveat}",
                                     *self._ident(), env=dates)
             push = self.gh.push(d, run.get("step:repo")["clone_url"])
         except gitops.GitError as e:
