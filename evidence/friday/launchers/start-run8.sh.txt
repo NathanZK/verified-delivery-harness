@@ -1,0 +1,62 @@
+#!/bin/bash
+# Usage: start-friday.sh          fresh run (data/run8-learning.db must not exist)
+#        start-friday.sh resume   continue the interrupted run in data/run8-learning.db
+#        start-friday.sh check    no-cost configuration check
+# Holds no secrets: keys come from the main checkout's .env, the token from the keychain.
+W="<workspace>/sim-hours-run8"
+cd "$W" || exit 1
+set -a; . "$W/../verified-delivery-harness/.env"; set +a
+export TRANSPORT=relay SIMHOURS_RELAY_URL=https://simhours.10academy.org/api/mcp/relay
+export REPO_URL=https://github.com/NathanZK/verified-delivery-harness
+export HARNESS_PRODUCT=harness.product:DiscoveredProduct PIPELINE=1 DISCOVERY=1 DISCOVERY_MODEL_SOURCE=api
+export HARNESS_DB=data/run8-learning.db HARNESS_WORKDIR="$HOME/.vdh-harness/work-run8"
+export LEARNING_RELEASE=1
+export BUDGET_SECONDS=3600 BUDGET_AGENT_RUNS=12
+# one repair per task and two per Sim Hours run (order + change), at most $0.50 in total, only on the named model
+export ESCALATE_MAX_RUNS=1 ESCALATE_PAID_PER_RUN=2 ESCALATE_ALLOW_PAID=1 ESCALATE_LOWCOST_USD=0.50 ESCALATE_PAID_CEILING_USD=0.50
+unset ESCALATE_ALLOW_PREMIUM ESCALATE_PREMIUM_USD RELEASE_NONCRITICAL_RULES RELEASE_FAILING_TESTS   # every rule blocks
+export HARNESS_CARRIED_ANSWERS_FILE="$W/data/larkspur-confirmed.json" HARNESS_REFERENCE_FILE="$W/data/larkspur-handoff.md"
+export HARNESS_DEFERRABLE_FILE="$W/data/larkspur-deferrable.json"
+export CHECKS_SEE_SIGNATURES=1
+# builder and hidden checks are held to these functions, once the checkout supports it (the interface PR)
+grep -q HARNESS_INTERFACE_FILE harness/pipeline.py 2>/dev/null && export HARNESS_INTERFACE_FILE="$W/data/larkspur-interface.json"
+export API_AGENT_MAX_CALLS=40 API_AGENT_RETRIES=2 API_AGENT_RETRY_WAIT_S=30
+unset OPENROUTER_API_KEY_2
+# data/sandbox.py sends effort=low for GLM-5.3 and no reasoning field for qwen3-coder; the limit leaves room for a whole app in one answer.
+export API_AGENT_MAX_OUTPUT_TOKENS=32000 API_AGENT_TIMEOUT_S=900
+export HARNESS_GITHUB_LOGIN=verified-delivery-bot-dev HARNESS_ALLOW_GITHUB_WRITES=1
+export HARNESS_CHECKS_REPO=verified-delivery-bot-dev/vdh-hidden-checks
+HARNESS_GITHUB_TOKEN="$(security find-generic-password -a verified-delivery-bot-dev -s vdh-github-bot -w)" || exit 1
+export HARNESS_GITHUB_TOKEN
+B='{"agent":"api","model":"openrouter:z-ai/glm-5.3","accepts":["z-ai/glm-5.3","z-ai/glm-5.3-20260816"]}'
+C='{"agent":"api","model":"groq:openai/gpt-oss-120b","accepts":["openai/gpt-oss-120b"]}'
+E='{"agent":"api","model":"openrouter:qwen/qwen4-max","accepts":["qwen/qwen4-max","qwen/qwen4-max-20261115"],"tier":"lowcost","max_price":{"in":1.5,"out":4.5}}'
+# implement: a model with no reasoning mode (GLM-5.3 twice spent its whole output limit reasoning)
+I='{"agent":"api","model":"openrouter:qwen/qwen3-coder","accepts":["qwen/qwen3-coder","qwen/qwen3-coder-480b-a35b-07-25"]}'
+export HARNESS_ROUTES="{\"analyse\":$B,\"plan\":$B,\"implement\":$I,\"checks\":$C,\"implement.escalate\":$E}"
+[ "$1" = check ] && .venv/bin/python data/sandbox.py --selftest && exec .venv/bin/python -c 'import os
+from harness.router import load_routes; from harness.pipeline import ADAPTERS; from harness.product import load_product; from harness.config import Config
+r=load_routes(os.environ["HARNESS_ROUTES"],ADAPTERS); [r.resolve(x) for x in ("analyse","plan","implement","checks","implement.escalate")]
+p=load_product(os.environ["HARNESS_PRODUCT"]); c=Config.from_env(); from harness.core import _supplied; from harness.pipeline import PipelineConfig
+q=PipelineConfig.from_env(); items, ref, later=_supplied(c)
+assert len(items)==4 and ref and len(later)==8 and q.escalate_runs==1 and q.allow_paid and not q.allow_premium and q.paid_ceiling_usd==0.5 and not q.noncritical_rules and len(getattr(q,"interface",[]))==(5 if os.environ.get("HARNESS_INTERFACE_FILE") else 0)
+print("ok", "learning_release", getattr(q,"learning_release",False), "interface functions", len(getattr(q,"interface",[])), p.name, c.pipeline, c.discovery, c.db_path, bool(c.relay_key), [(x, r.resolve(x).model) for x in ("analyse","plan","implement","checks","implement.escalate")])
+print("carried rules", len(items), "deferrable", len(later), "reference chars", len(ref), "escalation", q.escalate_runs, q.paid_per_run, q.paid_ceiling_usd, "noncritical", q.noncritical_rules)'
+[ "$1" = check ] && exit 1   # a failed check never falls through to a start
+case "${1:-fresh}" in fresh|resume) export HARNESS_START="${1:-fresh}" ;; *) echo "usage: $0 [fresh|resume|check]" >&2; exit 2 ;; esac
+pgrep -f -- "-m harness|data/sandbox.py" >/dev/null && { echo "another harness is running; stop it first" >&2; exit 1; }
+if [ "$HARNESS_START" = fresh ]; then
+  [ -e data/run8-learning.db ] && { echo "data/run8-learning.db exists; a graded run needs a fresh database (or: $0 resume)" >&2; exit 1; }
+else
+  [ -e data/run8-learning.db ] || { echo "data/run8-learning.db does not exist; nothing to resume" >&2; exit 1; }
+  grep -q HARNESS_START harness/__main__.py || { echo "this checkout cannot check a resume (merge the resume PR)" >&2; exit 1; }
+  echo "resuming; a refusal is written to data/run8-learning.log" >&2
+fi
+git fetch -q origin main || exit 1
+[ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse 'origin/main^{tree}')" ] || { echo "this checkout is not at the latest main" >&2; exit 1; }
+git cat-file -p origin/main:harness/config.py | grep -q deferrable_file || { echo "main has no release-scope policy yet (merge the release-scope PR)" >&2; exit 1; }
+[ "$LEARNING_RELEASE" = 1 ] && ! grep -q LEARNING_RELEASE harness/pipeline.py && { echo "this checkout ignores LEARNING_RELEASE (merge the learning-release PR)" >&2; exit 1; }
+mkdir -p data
+echo $$ > data/run8-learning.pid
+echo "start $HARNESS_START learning_release=${LEARNING_RELEASE:-0} $(date -u +%FT%TZ) pid $$ commit $(git rev-parse HEAD)" >> data/run8-learning.log
+exec .venv/bin/python data/sandbox.py >> data/run8-learning.log 2>&1

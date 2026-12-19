@@ -14,8 +14,11 @@ polling, because its key belongs to the endpoint, not to a run. Other token-expi
 
 With `DISCOVERY=1` a model with no tools asks the client's registered people one question at a time, within a question and time budget, keeping a
 ledger of confirmed items (with a verbatim quote), assumptions, unresolved items and conflicts. The harness, not the model, then classes each
-requirement; only client-stated, evidenced and unflagged derived items become rules. The mold (`mold/<product>.md`) is the product's own sections plus
-that record, each line marked DISCOVERED, DERIVED or DEFAULT with its reason. `conversations/` keeps every question and answer.
+requirement; only client-stated, evidenced and unflagged derived items become rules. The mold (`mold/<name>.md`; `mold/discovered.md` for a product built
+from discovery) is the product's own sections plus that record, each line marked DISCOVERED, DERIVED or DEFAULT with its reason. An operator may also
+supply client answers from an earlier interview (each a checked rule), a never-quotable reference file, a list of optional statements and a list of
+functions the build must provide (README, Run). The builder and the interviewer are given the world's scenario instructions; the builder also gets each
+service tool's name and input schema, **not the shape of its result**. `conversations/` keeps every question and answer.
 
 ## Pipeline, routing and why
 
@@ -23,6 +26,9 @@ that record, each line marked DISCOVERED, DERIVED or DEFAULT with its reason. `c
 configuration (`HARNESS_ROUTES`); there is no default and no automatic choice of a cheaper or stronger model, except one optional, bounded
 escalation of `implement`. The router judges the model that actually ran. The check-writer must be a different model from every other role, so the
 examiner is a second opinion. Checks are written only after the builder's tree is frozen, so no examiner content exists while a builder runs. (§4–§7)
+
+Before any test runs, every root module must import. After a failed verdict a bounded repair may run on the escalation route, and all checks are run
+again (under learning release the strongest examined candidate is the one kept).
 
 ## Where the checks live, and what keeps builders from them
 
@@ -33,14 +39,16 @@ credential separation, not operating-system isolation:** agents run as the harne
 
 Every rule must be covered by at least one case. A product may name rules **high-risk** (`high_risk`, the only risk label): the harness attaches no
 domain meaning to it, so "moves money" is the product's judgement. Every case of such a rule runs at least twice, each execution in its own process,
-working directory and copy of the code; both outcomes are recorded, and release is refused unless every case has two distinct executions that passed. A
+working directory and copy of the code; both outcomes are recorded, and, without learning release, release is refused unless every case has two distinct executions that passed. A
 discovered product names all its rules high-risk, since nothing in the factory can rank an unseen client's rules. Other cases run once unless the
 examiner asks for up to five. This detects a result that varies between identical calls; it cannot observe a repeated side effect. (§6)
 
 ## Gate, release and ledger
 
 The examiner runs each case in a new process against a read-only copy of the frozen snapshot and compares in the harness. A release needs a passing
-verdict, and the pushed commit is built from that same snapshot (§8). Stages, including failed agent, check and verdict stages, and each discovery write ledger lines:
+verdict, and the pushed commit is built from that same snapshot (§8). **The exception is `LEARNING_RELEASE=1`**, for simulated exercises only: no quality
+result blocks a release, and the release, commit and report are marked LEARNING RELEASE with each defect. No code at all, the kill switch, the budget,
+a substituted model, integrity refusals and infrastructure failures still stop it. The Friday releases were made this way (RESULTS.md). Stages, including failed agent, check and verdict stages, and each discovery write ledger lines:
 time, the model that ran, tokens and cost only as the provider reported them. With `PIPELINE=0` there is no gate and no pipeline ledger.
 
 ## Deployment and the traffic channel
@@ -53,8 +61,9 @@ without `app` is answered by an in-process desk.
 ## Version routing and going live
 
 A change order either activates a new version at a virtual time on the same code (version schedule), or rebuilds from the mold, starts the new
-version beside the old, switches only when it is healthy, and lets the old one finish what it accepted before stopping it. Process isolation is an
-empty environment only, and no Sim Hours run has exercised this path.
+version beside the old, switches only when it is healthy, and lets the old one finish what it accepted before stopping it. A rebuild is pushed to a new product repository. Process
+isolation is an empty environment only. One Sim Hours run has exercised the rebuild and switch; the new version passed its checks and then handled no
+delivery (CLAIMS.md), because a health check and hidden cases do not show behaviour on live responses.
 
 ## What the factory assumes about software
 

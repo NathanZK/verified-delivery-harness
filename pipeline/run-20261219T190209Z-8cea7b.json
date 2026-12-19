@@ -1,0 +1,327 @@
+{
+ "product_inputs": {
+  "rules_digest": "0f720dc092da4cc94b350e7bd6f2c6f831dbcf4e9eb8c3213baf0697e6ebbaf7",
+  "rules_version": "",
+  "rules_source": "discovery: the client's people (ask_person), frozen requirements record",
+  "rule_ids": [
+   "C-1",
+   "C-2",
+   "C-3",
+   "C-4",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "high_risk_rules": [
+   "C-1",
+   "C-2",
+   "C-3",
+   "C-4",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "constraints": {}
+ },
+ "run_id": "run-20261219T190209Z-8cea7b",
+ "agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root",
+ "visible_tests": {
+  "passed": false,
+  "rounds": 4,
+  "exit": 1,
+  "severity": "critical",
+  "why": "the builder's own tests cannot be classified, so they block",
+  "failing": [
+   "test_app.py::test_missing_item_is_never_a_swap - AssertionError: asser..."
+  ],
+  "output": ".................................................F...........            [100%]\n=================================== FAILURES ===================================\n______________________ test_missing_item_is_never_a_swap _______________________\n\n    def test_missing_item_is_never_a_swap():\n        world = FakeWorld(base_ticket(subject=\"Missing meal\", body=\"The Chicken Curry was missing, please swap it.\"),\n                          base_order(), base_subscription())\n        deliver(world)\n        assert \"subscription_swap\" not in world.tools()\n>       assert len(world.args_for(\"payments_refund\")) == 1\nE       AssertionError: assert 0 == 1\nE        +  where 0 = len([])\nE        +    where [] = args_for('payments_refund')\nE        +      where args_for = <test_app.FakeWorld object at 0x1097266c0>.args_for\n\ntest_app.py:459: AssertionError\n=========================== short test summary info ============================\nFAILED test_app.py::test_missing_item_is_never_a_swap - AssertionError: asser...\n1 failed, 60 passed in 0.05s\n"
+ },
+ "frozen": {
+  "tree_digest": "403e85987f3679516348b16188713cb25af6a4c37e0d3d347b78c37d47b5c71a",
+  "at": 1797707427.931158,
+  "files": 4,
+  "left_out_by_policy": []
+ },
+ "verdict": {
+  "cases": 10,
+  "failed": 0,
+  "failed_rules": [],
+  "isolated": false,
+  "runs_per_rule": {
+   "E-1": 3,
+   "C-3": 3,
+   "E-2": 3,
+   "C-2": 3,
+   "E-3": 3,
+   "C-4": 3,
+   "E-4": 3,
+   "C-1": 3
+  },
+  "high_risk": [
+   {
+    "case": 0,
+    "rule": "E-1",
+    "runs": [
+     {
+      "execution": "c-f1db9969c82c4d80bc5c69c16578cc3c",
+      "pid": 80649,
+      "passed": true
+     },
+     {
+      "execution": "c-4b6c97bc74a948298231340fe72e37a6",
+      "pid": 80650,
+      "passed": true
+     },
+     {
+      "execution": "c-6e4c28887939475e83cbfb9b6c915963",
+      "pid": 80651,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 1,
+    "rule": "C-3",
+    "runs": [
+     {
+      "execution": "c-d9e7a0dca58443ea93abb4488579c67a",
+      "pid": 80652,
+      "passed": true
+     },
+     {
+      "execution": "c-3561d692db734db9aea66c984683a0e7",
+      "pid": 80653,
+      "passed": true
+     },
+     {
+      "execution": "c-f9a298ac7f1c494e85e5e060e78ec8b1",
+      "pid": 80654,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 2,
+    "rule": "E-1",
+    "runs": [
+     {
+      "execution": "c-e53d00f8646d4a0597795f9636f61e6a",
+      "pid": 80655,
+      "passed": true
+     },
+     {
+      "execution": "c-f06efd3ab94b4105a1f4b2c6b0cfd7aa",
+      "pid": 80656,
+      "passed": true
+     },
+     {
+      "execution": "c-bd586417ffe34eef927be064bf178864",
+      "pid": 80657,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 3,
+    "rule": "C-3",
+    "runs": [
+     {
+      "execution": "c-d41ddbc7e1034f87b00791ef1031b07d",
+      "pid": 80658,
+      "passed": true
+     },
+     {
+      "execution": "c-c3465d1b07014f659f243f18129ae813",
+      "pid": 80659,
+      "passed": true
+     },
+     {
+      "execution": "c-c676e8006e024c3180216b655d22d2c5",
+      "pid": 80660,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 4,
+    "rule": "E-2",
+    "runs": [
+     {
+      "execution": "c-03b3938ecda048cb98fb0f2bc1316fdb",
+      "pid": 80661,
+      "passed": true
+     },
+     {
+      "execution": "c-fe49dac6041049ba9d457593c6ba2c98",
+      "pid": 80662,
+      "passed": true
+     },
+     {
+      "execution": "c-15c7684b64bd4b7298df8404b20eeceb",
+      "pid": 80663,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 5,
+    "rule": "C-2",
+    "runs": [
+     {
+      "execution": "c-553870f287e34291ad22f18b9e68377a",
+      "pid": 80664,
+      "passed": true
+     },
+     {
+      "execution": "c-bb3b1deb8ca44ed18ff538c9fbf5df60",
+      "pid": 80665,
+      "passed": true
+     },
+     {
+      "execution": "c-10fce4a71e434f2797997ba604cc9bd7",
+      "pid": 80666,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 6,
+    "rule": "E-3",
+    "runs": [
+     {
+      "execution": "c-515a4fd365984983b9cf97c0be7b8009",
+      "pid": 80667,
+      "passed": true
+     },
+     {
+      "execution": "c-44da9005d69243e88a2d7cedb9cd7a04",
+      "pid": 80668,
+      "passed": true
+     },
+     {
+      "execution": "c-f88236ca9b254118a552a8459576653a",
+      "pid": 80669,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 7,
+    "rule": "C-4",
+    "runs": [
+     {
+      "execution": "c-6f73ea581b164c51a383afaaf0f9c6dc",
+      "pid": 80670,
+      "passed": true
+     },
+     {
+      "execution": "c-ecb34c2bb4f64afc95160bf3e3b121fb",
+      "pid": 80671,
+      "passed": true
+     },
+     {
+      "execution": "c-e33dfa22b8ee44a59cb4ddbef71ee365",
+      "pid": 80672,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 8,
+    "rule": "E-4",
+    "runs": [
+     {
+      "execution": "c-4686d4d0b1174613a1969f91011eb20d",
+      "pid": 80673,
+      "passed": true
+     },
+     {
+      "execution": "c-b39c744d4d28432cb36fb2a562a36274",
+      "pid": 80674,
+      "passed": true
+     },
+     {
+      "execution": "c-c38b52d482ef4680ad829e68dc39e3b2",
+      "pid": 80675,
+      "passed": true
+     }
+    ]
+   },
+   {
+    "case": 9,
+    "rule": "C-1",
+    "runs": [
+     {
+      "execution": "c-96cf367d9b704c6e88e680a7bfee7d1c",
+      "pid": 80676,
+      "passed": true
+     },
+     {
+      "execution": "c-6d8d3cb66ead4593bc337208746cc38e",
+      "pid": 80677,
+      "passed": true
+     },
+     {
+      "execution": "c-43f04dc704ef468db9d70592af23f9fa",
+      "pid": 80678,
+      "passed": true
+     }
+    ]
+   }
+  ]
+ },
+ "release_decision": {
+  "attempt": 1,
+  "passed": true,
+  "cases": 10,
+  "failed": 0,
+  "tree_digest": "403e85987f3679516348b16188713cb25af6a4c37e0d3d347b78c37d47b5c71a",
+  "released_despite_failed_checks": false,
+  "failures": []
+ },
+ "verdict_history": [
+  {
+   "attempt": 1,
+   "passed": true,
+   "cases": 10,
+   "failed": 0,
+   "tree_digest": "403e85987f3679516348b16188713cb25af6a4c37e0d3d347b78c37d47b5c71a",
+   "released_despite_failed_checks": false,
+   "failures": []
+  }
+ ],
+ "learning_release": {
+  "cases": 10,
+  "failed": 0,
+  "rules": [],
+  "builder_checks": [
+   "test_app.py::test_missing_item_is_never_a_swap"
+  ],
+  "commit": "6a4f7461b2a5d3c6efda8b2cb59f11a7fe1cdbc4"
+ },
+ "outcome": {
+  "run_id": "run-20261219T190209Z-8cea7b",
+  "state": "released",
+  "reason": "learning_release_tests_failed",
+  "detail": "",
+  "release": {
+   "learning": {
+    "cases": 10,
+    "failed": 0,
+    "rules": [],
+    "builder_checks": [
+     "test_app.py::test_missing_item_is_never_a_swap"
+    ]
+   },
+   "commit": "6a4f7461b2a5d3c6efda8b2cb59f11a7fe1cdbc4",
+   "remote_sha": "6a4f7461b2a5d3c6efda8b2cb59f11a7fe1cdbc4",
+   "repo_url": "https://github.com/verified-delivery-bot-dev/vdh-discovered-larkspur-change-1-691b72a6",
+   "issue": 4,
+   "isolated": false,
+   "snapshot": "<home>/.vdh-harness/work-run8/harness/frozen/run-20261219T190209Z-8cea7b",
+   "tree_digest": "403e85987f3679516348b16188713cb25af6a4c37e0d3d347b78c37d47b5c71a"
+  }
+ }
+}

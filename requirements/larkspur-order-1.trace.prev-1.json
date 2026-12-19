@@ -1,0 +1,88 @@
+{
+ "schema": 1,
+ "run_id": "run-20261219T153753Z-59306f",
+ "state": "failed",
+ "reason": "verdict_failed",
+ "requirements": {
+  "carried-1": {
+   "rule_ids": [
+    "E-1"
+   ],
+   "failed": true
+  },
+  "carried-2": {
+   "rule_ids": [
+    "E-2"
+   ],
+   "failed": true
+  },
+  "carried-3": {
+   "rule_ids": [
+    "E-3"
+   ],
+   "failed": true
+  },
+  "carried-4": {
+   "rule_ids": [
+    "E-4"
+   ],
+   "failed": true
+  },
+  "new-carried-1": {
+   "rule_ids": [
+    "C-1"
+   ],
+   "failed": true
+  },
+  "cutoff-exact-time": {
+   "rule_ids": [
+    "C-2"
+   ],
+   "failed": true
+  },
+  "missing-item-refund": {
+   "rule_ids": [
+    "C-3"
+   ],
+   "failed": true
+  },
+  "spoiled-item-credit": {
+   "rule_ids": [
+    "C-4"
+   ],
+   "failed": true
+  }
+ },
+ "unruled": {
+  "new-carried-4": "class not checkable",
+  "refund-approval-limit": "class not checkable",
+  "allergen-swap-refusal": "class not checkable",
+  "accounts-notification-method": "class not checkable",
+  "kitchen-late-notification": "class not checkable",
+  "rel-cutoff-timezones": "unconfirmed: derived by engineering, not stated by the client",
+  "sec-approval-enforcement": "class not checkable",
+  "priv-photo-handling": "unconfirmed: derived by engineering, not stated by the client",
+  "cons-idempotency": "unconfirmed: derived by engineering, not stated by the client",
+  "obs-audit-logging": "class not checkable",
+  "int-payment-kitchen": "unconfirmed: derived by engineering, not stated by the client",
+  "data-validation-evidence": "unconfirmed: derived by engineering, not stated by the client"
+ },
+ "failed_requirements": [
+  "carried-1",
+  "carried-2",
+  "carried-3",
+  "carried-4",
+  "cutoff-exact-time",
+  "missing-item-refund",
+  "new-carried-1",
+  "spoiled-item-credit"
+ ],
+ "unmapped_failed_rules": [],
+ "cases": 8,
+ "stages_reached": [
+  "product_inputs",
+  "frozen",
+  "verdict",
+  "outcome"
+ ]
+}

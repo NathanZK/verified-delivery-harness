@@ -1,0 +1,43 @@
+{
+ "product_inputs": {
+  "rules_digest": "533477d81be12c15e120f23dbe42490b99e625de0654a40de8305d41ba65f7a5",
+  "rules_version": "",
+  "rules_source": "discovery: the client's people (ask_person), frozen requirements record",
+  "rule_ids": [
+   "C-1",
+   "C-2",
+   "C-3",
+   "C-4",
+   "C-5",
+   "C-6",
+   "C-7",
+   "D-1",
+   "D-2",
+   "D-3",
+   "D-5"
+  ],
+  "high_risk_rules": [
+   "C-1",
+   "C-2",
+   "C-3",
+   "C-4",
+   "C-5",
+   "C-6",
+   "C-7",
+   "D-1",
+   "D-2",
+   "D-3",
+   "D-5"
+  ],
+  "constraints": {}
+ },
+ "run_id": "run-20261219T125650Z-4735a6",
+ "agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root",
+ "outcome": {
+  "run_id": "run-20261219T125650Z-4735a6",
+  "state": "failed",
+  "reason": "bad_answer",
+  "detail": "AgentError: api_agent: finish_reason length",
+  "release": null
+ }
+}

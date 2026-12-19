@@ -1,0 +1,77 @@
+{
+ "schema": 1,
+ "run_id": "run-20261219T173049Z-b54ca7",
+ "state": "released",
+ "reason": "learning_release_verdict_failed",
+ "requirements": {
+  "carried-1": {
+   "rule_ids": [
+    "E-1"
+   ],
+   "failed": true
+  },
+  "carried-2": {
+   "rule_ids": [
+    "E-2"
+   ],
+   "failed": true
+  },
+  "carried-3": {
+   "rule_ids": [
+    "E-3"
+   ],
+   "failed": true
+  },
+  "carried-4": {
+   "rule_ids": [
+    "E-4"
+   ],
+   "failed": true
+  },
+  "new-carried-1": {
+   "rule_ids": [
+    "C-2"
+   ],
+   "failed": true
+  },
+  "unres-approval": {
+   "rule_ids": [
+    "C-3"
+   ],
+   "failed": true
+  }
+ },
+ "unruled": {
+  "brief-1": "deferred: the operator listed this statement as optional",
+  "new-carried-2": "class not checkable",
+  "new-carried-3": "class not checkable",
+  "new-carried-4": "class not checkable",
+  "unres-cutoff-exact": "class not checkable",
+  "unres-accounts-notify": "class not checkable",
+  "rel-reliability-1": "class not checkable",
+  "sec-security-1": "unconfirmed: derived by engineering, not stated by the client",
+  "pri-privacy-1": "class not checkable",
+  "con-consistency-1": "class not checkable",
+  "obs-observability-1": "unconfirmed: derived by engineering, not stated by the client",
+  "int-integration-1": "unconfirmed: derived by engineering, not stated by the client",
+  "dat-data-handling-1": "class not checkable",
+  "x-brief-1": "class not checkable",
+  "x-brief-1-update": "class not checkable"
+ },
+ "failed_requirements": [
+  "carried-1",
+  "carried-2",
+  "carried-3",
+  "carried-4",
+  "new-carried-1",
+  "unres-approval"
+ ],
+ "unmapped_failed_rules": [],
+ "cases": 10,
+ "stages_reached": [
+  "product_inputs",
+  "frozen",
+  "verdict",
+  "outcome"
+ ]
+}

@@ -1,0 +1,460 @@
+{
+ "product_inputs": {
+  "rules_digest": "5aff7e3409ae835ba520f565df35f997fb5956da0ca584a94233edb69deb6c36",
+  "rules_version": "",
+  "rules_source": "discovery: the client's people (ask_person), frozen requirements record",
+  "rule_ids": [
+   "C-2",
+   "C-3",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "high_risk_rules": [
+   "C-2",
+   "C-3",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "constraints": {}
+ },
+ "run_id": "run-20261219T173049Z-b54ca7",
+ "agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root",
+ "visible_tests": {
+  "passed": false,
+  "rounds": 4,
+  "exit": 2,
+  "severity": "critical",
+  "why": "the builder's own tests cannot be classified, so they block",
+  "failing": [],
+  "output": "\n==================================== ERRORS ====================================\n_________________________ ERROR collecting test_app.py _________________________\ntest_app.py:13: in <module>\n    import app\napp.py:232: in <module>\n    n\nE   NameError: name 'n' is not defined\n=========================== short test summary info ============================\nERROR test_app.py - NameError: name 'n' is not defined\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.05s\n"
+ },
+ "frozen": {
+  "tree_digest": "2180f0b26b52a5df1c0effc5e4044a0256770bda25a2c37520c059cc152f2605",
+  "at": 1797701830.836776,
+  "files": 4,
+  "left_out_by_policy": []
+ },
+ "verdict": {
+  "cases": 10,
+  "failed": 10,
+  "failed_rules": [
+   "C-2",
+   "C-3",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "isolated": false,
+  "runs_per_rule": {
+   "E-1": 3,
+   "C-2": 3,
+   "E-2": 2,
+   "C-3": 2,
+   "E-3": 2,
+   "E-4": 2
+  },
+  "high_risk": [
+   {
+    "case": 0,
+    "rule": "E-1",
+    "runs": [
+     {
+      "execution": "c-6553fb40321447e398c71cb31431cabe",
+      "pid": 88545,
+      "passed": false
+     },
+     {
+      "execution": "c-ec10dc8256c44f48b320a084ae80102a",
+      "pid": 88546,
+      "passed": false
+     },
+     {
+      "execution": "c-65cf8a89c3204623b807684d5827d0cc",
+      "pid": 88548,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 1,
+    "rule": "C-2",
+    "runs": [
+     {
+      "execution": "c-6fd35a7a466549b3ab50382154da4c2b",
+      "pid": 88549,
+      "passed": false
+     },
+     {
+      "execution": "c-53ad110bed0e45b49a63ad37b907b5cf",
+      "pid": 88550,
+      "passed": false
+     },
+     {
+      "execution": "c-1a2a427b845047bea161a16a9bb2276c",
+      "pid": 88551,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 2,
+    "rule": "E-1",
+    "runs": [
+     {
+      "execution": "c-86d044b2de8149e986fa1461af251d12",
+      "pid": 88552,
+      "passed": false
+     },
+     {
+      "execution": "c-43c8ad9dcd3b444093f748fe93d4e6b4",
+      "pid": 88553,
+      "passed": false
+     },
+     {
+      "execution": "c-9f78c37c6bc840b5857bb6dee0cd243a",
+      "pid": 88554,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 3,
+    "rule": "C-2",
+    "runs": [
+     {
+      "execution": "c-32362dd68e0b48739c3e036716092050",
+      "pid": 88555,
+      "passed": false
+     },
+     {
+      "execution": "c-f48974f83dd44ba7a9f61b6a1a0f0705",
+      "pid": 88556,
+      "passed": false
+     },
+     {
+      "execution": "c-b0f17708bfaf415aafc086b24fca5ed9",
+      "pid": 88557,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 4,
+    "rule": "E-2",
+    "runs": [
+     {
+      "execution": "c-f2a74cee51e849c7aafb2e48cd65560e",
+      "pid": 88558,
+      "passed": false
+     },
+     {
+      "execution": "c-9a88ca4cf97e498c84f2c28b3a03a7b5",
+      "pid": 88559,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 5,
+    "rule": "C-3",
+    "runs": [
+     {
+      "execution": "c-f80413c83f5340f6a3bc6d1f6a8d8258",
+      "pid": 88560,
+      "passed": false
+     },
+     {
+      "execution": "c-463bed6c872947d592d6df1866aa79d1",
+      "pid": 88565,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 6,
+    "rule": "E-3",
+    "runs": [
+     {
+      "execution": "c-1922bce004e843a6a4033e3dc8df4c3b",
+      "pid": 88570,
+      "passed": false
+     },
+     {
+      "execution": "c-978f54bba85846f1b12b316d5c80a086",
+      "pid": 88571,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 7,
+    "rule": "E-3",
+    "runs": [
+     {
+      "execution": "c-303d603b38f74cb99794c1d6ba270186",
+      "pid": 88572,
+      "passed": false
+     },
+     {
+      "execution": "c-d75494a3788640338ff91fd307f63f1a",
+      "pid": 88573,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 8,
+    "rule": "E-4",
+    "runs": [
+     {
+      "execution": "c-b4b6553a7c7c482cb7d4f854358a4383",
+      "pid": 88574,
+      "passed": false
+     },
+     {
+      "execution": "c-0ba65377ac11426ba5e568bcd433ca26",
+      "pid": 88575,
+      "passed": false
+     }
+    ]
+   },
+   {
+    "case": 9,
+    "rule": "E-4",
+    "runs": [
+     {
+      "execution": "c-3e11985aee28489699d7870d6b54ccc2",
+      "pid": 88576,
+      "passed": false
+     },
+     {
+      "execution": "c-4d240d03c9c34dfdb1229c4271469d47",
+      "pid": 88577,
+      "passed": false
+     }
+    ]
+   }
+  ]
+ },
+ "release_decision": {
+  "attempt": 1,
+  "passed": false,
+  "cases": 10,
+  "failed": 10,
+  "tree_digest": "2180f0b26b52a5df1c0effc5e4044a0256770bda25a2c37520c059cc152f2605",
+  "released_despite_failed_checks": false,
+  "failures": [
+   {
+    "case": 0,
+    "rule": "E-1",
+    "call": "app:cutoff_for",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 1,
+    "rule": "C-2",
+    "call": "app:cutoff_for",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 2,
+    "rule": "E-1",
+    "call": "app:applies_to",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 3,
+    "rule": "C-2",
+    "call": "app:applies_to",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 4,
+    "rule": "E-2",
+    "call": "app:missing_item_resolution",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 5,
+    "rule": "C-3",
+    "call": "app:missing_item_resolution",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 6,
+    "rule": "E-3",
+    "call": "app:spoiled_item_resolution",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 7,
+    "rule": "E-3",
+    "call": "app:spoiled_item_resolution",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 8,
+    "rule": "E-4",
+    "call": "app:swap_decision",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   },
+   {
+    "case": 9,
+    "rule": "E-4",
+    "call": "app:swap_decision",
+    "severity": "critical",
+    "reason": "a high-risk rule"
+   }
+  ]
+ },
+ "verdict_history": [
+  {
+   "attempt": 1,
+   "passed": false,
+   "cases": 10,
+   "failed": 10,
+   "tree_digest": "2180f0b26b52a5df1c0effc5e4044a0256770bda25a2c37520c059cc152f2605",
+   "released_despite_failed_checks": false,
+   "failures": [
+    {
+     "case": 0,
+     "rule": "E-1",
+     "call": "app:cutoff_for",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 1,
+     "rule": "C-2",
+     "call": "app:cutoff_for",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 2,
+     "rule": "E-1",
+     "call": "app:applies_to",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 3,
+     "rule": "C-2",
+     "call": "app:applies_to",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 4,
+     "rule": "E-2",
+     "call": "app:missing_item_resolution",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 5,
+     "rule": "C-3",
+     "call": "app:missing_item_resolution",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 6,
+     "rule": "E-3",
+     "call": "app:spoiled_item_resolution",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 7,
+     "rule": "E-3",
+     "call": "app:spoiled_item_resolution",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 8,
+     "rule": "E-4",
+     "call": "app:swap_decision",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    },
+    {
+     "case": 9,
+     "rule": "E-4",
+     "call": "app:swap_decision",
+     "severity": "critical",
+     "reason": "a high-risk rule"
+    }
+   ]
+  }
+ ],
+ "escalation": [
+  {
+   "outcome": "not_run",
+   "why": "task_limit",
+   "tier": "lowcost",
+   "requested_model": "openrouter:qwen/qwen4-max"
+  }
+ ],
+ "learning_release": {
+  "cases": 10,
+  "failed": 10,
+  "rules": [
+   "C-2",
+   "C-3",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "builder_checks": [
+   "exit 2"
+  ],
+  "commit": "332b5f3e33bf70ac35ee5cef111fc46992c22b04"
+ },
+ "outcome": {
+  "run_id": "run-20261219T173049Z-b54ca7",
+  "state": "released",
+  "reason": "learning_release_verdict_failed",
+  "detail": "",
+  "release": {
+   "learning": {
+    "cases": 10,
+    "failed": 10,
+    "rules": [
+     "C-2",
+     "C-3",
+     "E-1",
+     "E-2",
+     "E-3",
+     "E-4"
+    ],
+    "builder_checks": [
+     "exit 2"
+    ]
+   },
+   "commit": "332b5f3e33bf70ac35ee5cef111fc46992c22b04",
+   "remote_sha": "332b5f3e33bf70ac35ee5cef111fc46992c22b04",
+   "repo_url": "https://github.com/verified-delivery-bot-dev/vdh-discovered-larkspur-order-1-5dedc071",
+   "issue": 4,
+   "isolated": false,
+   "snapshot": "<home>/.vdh-harness/work/harness/frozen/run-20261219T173049Z-b54ca7",
+   "tree_digest": "2180f0b26b52a5df1c0effc5e4044a0256770bda25a2c37520c059cc152f2605"
+  }
+ }
+}

@@ -1,0 +1,171 @@
+{
+ "items": [
+  {
+   "id": "carried-1",
+   "kind": "confirmed",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "sources": [
+    {
+     "ref": "d1",
+     "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week."
+    }
+   ],
+   "who": "Declan",
+   "note": "answered by Declan in an earlier interview, carried by the operator"
+  },
+  {
+   "id": "carried-2",
+   "kind": "confirmed",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [
+    {
+     "ref": "d2",
+     "quote": "Missing items are refunded to the card at the meal's price."
+    }
+   ],
+   "who": "Aoife",
+   "note": "answered by Aoife in an earlier interview, carried by the operator"
+  },
+  {
+   "id": "carried-3",
+   "kind": "confirmed",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [
+    {
+     "ref": "d3",
+     "quote": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money."
+    }
+   ],
+   "who": "Aoife",
+   "note": "answered by Aoife in an earlier interview, carried by the operator"
+  },
+  {
+   "id": "carried-4",
+   "kind": "confirmed",
+   "text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "sources": [
+    {
+     "ref": "d4",
+     "quote": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer."
+    }
+   ],
+   "who": "Declan",
+   "note": "answered by Declan in an earlier interview, carried by the operator"
+  }
+ ],
+ "transcript": [],
+ "questions_used": 0,
+ "status": "degraded",
+ "stop_reason": "discovery_error:Refused",
+ "providers": {
+  "source": "api"
+ },
+ "schema": 1,
+ "purpose": "The build can be specified without guessing any decision the client owns.",
+ "requirements": [
+  {
+   "id": "carried-1",
+   "class": "evidence",
+   "type": "rule",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "sources": [
+    {
+     "ref": "d1",
+     "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "E-1",
+   "rule_text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "answered by Declan in an earlier interview, carried by the operator",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "carried-2",
+   "class": "evidence",
+   "type": "rule",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [
+    {
+     "ref": "d2",
+     "quote": "Missing items are refunded to the card at the meal's price."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "E-2",
+   "rule_text": "Missing items are refunded to the card at the meal's price.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "answered by Aoife in an earlier interview, carried by the operator",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "carried-3",
+   "class": "evidence",
+   "type": "rule",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [
+    {
+     "ref": "d3",
+     "quote": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "E-3",
+   "rule_text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "answered by Aoife in an earlier interview, carried by the operator",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "carried-4",
+   "class": "evidence",
+   "type": "rule",
+   "text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "sources": [
+    {
+     "ref": "d4",
+     "quote": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "E-4",
+   "rule_text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "answered by Declan in an earlier interview, carried by the operator",
+   "supersedes": [],
+   "disputed_by": []
+  }
+ ],
+ "judgement": {
+  "purpose": "The build can be specified without guessing any decision the client owns.",
+  "verdict": "undetermined",
+  "why": [
+   "run status is degraded",
+   "a stage did not run",
+   "no coverage assessment"
+  ],
+  "areas": [],
+  "journeys": [],
+  "open_questions": [],
+  "decisions_pending": [],
+  "stage_errors": [],
+  "limits": "No method reliably detects omissions (research #18): this judges only what was explored, not what nobody thought to ask.",
+  "disputed_requirements": {}
+ }
+}

@@ -1,0 +1,1 @@
+{"at": "2026-12-19T15:00:10Z", "stage": "discovery", "attempt": "larkspur-order-1", "sim_run": "01a28ed0-67a9-711b-8172-fe1e40a62f00", "order": "larkspur-order-1", "product": "discovered", "outcome": "degraded", "seconds": 57.46, "questions": 0, "model": [], "model_calls": 0, "tokens": null, "tokens_complete": false, "resumed": false, "cost_usd": null}

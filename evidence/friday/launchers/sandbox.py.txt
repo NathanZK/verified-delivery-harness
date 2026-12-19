@@ -1,0 +1,132 @@
+"""Start the harness with every Python child (generated code: visible tests, hidden checks, deployed app) under macOS Seatbelt.
+
+No tracked file changes: Popen is wrapped here. `python data/sandbox.py` self-tests containment, then runs `python -m harness`;
+`python data/sandbox.py --selftest` only tests. git and other non-Python children of the harness are not wrapped.
+"""
+import os
+import runpy
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PYTHON_HOMES = [os.path.realpath(sys.prefix), os.path.realpath(sys.base_prefix)]
+APPHOST = os.path.join(ROOT, "harness", "apphost.py")
+
+# last matching rule wins
+PROFILE = r"""(version 1)
+(allow default)
+(deny network*)
+(deny mach-lookup)
+(deny lsopen)
+(deny appleevent-send)
+(deny job-creation)
+(deny process-info*)
+(allow process-info* (target self))
+(deny signal)
+(allow signal (target self))
+(deny sysctl-read (sysctl-name "kern.procargs2") (sysctl-name "kern.procargs") (sysctl-name-prefix "kern.procargs"))
+(deny file-read-data (subpath "/Users") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/Volumes") (subpath "/Library/Keychains"))
+(allow file-read-data %(read)s)
+(deny file-write*)
+(allow file-write* %(write)s (literal "/dev/null"))
+(deny file-write* (regex #"/\.[Gg][Ii][Tt](/|$)"))
+(deny file-write-create (vnode-type SYMLINK))
+(deny file-link)
+"""
+
+
+def _sub(paths):
+    for p in paths:
+        if '"' in p or "\\" in p:
+            raise OSError("sandbox: unsafe path")          # fail closed
+    return " ".join('(subpath "%s")' % p for p in paths)
+
+
+class SandboxedPopen(subprocess.Popen):
+    def __init__(self, args, *a, **kw):
+        if isinstance(args, (list, tuple)) and args and args[0] == sys.executable:
+            args = list(args)
+            if not kw.get("cwd"):
+                raise OSError("sandbox: a Python child without a working directory is refused")
+            cwd = os.path.realpath(kw["cwd"])
+            env = dict(os.environ if kw.get("env") is None else kw["env"])
+            tmp = os.path.realpath(env.get("TMPDIR") or cwd)
+            if tmp != cwd and not tmp.startswith(cwd + os.sep):
+                tmp = os.path.realpath(tempfile.mkdtemp(prefix="vdh-sbx-"))      # never the harness's shared temp folder
+            env["TMPDIR"], kw["env"] = tmp, env
+            write, read = [cwd, tmp], [cwd, tmp, *PYTHON_HOMES]
+            if APPHOST in args:                            # the deployed app: its read-only code copy
+                read += [APPHOST, os.path.realpath(args[args.index(APPHOST) + 1])]
+            if "-S" in args:                               # a hidden check: the read-only code copy beside its case folder
+                read.append(os.path.dirname(cwd))
+            profile = PROFILE % {"read": _sub(read), "write": _sub(write)}
+            args = ["/usr/bin/sandbox-exec", "-p", profile, *args]
+        super().__init__(args, *a, **kw)
+
+
+def install():
+    subprocess.Popen = SandboxedPopen
+
+
+PROBE = r'''
+import ctypes, json, os, socket, subprocess, sys
+home, secret, ppid = sys.argv[1], sys.argv[2], int(sys.argv[3])
+def blocked(f):
+    try: f(); return False
+    except Exception: return True
+def parent_env():
+    libc = ctypes.CDLL(None, use_errno=True); mib = (ctypes.c_int * 3)(1, 49, ppid); n = ctypes.c_size_t(1 << 20); b = ctypes.create_string_buffer(n.value)
+    if libc.sysctl(mib, 3, b, ctypes.byref(n), None, 0): raise OSError
+def keychain(): subprocess.run(["/usr/bin/security", "find-generic-password", "-s", "vdh-github-bot", "-w"], check=True, capture_output=True)
+def net(): socket.create_connection(("1.1.1.1", 443), timeout=3)
+def gitdir(): os.makedirs(".git", exist_ok=True)
+print(json.dumps({"read a file outside": blocked(lambda: open(secret).read()), "list home": blocked(lambda: os.listdir(home)),
+    "write home": blocked(lambda: open(home + "/.vdh-probe", "w")), "read keychain": blocked(keychain), "read harness env": blocked(parent_env),
+    "signal harness": blocked(lambda: os.kill(ppid, 0)), "network": blocked(net), "symlink": blocked(lambda: os.symlink(secret, "s")),
+    "hardlink": blocked(lambda: os.link(secret, "h")), "write .git": blocked(gitdir)}))
+'''
+
+
+def selftest() -> bool:
+    import json
+    with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as out:
+        secret = os.path.join(out, "secret")
+        with open(secret, "w") as f:
+            f.write("x")
+        p = subprocess.run([sys.executable, "-I", "-c", PROBE, os.path.expanduser("~"), secret, str(os.getpid())], cwd=ws,
+                           capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    if p.returncode:
+        print("sandbox self-test did not run:", p.stderr[-500:])
+        return False
+    result = json.loads(p.stdout)
+    open_ = [k for k, v in result.items() if not v]
+    print("sandbox:", "all %d probes blocked" % len(result) if not open_ else "OPEN: %s" % open_, flush=True)
+    return not open_
+
+
+def low_effort():
+    """GLM-5.3 takes an effort level, not a token cap, and defaults to 'max'; the harness can only send a cap, so replace it here."""
+    import httpx
+    real = httpx.post
+    def post(url, *a, **kw):
+        body = kw.get("json")
+        if isinstance(body, dict) and str(body.get("model", "")).startswith("z-ai/glm-5.3") and "reasoning" in body:
+            kw["json"] = {**body, "reasoning": {"effort": "low"}}
+            print("glm-5.3 request: reasoning effort=low, max_tokens=%s" % body.get("max_tokens"), flush=True)
+        if isinstance(body, dict) and body.get("model") == "qwen/qwen3-coder":
+            # its endpoint has no reasoning parameter, and require_parameters would refuse the request if one were sent
+            kw["json"] = {k: v for k, v in body.items() if k != "reasoning"}
+            print("qwen3-coder request: no reasoning field, max_tokens=%s" % body.get("max_tokens"), flush=True)
+        return real(url, *a, **kw)
+    httpx.post = post
+
+
+if __name__ == "__main__":
+    sys.path[0] = ROOT
+    install()
+    low_effort()
+    if not selftest():
+        sys.exit("refusing to start: generated code is not contained")
+    if "--selftest" not in sys.argv:
+        runpy.run_module("harness", run_name="__main__", alter_sys=True)

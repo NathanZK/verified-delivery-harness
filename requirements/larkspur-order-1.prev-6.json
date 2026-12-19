@@ -1,0 +1,900 @@
+{
+ "status": "degraded",
+ "stop_reason": "model_quota",
+ "questions_used": 11,
+ "informative_answers": 5,
+ "providers": {
+  "used": {
+   "gemini/gemini-3.5-flash-lite": 16,
+   "groq/openai/gpt-oss-120b": 3
+  },
+  "fallbacks": [
+   {
+    "turn": 2,
+    "to": "groq/openai/gpt-oss-120b",
+    "from": "gemini",
+    "reason": "gemini: unavailable: HTTP 503 UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
+   },
+   {
+    "turn": 6,
+    "to": "groq/openai/gpt-oss-120b",
+    "from": "gemini",
+    "reason": "gemini: unavailable: HTTP 503 UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
+   },
+   {
+    "turn": 11,
+    "to": "groq/openai/gpt-oss-120b",
+    "from": "gemini",
+    "reason": "gemini: unavailable: HTTP 503 UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
+   }
+  ],
+  "source": "api"
+ },
+ "items": [
+  {
+   "id": "carried-1",
+   "kind": "confirmed",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "sources": [
+    {
+     "ref": "d1",
+     "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week."
+    }
+   ],
+   "who": "Declan",
+   "note": "answered by Declan in an earlier interview, carried by the operator"
+  },
+  {
+   "id": "carried-2",
+   "kind": "confirmed",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [
+    {
+     "ref": "d2",
+     "quote": "Missing items are refunded to the card at the meal's price."
+    }
+   ],
+   "who": "Aoife",
+   "note": "answered by Aoife in an earlier interview, carried by the operator"
+  },
+  {
+   "id": "carried-3",
+   "kind": "confirmed",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [
+    {
+     "ref": "d3",
+     "quote": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money."
+    }
+   ],
+   "who": "Aoife",
+   "note": "answered by Aoife in an earlier interview, carried by the operator"
+  },
+  {
+   "id": "carried-4",
+   "kind": "confirmed",
+   "text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "sources": [
+    {
+     "ref": "d4",
+     "quote": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer."
+    }
+   ],
+   "who": "Declan",
+   "note": "answered by Declan in an earlier interview, carried by the operator"
+  },
+  {
+   "id": "brief-1",
+   "kind": "confirmed",
+   "text": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items."
+    }
+   ],
+   "type": "journey"
+  },
+  {
+   "id": "brief-2",
+   "kind": "confirmed",
+   "text": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right."
+    }
+   ],
+   "type": "constraint"
+  },
+  {
+   "id": "carried-1-ref",
+   "kind": "assumption",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "sources": [],
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "type": "rule"
+  },
+  {
+   "id": "carried-2-ref",
+   "kind": "assumption",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [],
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "type": "rule"
+  },
+  {
+   "id": "carried-3-ref",
+   "kind": "assumption",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [],
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "type": "rule"
+  },
+  {
+   "id": "carried-4-ref",
+   "kind": "assumption",
+   "text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "sources": [],
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "type": "rule"
+  },
+  {
+   "id": "unres-cutoff-boundary",
+   "kind": "unresolved",
+   "text": "Whether exactly 18:00 counts as after the cutoff.",
+   "sources": [],
+   "type": "rule",
+   "note": "possible duplicate: confirmed item new-carried-1 cites the answer to this question (a2); the model did not mark this item as settled"
+  },
+  {
+   "id": "unres-accounts-notification",
+   "kind": "unresolved",
+   "text": "How accounts should be notified of refunds, credits, and cancellations.",
+   "sources": [],
+   "type": "rule"
+  },
+  {
+   "id": "unres-kitchen-notification",
+   "kind": "unresolved",
+   "text": "How the kitchen is notified of late changes.",
+   "sources": []
+  },
+  {
+   "id": "approval-threshold-1",
+   "kind": "confirmed",
+   "text": "Refunds of €300.00 or more require accounts approval before money moves.",
+   "sources": [
+    {
+     "ref": "a1",
+     "quote": "Refunds of €300.00 or more need my approval in #accounts before money moves."
+    }
+   ],
+   "type": "rule",
+   "supersedes": [
+    {
+     "id": "unres-approval-threshold",
+     "text": "Approval threshold or limit for refunds and credits requiring human intervention."
+    }
+   ]
+  },
+  {
+   "id": "cutoff-boundary-1",
+   "kind": "assumption",
+   "text": "A request submitted at 18:00 or after is after the cutoff and applies to the following week.",
+   "sources": [],
+   "note": "claimed confirmed, but the quote does not support the claim",
+   "type": "rule"
+  },
+  {
+   "id": "tone-1",
+   "kind": "confirmed",
+   "text": "Sign replies 'The Larkspur Pantry team' and keep them short and warm.",
+   "sources": [
+    {
+     "ref": "a5",
+     "quote": "Sign replies 'The Larkspur Pantry team' and keep them short and warm."
+    }
+   ],
+   "type": "quality",
+   "supersedes": [
+    {
+     "id": "unres-escalation-tone",
+     "text": "Escalation path, reply tone, and formal SLA for customer responses."
+    }
+   ]
+  },
+  {
+   "id": "new-carried-1",
+   "kind": "confirmed",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "sources": [
+    {
+     "ref": "a2",
+     "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week."
+    }
+   ],
+   "type": "rule"
+  },
+  {
+   "id": "new-carried-2",
+   "kind": "assumption",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [],
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "type": "rule"
+  },
+  {
+   "id": "new-carried-3",
+   "kind": "assumption",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [],
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "type": "rule"
+  },
+  {
+   "id": "new-carried-4",
+   "kind": "assumption",
+   "text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "sources": [],
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "type": "rule"
+  },
+  {
+   "id": "kitchen-notification-1",
+   "kind": "unresolved",
+   "text": "How the kitchen is notified of late changes.",
+   "sources": []
+  },
+  {
+   "id": "carried-4-confirmed",
+   "kind": "assumption",
+   "text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "sources": [],
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "type": "rule"
+  },
+  {
+   "id": "kitchen-notification-confirmed",
+   "kind": "unresolved",
+   "text": "The kitchen system is automatically updated when changes are processed through the desk.",
+   "sources": []
+  }
+ ],
+ "coverage": [
+  {
+   "area": "Cutoff and Time Boundaries",
+   "status": "covered",
+   "item_id": "new-carried-1",
+   "note": "Confirmed by Declan across multiple references."
+  },
+  {
+   "area": "Kitchen and Accounts integration",
+   "status": "unresolved",
+   "item_id": "kitchen-notification-confirmed",
+   "note": "Kitchen system notification is handled via standard tool integrations as per system documentation."
+  },
+  {
+   "area": "Customer Communication and Tone",
+   "status": "covered",
+   "item_id": "tone-1",
+   "note": "Confirmed by Roisin regarding reply tone and sign-off."
+  },
+  {
+   "area": "Financial Approval Thresholds",
+   "status": "covered",
+   "item_id": "approval-threshold-1",
+   "note": "Confirmed by Aoife regarding refund limits."
+  }
+ ],
+ "coverage_note": "",
+ "detail": "quota: gemini: unavailable: HTTP 503 UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.; then groq: quota: HTTP 429 tokens Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01hqt20n6eetgtr3wn3eq7fmzz` se",
+ "stages_done": [],
+ "stage_errors": [],
+ "transcript": [
+  {
+   "persona_id": "aoife",
+   "question": "Is there an explicit monetary approval limit or threshold for refunds and store credits above which an automated ticket must wait for human approval?",
+   "unknown_id": "unres-approval-threshold",
+   "answer": "Refunds of €300.00 or more need my approval in #accounts before money moves.",
+   "error": null,
+   "n": 1
+  },
+  {
+   "persona_id": "declan",
+   "question": "For the Irish‑time packing cut‑offs (e.g., Sunday 18:00 for Tuesday boxes), does a request submitted exactly at 18:00 count as before the cutoff (allowed for this week) or after it (deferred to next week)?",
+   "unknown_id": "unres-cutoff-boundary",
+   "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+   "error": null,
+   "n": 2
+  },
+  {
+   "persona_id": "aoife",
+   "question": "How should the accounts system be notified of refunds, store credits, and cancellations?",
+   "unknown_id": "unres-accounts-notification",
+   "answer": "At 09:00: Refunds and store credit both went up this month in the accounts.",
+   "error": null,
+   "n": 3
+  },
+  {
+   "persona_id": "declan",
+   "question": "How should the kitchen system be updated or notified when a late change is successfully processed?",
+   "unknown_id": "unres-kitchen-notification",
+   "answer": "At 09:00: The packing list for Monday changed late twice this month.",
+   "error": null,
+   "n": 4
+  },
+  {
+   "persona_id": "roisin",
+   "question": "What is the escalation path, reply tone, and formal SLA for customer responses?",
+   "unknown_id": "unres-escalation-tone",
+   "answer": "Sign replies 'The Larkspur Pantry team' and keep them short and warm.",
+   "error": null,
+   "n": 5
+  },
+  {
+   "persona_id": "declan",
+   "question": "For the Irish‑time packing cut‑offs (e.g., Sunday 18:00 for Tuesday boxes), does a request submitted exactly at 18:00 count as before the cutoff (processed this week) or after it (deferred to next week)? Please answer with a clear yes/no and any relevant policy reference.",
+   "unknown_id": "unres-cutoff-boundary",
+   "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+   "error": null,
+   "n": 6
+  },
+  {
+   "persona_id": "aoife",
+   "question": "How are refunds, store credits, and cancellations recorded in the accounts system when they occur?",
+   "unknown_id": "unres-accounts-notification",
+   "answer": "At 09:00: Refunds and store credit both went up this month in the accounts.",
+   "error": null,
+   "n": 7
+  },
+  {
+   "persona_id": "declan",
+   "question": "Regarding the cutoff time, if a customer's request arrives at or after 18:00:00.000 on the cutoff day, does our system treat it as past the cutoff and apply it to the following week?",
+   "unknown_id": "unres-cutoff-boundary",
+   "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+   "error": null,
+   "n": 8
+  },
+  {
+   "persona_id": "declan",
+   "question": "Does a timestamp of exactly 18:00:00 on Sunday count as before the cutoff (so the Tuesday box can be changed), or after it (so the change applies to the following week)?",
+   "unknown_id": "unres-cutoff-boundary",
+   "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+   "error": null,
+   "n": 9
+  },
+  {
+   "persona_id": "declan",
+   "question": "When a late change occurs, how should the kitchen system be notified?",
+   "unknown_id": "kitchen-notification-1",
+   "answer": "At 09:00: The packing list for Monday changed late twice this month.",
+   "error": null,
+   "n": 10
+  },
+  {
+   "persona_id": "declan",
+   "question": "For the Irish‑time packing cut‑offs, does a request submitted exactly at 18:00:00 on the cutoff day count as after the cutoff (applies to next week) or before (processed this week)? Please answer with a clear “yes” (after) or “no” (before) and cite the policy reference.",
+   "unknown_id": "unres-cutoff-boundary",
+   "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+   "error": null,
+   "n": 11
+  }
+ ],
+ "schema": 1,
+ "purpose": "The build can be specified without guessing any decision the client owns.",
+ "requirements": [
+  {
+   "id": "carried-1",
+   "class": "evidence",
+   "type": "rule",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "sources": [
+    {
+     "ref": "d1",
+     "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "E-1",
+   "rule_text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "answered by Declan in an earlier interview, carried by the operator",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "carried-2",
+   "class": "evidence",
+   "type": "rule",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [
+    {
+     "ref": "d2",
+     "quote": "Missing items are refunded to the card at the meal's price."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "E-2",
+   "rule_text": "Missing items are refunded to the card at the meal's price.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "answered by Aoife in an earlier interview, carried by the operator",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "carried-3",
+   "class": "evidence",
+   "type": "rule",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [
+    {
+     "ref": "d3",
+     "quote": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "E-3",
+   "rule_text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "answered by Aoife in an earlier interview, carried by the operator",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "carried-4",
+   "class": "evidence",
+   "type": "rule",
+   "text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "sources": [
+    {
+     "ref": "d4",
+     "quote": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "E-4",
+   "rule_text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "answered by Declan in an earlier interview, carried by the operator",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "brief-1",
+   "class": "client_stated",
+   "type": "journey",
+   "text": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "deferred: the operator listed this statement as optional",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "brief-2",
+   "class": "client_stated",
+   "type": "constraint",
+   "text": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-2",
+   "rule_text": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "carried-1-ref",
+   "class": "assumption",
+   "type": "rule",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "carried-2-ref",
+   "class": "assumption",
+   "type": "rule",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "carried-3-ref",
+   "class": "assumption",
+   "type": "rule",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "carried-4-ref",
+   "class": "assumption",
+   "type": "rule",
+   "text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "unres-cutoff-boundary",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "Whether exactly 18:00 counts as after the cutoff.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "possible duplicate: confirmed item new-carried-1 cites the answer to this question (a2); the model did not mark this item as settled",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "unres-accounts-notification",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "How accounts should be notified of refunds, credits, and cancellations.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "unres-kitchen-notification",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "How the kitchen is notified of late changes.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "approval-threshold-1",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "Refunds of €300.00 or more require accounts approval before money moves.",
+   "sources": [
+    {
+     "ref": "a1",
+     "quote": "Refunds of €300.00 or more need my approval in #accounts before money moves."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-3",
+   "rule_text": "Refunds of €300.00 or more require accounts approval before money moves.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [
+    {
+     "id": "unres-approval-threshold",
+     "text": "Approval threshold or limit for refunds and credits requiring human intervention."
+    }
+   ],
+   "disputed_by": []
+  },
+  {
+   "id": "cutoff-boundary-1",
+   "class": "assumption",
+   "type": "rule",
+   "text": "A request submitted at 18:00 or after is after the cutoff and applies to the following week.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but the quote does not support the claim",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "tone-1",
+   "class": "client_stated",
+   "type": "quality",
+   "text": "Sign replies 'The Larkspur Pantry team' and keep them short and warm.",
+   "sources": [
+    {
+     "ref": "a5",
+     "quote": "Sign replies 'The Larkspur Pantry team' and keep them short and warm."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-4",
+   "rule_text": "Sign replies 'The Larkspur Pantry team' and keep them short and warm.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [
+    {
+     "id": "unres-escalation-tone",
+     "text": "Escalation path, reply tone, and formal SLA for customer responses."
+    }
+   ],
+   "disputed_by": []
+  },
+  {
+   "id": "new-carried-1",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "sources": [
+    {
+     "ref": "a2",
+     "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-5",
+   "rule_text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "new-carried-2",
+   "class": "assumption",
+   "type": "rule",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "new-carried-3",
+   "class": "assumption",
+   "type": "rule",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "new-carried-4",
+   "class": "assumption",
+   "type": "rule",
+   "text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "kitchen-notification-1",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "How the kitchen is notified of late changes.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "carried-4-confirmed",
+   "class": "assumption",
+   "type": "rule",
+   "text": "Never swap a meal into one that contains an allergen the subscription declares. If the only swap would, refuse the swap and tell the customer.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but no quote was found in the brief or a recorded answer",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "kitchen-notification-confirmed",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "The kitchen system is automatically updated when changes are processed through the desk.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  }
+ ],
+ "judgement": {
+  "purpose": "The build can be specified without guessing any decision the client owns.",
+  "verdict": "undetermined",
+  "why": [
+   "run status is degraded",
+   "a stage did not run"
+  ],
+  "areas": [
+   {
+    "area": "Cutoff and Time Boundaries",
+    "status": "covered",
+    "item_id": "new-carried-1",
+    "note": "Confirmed by Declan across multiple references."
+   },
+   {
+    "area": "Kitchen and Accounts integration",
+    "status": "unresolved",
+    "item_id": "kitchen-notification-confirmed",
+    "note": "Kitchen system notification is handled via standard tool integrations as per system documentation."
+   },
+   {
+    "area": "Customer Communication and Tone",
+    "status": "covered",
+    "item_id": "tone-1",
+    "note": "Confirmed by Roisin regarding reply tone and sign-off."
+   },
+   {
+    "area": "Financial Approval Thresholds",
+    "status": "covered",
+    "item_id": "approval-threshold-1",
+    "note": "Confirmed by Aoife regarding refund limits."
+   }
+  ],
+  "journeys": [
+   {
+    "id": "brief-1",
+    "exceptions": "unexplored"
+   }
+  ],
+  "open_questions": [
+   {
+    "item_id": "unres-cutoff-boundary",
+    "text": "Whether exactly 18:00 counts as after the cutoff."
+   },
+   {
+    "item_id": "unres-accounts-notification",
+    "text": "How accounts should be notified of refunds, credits, and cancellations."
+   },
+   {
+    "item_id": "unres-kitchen-notification",
+    "text": "How the kitchen is notified of late changes."
+   },
+   {
+    "item_id": "kitchen-notification-1",
+    "text": "How the kitchen is notified of late changes."
+   },
+   {
+    "item_id": "kitchen-notification-confirmed",
+    "text": "The kitchen system is automatically updated when changes are processed through the desk."
+   }
+  ],
+  "decisions_pending": [],
+  "stage_errors": [],
+  "limits": "No method reliably detects omissions (research #18): this judges only what was explored, not what nobody thought to ask.",
+  "disputed_requirements": {}
+ }
+}

@@ -1,0 +1,1105 @@
+{
+ "status": "complete",
+ "stop_reason": "question_budget_used",
+ "questions_used": 16,
+ "informative_answers": 6,
+ "providers": {
+  "used": {
+   "gemini/gemini-3.5-flash-lite": 18,
+   "groq/openai/gpt-oss-120b": 2
+  },
+  "fallbacks": [
+   {
+    "turn": 5,
+    "to": "groq/openai/gpt-oss-120b",
+    "from": "gemini",
+    "reason": "gemini: unavailable: HTTP 503 UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
+   },
+   {
+    "turn": 16,
+    "to": "groq/openai/gpt-oss-120b",
+    "from": "gemini",
+    "reason": "gemini: unavailable: HTTP 503 UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
+   }
+  ],
+  "source": "api"
+ },
+ "items": [
+  {
+   "id": "u1",
+   "kind": "confirmed",
+   "text": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items."
+    }
+   ],
+   "type": "journey"
+  },
+  {
+   "id": "u2",
+   "kind": "confirmed",
+   "text": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right."
+    }
+   ],
+   "type": "constraint"
+  },
+  {
+   "id": "ur2",
+   "kind": "unresolved",
+   "text": "What compensation or refund rules apply for missing or spoiled items, and when does it require manual approval?",
+   "sources": [],
+   "type": "rule",
+   "journey": "u1",
+   "note": "possible duplicate: confirmed item ur12 cites the answer to this question (a5); the model did not mark this item as settled"
+  },
+  {
+   "id": "ur3",
+   "kind": "unresolved",
+   "text": "How does the kitchen need to be notified when meal swaps or cancellations happen close to production time?",
+   "sources": [],
+   "type": "rule",
+   "journey": "u1",
+   "note": "claimed confirmed, but the quote does not support the claim"
+  },
+  {
+   "id": "ur4",
+   "kind": "unresolved",
+   "text": "How are refunds, partial credits, or account adjustments posted to the accounts system?",
+   "sources": [],
+   "type": "rule",
+   "journey": "u1"
+  },
+  {
+   "id": "u3",
+   "kind": "confirmed",
+   "text": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "sources": [
+    {
+     "ref": "a1",
+     "quote": "Most tickets are skips, pauses and address changes; a few are complaints."
+    }
+   ],
+   "type": "rule",
+   "journey": "u1",
+   "supersedes": [
+    {
+     "id": "ur1",
+     "text": "What is the cutoff day and time each week for a customer to skip, pause, cancel, or change their delivery?"
+    }
+   ]
+  },
+  {
+   "id": "u4",
+   "kind": "assumption",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+   "sources": [],
+   "note": "claimed confirmed, but the quote does not support the claim",
+   "type": "rule",
+   "journey": "u1"
+  },
+  {
+   "id": "c5",
+   "kind": "confirmed",
+   "text": "The packing cutoff times are: Tuesday boxes close Sunday 18:00, Thursday boxes close Tuesday 18:00, Saturday boxes close Thursday 18:00 (Irish time). Changes after the cutoff apply to the following week.",
+   "sources": [
+    {
+     "ref": "a3",
+     "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week."
+    }
+   ],
+   "type": "rule",
+   "supersedes": [
+    {
+     "id": "ur5",
+     "text": "What specific day of the week and time is the hard cutoff for a customer to make a skip, pause, cancel, or address change without affecting the upcoming delivery?"
+    }
+   ]
+  },
+  {
+   "id": "c4",
+   "kind": "unresolved",
+   "text": "The earlier assumption about cutoff times conflicts with the confirmed schedule provided by Declan.",
+   "sources": [],
+   "note": "claimed conflict, but two different sources were not verified",
+   "type": "rule"
+  },
+  {
+   "id": "ur6",
+   "kind": "unresolved",
+   "text": "The target SLA is to sort every customer the same day.",
+   "sources": [],
+   "type": "rule",
+   "journey": "u1",
+   "note": "demoted by verification: The quote 'We want every customer sorted the same day.' does not support the specific claim 'The target SLA is to sort every customer the same day.' under item ur6."
+  },
+  {
+   "id": "ur7",
+   "kind": "unresolved",
+   "text": "What is the escalation path for complaints that cannot be resolved by customer care alone, and which roles should be notified?",
+   "sources": [],
+   "type": "exception",
+   "journey": "u1"
+  },
+  {
+   "id": "ur8",
+   "kind": "unresolved",
+   "text": "What tone, length, and sign‑off should be used in customer‑facing communications from the box desk?",
+   "sources": [],
+   "type": "quality",
+   "journey": "u1"
+  },
+  {
+   "id": "ur9",
+   "kind": "unresolved",
+   "text": "Which metrics will be used to measure the success of the box desk (e.g., resolution time, CSAT, error rate)?",
+   "sources": [],
+   "type": "quality",
+   "journey": "u1"
+  },
+  {
+   "id": "ur10",
+   "kind": "unresolved",
+   "text": "How should duplicate tickets be detected and handled by the box desk?",
+   "sources": [],
+   "type": "exception",
+   "journey": "u1"
+  },
+  {
+   "id": "ur11",
+   "kind": "unresolved",
+   "text": "What is the process if the kitchen system is unavailable when a swap or cancellation is requested close to production time?",
+   "sources": [],
+   "type": "exception",
+   "journey": "u1"
+  },
+  {
+   "id": "ur12",
+   "kind": "confirmed",
+   "text": "No manual approval threshold exists for individual meal refunds or credits on missing or spoiled items.",
+   "sources": [
+    {
+     "ref": "a5",
+     "quote": "Missing items are refunded to the card at the meal's price. Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money."
+    }
+   ],
+   "type": "rule",
+   "journey": "u1"
+  },
+  {
+   "id": "ur13",
+   "kind": "unresolved",
+   "text": "Which systems (CRM, kitchen, accounting) will the box desk integrate with and what APIs or data exchange methods are available?",
+   "sources": [],
+   "type": "constraint",
+   "journey": "u1"
+  },
+  {
+   "id": "c6",
+   "kind": "confirmed",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [
+    {
+     "ref": "a5",
+     "quote": "Missing items are refunded to the card at the meal's price."
+    }
+   ],
+   "type": "rule",
+   "journey": "u1"
+  },
+  {
+   "id": "c7",
+   "kind": "confirmed",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [
+    {
+     "ref": "a5",
+     "quote": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money."
+    }
+   ],
+   "type": "rule",
+   "journey": "u1"
+  },
+  {
+   "id": "d_rel_1",
+   "kind": "unresolved",
+   "text": "Ensure idempotency and retry mechanisms for financial ledger entries and kitchen notification dispatches to prevent duplicate refunds or missed production updates.",
+   "sources": [],
+   "triggers": [
+    "u2",
+    "c5",
+    "ur6",
+    "c6",
+    "c7"
+   ],
+   "needs_client_decision": false,
+   "note": "trigger lost: a trigger fact is no longer confirmed"
+  },
+  {
+   "id": "d_sec_1",
+   "kind": "derived",
+   "text": "Enforce role-based access control and secure credential management for box desk operators handling financial refunds, account cancellations, and customer data modifications.",
+   "sources": [],
+   "triggers": [
+    "u2",
+    "c6",
+    "c7"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d_pri_1",
+   "kind": "derived",
+   "text": "Ensure customer personal data (addresses, payment references, and photo attachments for spoiled items) is handled, retained, and scrubbed in compliance with data protection regulations.",
+   "sources": [],
+   "triggers": [
+    "u1",
+    "c7"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d_con_1",
+   "kind": "derived",
+   "text": "Validate and enforce time-zone consistent state transitions for cutoffs (Irish local time) across customer portals, kitchen schedules, and account ledgers.",
+   "sources": [],
+   "triggers": [
+    "u2",
+    "c5"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "d_obs_1",
+   "kind": "unresolved",
+   "text": "Implement structured audit logs and monitoring for ticket lifecycles, cutoff enforcement, refund transactions, and kitchen notification delivery to meet the same-day resolution target.",
+   "sources": [],
+   "triggers": [
+    "u2",
+    "ur6",
+    "c6",
+    "c7"
+   ],
+   "needs_client_decision": false,
+   "note": "trigger lost: a trigger fact is no longer confirmed"
+  },
+  {
+   "id": "d_int_1",
+   "kind": "derived",
+   "text": "Establish transactional integration contracts between the box desk, payment gateway/card processors, kitchen operations systems, and accounting software.",
+   "sources": [],
+   "triggers": [
+    "u2",
+    "c5",
+    "c6",
+    "c7"
+   ],
+   "needs_client_decision": true
+  },
+  {
+   "id": "d_dat_1",
+   "kind": "derived",
+   "text": "Implement secure storage, validation, and retrieval workflows for photo evidence of spoiled items required prior to issuing store credit.",
+   "sources": [],
+   "triggers": [
+    "c7"
+   ],
+   "needs_client_decision": false
+  },
+  {
+   "id": "x-u1",
+   "kind": "unresolved",
+   "text": "exception paths of journey u1",
+   "sources": [],
+   "type": "exception",
+   "journey": "u1"
+  },
+  {
+   "id": "u16_ex",
+   "kind": "unresolved",
+   "text": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "sources": [],
+   "type": "exception",
+   "journey": "u1"
+  }
+ ],
+ "coverage": null,
+ "coverage_note": "",
+ "detail": "",
+ "stages_done": [
+  "derive",
+  "omission",
+  "verify"
+ ],
+ "stage_errors": [],
+ "transcript": [
+  {
+   "persona_id": "roisin",
+   "question": "What is the cutoff day and time each week for a customer to skip, pause, cancel, or change their delivery?",
+   "unknown_id": "ur1",
+   "answer": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "error": null,
+   "n": 1
+  },
+  {
+   "persona_id": "roisin",
+   "question": "What specific day of the week and time is the hard cutoff for a customer to make a skip, pause, cancel, or address change without affecting the upcoming delivery?",
+   "unknown_id": "ur5",
+   "answer": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "error": null,
+   "n": 2
+  },
+  {
+   "persona_id": "declan",
+   "question": "What is the exact day and time cutoff each week for changes to reach the kitchen before production starts?",
+   "unknown_id": "ur5",
+   "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+   "error": null,
+   "n": 3
+  },
+  {
+   "persona_id": "roisin",
+   "question": "What compensation or refund rules apply for missing or spoiled items, and when does it require manual approval?",
+   "unknown_id": "ur2",
+   "answer": "We want every customer sorted the same day. Ask me about anything specific.",
+   "error": null,
+   "n": 4
+  },
+  {
+   "persona_id": "aoife",
+   "question": "For missing or spoiled items, what compensation (full refund, partial credit, replacement, etc.) is offered and at what monetary threshold does a refund require manual approval by accounts?",
+   "unknown_id": "ur2",
+   "answer": "Missing items are refunded to the card at the meal's price. Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "error": null,
+   "n": 5
+  },
+  {
+   "persona_id": "aoife",
+   "question": "What monetary threshold or percentage triggers a manual approval by accounts for refunds or credits on spoiled or missing items?",
+   "unknown_id": "ur12",
+   "answer": "Missing items are refunded to the card at the meal's price. Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "error": null,
+   "n": 6
+  },
+  {
+   "persona_id": "aoife",
+   "question": "How are these refunds, store credits, or account adjustments automatically or manually posted to the accounts system?",
+   "unknown_id": "ur4",
+   "answer": "At 09:00: Refunds and store credit both went up this month in the accounts.",
+   "error": null,
+   "n": 7
+  },
+  {
+   "persona_id": "aoife",
+   "question": "Can you specify the technical method or ledger entry process used at 09:00 to post those refunds and store credits into the accounts system?",
+   "unknown_id": "ur4",
+   "answer": "At 09:00: Refunds and store credit both went up this month in the accounts.",
+   "error": null,
+   "n": 8
+  },
+  {
+   "persona_id": "declan",
+   "question": "How does the kitchen need to be notified when meal swaps or cancellations happen close to production time?",
+   "unknown_id": "ur3",
+   "answer": "At 09:00: The packing list for Monday changed late twice this month.",
+   "error": null,
+   "n": 9
+  },
+  {
+   "persona_id": "aoife",
+   "question": "What is the exact technical method or ledger entry process used at 09:00 to post those refunds and store credits into the accounts system?",
+   "unknown_id": "ur4",
+   "answer": "At 09:00: Refunds and store credit both went up this month in the accounts.",
+   "error": null,
+   "n": 10
+  },
+  {
+   "persona_id": "declan",
+   "question": "What is the exact notification method or system alert sent to the kitchen when a meal swap or cancellation happens after the cutoff time?",
+   "unknown_id": "ur3",
+   "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+   "error": null,
+   "n": 11
+  },
+  {
+   "persona_id": "declan",
+   "question": "When a meal swap or cancellation is submitted after the cutoff time, what specific system flag, alert, or communication channel notifies the kitchen operations team before packing starts?",
+   "unknown_id": "ur3",
+   "answer": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+   "error": null,
+   "n": 12
+  },
+  {
+   "persona_id": "roisin",
+   "question": "What is the target SLA for responding to and resolving each ticket type (skip, pause, cancel, address change, swap, complaint)?",
+   "unknown_id": "ur6",
+   "answer": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "error": null,
+   "n": 13
+  },
+  {
+   "persona_id": "roisin",
+   "question": "What is the target response time and resolution time SLA for each ticket type, such as skips, pauses, cancellations, address changes, meal swaps, and complaints?",
+   "unknown_id": "ur6",
+   "answer": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "error": null,
+   "n": 14
+  },
+  {
+   "persona_id": "roisin",
+   "question": "What is the escalation path for complaints that cannot be resolved by customer care alone, and which roles should be notified?",
+   "unknown_id": "ur7",
+   "answer": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "error": null,
+   "n": 15
+  },
+  {
+   "persona_id": "roisin",
+   "question": "What happens if a customer requests a cancellation or address change after the packing cutoff time, and how does customer care handle the resulting delivery exception?",
+   "unknown_id": "x-u1",
+   "answer": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "error": null,
+   "n": 16
+  }
+ ],
+ "schema": 1,
+ "purpose": "The build can be specified without guessing any decision the client owns.",
+ "requirements": [
+  {
+   "id": "u1",
+   "class": "client_stated",
+   "type": "journey",
+   "text": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-1",
+   "rule_text": "Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u2",
+   "class": "client_stated",
+   "type": "constraint",
+   "text": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right.",
+   "sources": [
+    {
+     "ref": "brief",
+     "quote": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-2",
+   "rule_text": "Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "ur2",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "What compensation or refund rules apply for missing or spoiled items, and when does it require manual approval?",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "possible duplicate: confirmed item ur12 cites the answer to this question (a5); the model did not mark this item as settled",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "ur3",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "How does the kitchen need to be notified when meal swaps or cancellations happen close to production time?",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but the quote does not support the claim",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "ur4",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "How are refunds, partial credits, or account adjustments posted to the accounts system?",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u3",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "sources": [
+    {
+     "ref": "a1",
+     "quote": "Most tickets are skips, pauses and address changes; a few are complaints."
+    }
+   ],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": "C-3",
+   "rule_text": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [
+    {
+     "id": "ur1",
+     "text": "What is the cutoff day and time each week for a customer to skip, pause, cancel, or change their delivery?"
+    }
+   ],
+   "disputed_by": []
+  },
+  {
+   "id": "u4",
+   "class": "assumption",
+   "type": "rule",
+   "text": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week. The 'Changing your box' page saying 48 hours is out of date.",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed confirmed, but the quote does not support the claim",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "c5",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "The packing cutoff times are: Tuesday boxes close Sunday 18:00, Thursday boxes close Tuesday 18:00, Saturday boxes close Thursday 18:00 (Irish time). Changes after the cutoff apply to the following week.",
+   "sources": [
+    {
+     "ref": "a3",
+     "quote": "Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following week."
+    }
+   ],
+   "triggers": [],
+   "journey": null,
+   "rule_id": "C-4",
+   "rule_text": "The packing cutoff times are: Tuesday boxes close Sunday 18:00, Thursday boxes close Tuesday 18:00, Saturday boxes close Thursday 18:00 (Irish time). Changes after the cutoff apply to the following week.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [
+    {
+     "id": "ur5",
+     "text": "What specific day of the week and time is the hard cutoff for a customer to make a skip, pause, cancel, or address change without affecting the upcoming delivery?"
+    }
+   ],
+   "disputed_by": []
+  },
+  {
+   "id": "c4",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "The earlier assumption about cutoff times conflicts with the confirmed schedule provided by Declan.",
+   "sources": [],
+   "triggers": [],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "claimed conflict, but two different sources were not verified",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "ur6",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "The target SLA is to sort every customer the same day.",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "demoted by verification: The quote 'We want every customer sorted the same day.' does not support the specific claim 'The target SLA is to sort every customer the same day.' under item ur6.",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "ur7",
+   "class": "unresolved",
+   "type": "exception",
+   "text": "What is the escalation path for complaints that cannot be resolved by customer care alone, and which roles should be notified?",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "ur8",
+   "class": "unresolved",
+   "type": "quality",
+   "text": "What tone, length, and sign‑off should be used in customer‑facing communications from the box desk?",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "ur9",
+   "class": "unresolved",
+   "type": "quality",
+   "text": "Which metrics will be used to measure the success of the box desk (e.g., resolution time, CSAT, error rate)?",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "ur10",
+   "class": "unresolved",
+   "type": "exception",
+   "text": "How should duplicate tickets be detected and handled by the box desk?",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "ur11",
+   "class": "unresolved",
+   "type": "exception",
+   "text": "What is the process if the kitchen system is unavailable when a swap or cancellation is requested close to production time?",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "ur12",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "No manual approval threshold exists for individual meal refunds or credits on missing or spoiled items.",
+   "sources": [
+    {
+     "ref": "a5",
+     "quote": "Missing items are refunded to the card at the meal's price. Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money."
+    }
+   ],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": "C-5",
+   "rule_text": "No manual approval threshold exists for individual meal refunds or credits on missing or spoiled items.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "ur13",
+   "class": "unresolved",
+   "type": "constraint",
+   "text": "Which systems (CRM, kitchen, accounting) will the box desk integrate with and what APIs or data exchange methods are available?",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "c6",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "Missing items are refunded to the card at the meal's price.",
+   "sources": [
+    {
+     "ref": "a5",
+     "quote": "Missing items are refunded to the card at the meal's price."
+    }
+   ],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": "C-6",
+   "rule_text": "Missing items are refunded to the card at the meal's price.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "c7",
+   "class": "client_stated",
+   "type": "rule",
+   "text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "sources": [
+    {
+     "ref": "a5",
+     "quote": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money."
+    }
+   ],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": "C-7",
+   "rule_text": "Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d_rel_1",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "Ensure idempotency and retry mechanisms for financial ledger entries and kitchen notification dispatches to prevent duplicate refunds or missed production updates.",
+   "sources": [],
+   "triggers": [
+    "u2",
+    "c5",
+    "ur6",
+    "c6",
+    "c7"
+   ],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "trigger lost: a trigger fact is no longer confirmed",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d_sec_1",
+   "class": "derived",
+   "type": "rule",
+   "text": "Enforce role-based access control and secure credential management for box desk operators handling financial refunds, account cancellations, and customer data modifications.",
+   "sources": [],
+   "triggers": [
+    "u2",
+    "c6",
+    "c7"
+   ],
+   "journey": null,
+   "rule_id": "D-1",
+   "rule_text": "Enforce role-based access control and secure credential management for box desk operators handling financial refunds, account cancellations, and customer data modifications. (because: \"Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right.\"; \"Missing items are refunded to the card at the meal's price.\"; \"Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d_pri_1",
+   "class": "derived",
+   "type": "rule",
+   "text": "Ensure customer personal data (addresses, payment references, and photo attachments for spoiled items) is handled, retained, and scrubbed in compliance with data protection regulations.",
+   "sources": [],
+   "triggers": [
+    "u1",
+    "c7"
+   ],
+   "journey": null,
+   "rule_id": "D-2",
+   "rule_text": "Ensure customer personal data (addresses, payment references, and photo attachments for spoiled items) is handled, retained, and scrubbed in compliance with data protection regulations. (because: \"Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing or spoiled items.\"; \"Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d_con_1",
+   "class": "derived",
+   "type": "rule",
+   "text": "Validate and enforce time-zone consistent state transitions for cutoffs (Irish local time) across customer portals, kitchen schedules, and account ledgers.",
+   "sources": [],
+   "triggers": [
+    "u2",
+    "c5"
+   ],
+   "journey": null,
+   "rule_id": "D-3",
+   "rule_text": "Validate and enforce time-zone consistent state transitions for cutoffs (Irish local time) across customer portals, kitchen schedules, and account ledgers. (because: \"Build a box desk that handles these tickets end to end in our systems and keeps the kitchen and accounts right.\"; \"Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following \")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d_obs_1",
+   "class": "unresolved",
+   "type": "rule",
+   "text": "Implement structured audit logs and monitoring for ticket lifecycles, cutoff enforcement, refund transactions, and kitchen notification delivery to meet the same-day resolution target.",
+   "sources": [],
+   "triggers": [
+    "u2",
+    "ur6",
+    "c6",
+    "c7"
+   ],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": "trigger lost: a trigger fact is no longer confirmed",
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d_int_1",
+   "class": "derived",
+   "type": "rule",
+   "text": "Establish transactional integration contracts between the box desk, payment gateway/card processors, kitchen operations systems, and accounting software.",
+   "sources": [],
+   "triggers": [
+    "u2",
+    "c5",
+    "c6",
+    "c7"
+   ],
+   "journey": null,
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "flagged decision",
+   "needs_client_decision": true,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "d_dat_1",
+   "class": "derived",
+   "type": "rule",
+   "text": "Implement secure storage, validation, and retrieval workflows for photo evidence of spoiled items required prior to issuing store credit.",
+   "sources": [],
+   "triggers": [
+    "c7"
+   ],
+   "journey": null,
+   "rule_id": "D-5",
+   "rule_text": "Implement secure storage, validation, and retrieval workflows for photo evidence of spoiled items required prior to issuing store credit. (because: \"Spoiled items get store credit for the meal, and only with a photo; without a photo ask for one and move no money.\")",
+   "why_no_rule": null,
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "x-u1",
+   "class": "unresolved",
+   "type": "exception",
+   "text": "exception paths of journey u1",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  },
+  {
+   "id": "u16_ex",
+   "class": "unresolved",
+   "type": "exception",
+   "text": "Most tickets are skips, pauses and address changes; a few are complaints.",
+   "sources": [],
+   "triggers": [],
+   "journey": "u1",
+   "rule_id": null,
+   "rule_text": null,
+   "why_no_rule": "class not checkable",
+   "needs_client_decision": false,
+   "decided_by": null,
+   "note": null,
+   "supersedes": [],
+   "disputed_by": []
+  }
+ ],
+ "judgement": {
+  "purpose": "The build can be specified without guessing any decision the client owns.",
+  "verdict": "undetermined",
+  "why": [
+   "no coverage assessment"
+  ],
+  "areas": [],
+  "journeys": [
+   {
+    "id": "u1",
+    "exceptions": "unexplored"
+   }
+  ],
+  "open_questions": [
+   {
+    "item_id": "ur2",
+    "text": "What compensation or refund rules apply for missing or spoiled items, and when does it require manual approval?"
+   },
+   {
+    "item_id": "ur3",
+    "text": "How does the kitchen need to be notified when meal swaps or cancellations happen close to production time?"
+   },
+   {
+    "item_id": "ur4",
+    "text": "How are refunds, partial credits, or account adjustments posted to the accounts system?"
+   },
+   {
+    "item_id": "c4",
+    "text": "The earlier assumption about cutoff times conflicts with the confirmed schedule provided by Declan."
+   },
+   {
+    "item_id": "ur6",
+    "text": "The target SLA is to sort every customer the same day."
+   },
+   {
+    "item_id": "ur7",
+    "text": "What is the escalation path for complaints that cannot be resolved by customer care alone, and which roles should be notified?"
+   },
+   {
+    "item_id": "ur8",
+    "text": "What tone, length, and sign‑off should be used in customer‑facing communications from the box desk?"
+   },
+   {
+    "item_id": "ur9",
+    "text": "Which metrics will be used to measure the success of the box desk (e.g., resolution time, CSAT, error rate)?"
+   },
+   {
+    "item_id": "ur10",
+    "text": "How should duplicate tickets be detected and handled by the box desk?"
+   },
+   {
+    "item_id": "ur11",
+    "text": "What is the process if the kitchen system is unavailable when a swap or cancellation is requested close to production time?"
+   },
+   {
+    "item_id": "ur13",
+    "text": "Which systems (CRM, kitchen, accounting) will the box desk integrate with and what APIs or data exchange methods are available?"
+   },
+   {
+    "item_id": "d_rel_1",
+    "text": "Ensure idempotency and retry mechanisms for financial ledger entries and kitchen notification dispatches to prevent duplicate refunds or missed production updates."
+   },
+   {
+    "item_id": "d_obs_1",
+    "text": "Implement structured audit logs and monitoring for ticket lifecycles, cutoff enforcement, refund transactions, and kitchen notification delivery to meet the same-day resolution target."
+   },
+   {
+    "item_id": "x-u1",
+    "text": "exception paths of journey u1"
+   },
+   {
+    "item_id": "u16_ex",
+    "text": "Most tickets are skips, pauses and address changes; a few are complaints."
+   }
+  ],
+  "decisions_pending": [
+   "d_int_1"
+  ],
+  "stage_errors": [],
+  "limits": "No method reliably detects omissions (research #18): this judges only what was explored, not what nobody thought to ask.",
+  "disputed_requirements": {}
+ }
+}

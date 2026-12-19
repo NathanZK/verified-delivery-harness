@@ -1,0 +1,73 @@
+{
+ "schema": 1,
+ "run_id": "run-20261219T190209Z-8cea7b",
+ "state": "released",
+ "reason": "learning_release_tests_failed",
+ "requirements": {
+  "carried-1": {
+   "rule_ids": [
+    "E-1"
+   ],
+   "failed": false
+  },
+  "carried-2": {
+   "rule_ids": [
+    "E-2"
+   ],
+   "failed": false
+  },
+  "carried-3": {
+   "rule_ids": [
+    "E-3"
+   ],
+   "failed": false
+  },
+  "carried-4": {
+   "rule_ids": [
+    "E-4"
+   ],
+   "failed": false
+  },
+  "conf-5": {
+   "rule_ids": [
+    "C-1"
+   ],
+   "failed": false
+  },
+  "conf-6": {
+   "rule_ids": [
+    "C-2"
+   ],
+   "failed": false
+  },
+  "conf-7": {
+   "rule_ids": [
+    "C-3"
+   ],
+   "failed": false
+  },
+  "conf-8": {
+   "rule_ids": [
+    "C-4"
+   ],
+   "failed": false
+  }
+ },
+ "unruled": {
+  "conf-2": "class not checkable",
+  "conf-3": "class not checkable",
+  "conf-4": "class not checkable",
+  "unres-4": "class not checkable",
+  "conf-9": "class not checkable",
+  "conf-10": "class not checkable"
+ },
+ "failed_requirements": [],
+ "unmapped_failed_rules": [],
+ "cases": 10,
+ "stages_reached": [
+  "product_inputs",
+  "frozen",
+  "verdict",
+  "outcome"
+ ]
+}

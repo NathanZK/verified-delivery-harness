@@ -1,0 +1,52 @@
+{
+ "product_inputs": {
+  "rules_digest": "7ddb5f245794dcd27d4b9c5ab35fdf45a4c6190f1b3659b7b30dbed6303c5546",
+  "rules_version": "",
+  "rules_source": "discovery: the client's people (ask_person), frozen requirements record",
+  "rule_ids": [
+   "C-2",
+   "C-3",
+   "C-4",
+   "C-5",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "high_risk_rules": [
+   "C-2",
+   "C-3",
+   "C-4",
+   "C-5",
+   "E-1",
+   "E-2",
+   "E-3",
+   "E-4"
+  ],
+  "constraints": {}
+ },
+ "run_id": "run-20261219T161120Z-c3e0f3",
+ "agent_isolation": "none: coding agents run as the harness's own user; only the visible tests and the examined code run under the builder/subject uids, and only in the Linux image as root",
+ "visible_tests": {
+  "passed": false,
+  "rounds": 4,
+  "exit": 1,
+  "severity": "critical",
+  "why": "the builder's own tests cannot be classified, so they block",
+  "failing": [
+   "interface: app.cutoff_for(delivery_day) is never reached from handle",
+   "interface: app.applies_to(delivery_day, changed_at) is never reached from handle",
+   "interface: app.missing_item_resolution(meal_price) is never reached from handle",
+   "interface: app.spoiled_item_resolution(meal_price, has_photo) is never reached from handle",
+   "interface: app.swap_decision(new_meal_allergens, subscription_allergens) is never reached from handle"
+  ],
+  "output": "..........                                                               [100%]\n10 passed in 0.00s\n\nFAILED interface: app.cutoff_for(delivery_day) is never reached from handle\nFAILED interface: app.applies_to(delivery_day, changed_at) is never reached from handle\nFAILED interface: app.missing_item_resolution(meal_price) is never reached from handle\nFAILED interface: app.spoiled_item_resolution(meal_price, has_photo) is never reached from handle\nFAILED interface: app.swap_decision(new_meal_allergens, subscription_allergens) is never reached from handle"
+ },
+ "outcome": {
+  "run_id": "run-20261219T161120Z-c3e0f3",
+  "state": "failed",
+  "reason": "tests_failed",
+  "detail": "the visible tests still fail after 4 round(s)",
+  "release": null
+ }
+}
