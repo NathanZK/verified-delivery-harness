@@ -32,6 +32,72 @@ def item_type(item: dict) -> str:
     return item["type"] if item.get("type") in TYPES else "rule"
 
 
+# words that say an earlier answer no longer holds; without them in the quoted words, both answers are rules and a contradiction blocks
+CHANGED = re.compile(r"\b(?:no longer|has changed|have changed|changed to|not any ?more)\b", re.I)
+UNCHANGED = re.compile(r"(?:\b(?:nothing|not|never)\b|n't\b)[^.;!?]{0,60}\b(?:changed|no longer)\b", re.I)
+FILLER = {"that", "this", "with", "from", "when", "then", "they", "them", "have", "will", "only", "into", "never", "changed", "longer"}
+FIGURES = {w: str(n) for n, w in enumerate("two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(), 2)}
+FIGURES.update({w: str(n) for n, w in zip(range(30, 101, 10), "thirty forty fifty sixty seventy eighty ninety hundred".split())})
+
+
+def _words(text: str) -> set:
+    return set(re.findall(r"[a-z0-9]{4,}", text.lower())) - FILLER
+
+
+def superseded(carried: list, items: list, turns: list) -> set:
+    """Ids of carried answers {id, who, quote} that this interview explicitly replaced. The model names the pair; the harness also requires a verified
+    quote from the same person that itself says something changed and shares at least two words with the old answer."""
+    by_n, out = {t["n"]: t for t in turns}, set()
+    for c in carried:
+        for i in items:
+            if i["kind"] != "confirmed" or c["id"] not in i.get("replaces", []):
+                continue
+            for s in i.get("sources", []):
+                turn = by_n.get(int(s["ref"][1:])) if s["ref"].startswith("a") else None
+                if turn and str(turn.get("persona_id", "")).casefold() == c["who"].strip().casefold() and CHANGED.search(s["quote"]) \
+                        and not UNCHANGED.search(turn.get("answer") or "") and len(_words(c["quote"]) & _words(s["quote"])) >= 2:
+                    out.add(c["id"])
+    return out
+
+
+def _no_rule(r: dict, why: str) -> dict:
+    return {**r, "rule_id": None, "rule_text": None, "why_no_rule": why}
+
+
+def retire(record: dict, ids: set) -> dict:
+    """The record with the replaced carried answers kept, and no longer rules."""
+    return {**record, "requirements": [_no_rule(r, "replaced by the client's later answer") if r["id"] in ids else r for r in record["requirements"]]}
+
+
+def _figures(text: str) -> set:
+    return {FIGURES.get(w, w) for w in re.findall(r"\d+|[a-z]+", text.lower()) if w.isdigit() or w in FIGURES}
+
+
+def release_scope(record: dict, deferrable: list) -> dict:
+    """The frozen record with only mandatory requirements left as rules. Derived ones are unconfirmed. One is deferred when every quote behind it is a
+    whole statement the operator listed, or one clause of it quoted from the brief. Carried answers (d<N>) are never deferred. Everything else the client
+    said stays a rule; a figure that only the model's wording has is marked unconfirmed beside the client's own words."""
+    bare = lambda x: _one(x).casefold().rstrip(".!? ")
+    listed = [bare(x) for x in deferrable]
+    clauses = {bare(c) for x in deferrable for c in re.split(r",|\band\b", x)}
+
+    def optional(s):
+        q = bare(s["quote"])
+        return not s["ref"].startswith("d") and (q in listed or (s["ref"] == "brief" and q in clauses))
+    out = []
+    for r in record["requirements"]:
+        said = " ".join(s["quote"] for s in r.get("sources", []))
+        if r.get("rule_id") and r["class"] == "derived":
+            r = _no_rule(r, "unconfirmed: derived by engineering, not stated by the client")
+        elif r.get("rule_id") and r["sources"] and all(optional(s) for s in r["sources"]):
+            r = _no_rule(r, "deferred: the operator listed this statement as optional")
+        elif r.get("rule_id") and _figures(r["text"]) - _figures(said):
+            text = f'{r["text"]} (the client\'s words: "{said}"; a figure these words do not contain is unconfirmed: test what the client\'s words say)'
+            r = {**r, "rule_text": _one(text)[:MAX_RULE_TEXT], "note": "doubtful figure, unconfirmed: ask the client"}
+        out.append(r)
+    return {**record, "requirements": out}
+
+
 def usable(record) -> bool:
     """A record this code can read: a dict with the current schema. Anything else yields no rules, never a guess."""
     return isinstance(record, dict) and record.get("schema") == SCHEMA and isinstance(record.get("requirements"), list)
@@ -160,7 +226,7 @@ def render_record(record) -> str:
     jd = record["judgement"]
     out = ["\n\n## Requirements record", f"Verdict: {_one(jd['verdict'])}" + (f" ({_one('; '.join(jd['why']))})" if jd.get("why") else "") + f". Purpose: {_one(jd['purpose'])} {_one(jd['limits'])}", ""]
     for r in record["requirements"]:
-        out.append(f"- [{r['rule_id'] or 'no rule: ' + _one(r['why_no_rule'])}] {r['class']} {r['type']}: {_one(r['text'])} | {_provenance(r)}")
+        out.append(f"- [{r['rule_id'] or 'no rule: ' + _one(r['why_no_rule'])}] {r['class']} {r['type']}: {_one(r['rule_text'] if str(r.get('note')).startswith('doubtful') else r['text'])} | {_provenance(r)}")
     out += [f"- open question {q['item_id']}: {_one(q['text'])}" for q in jd["open_questions"]]
     out += [f"- decision pending (the client must decide; no rule): {_one(i)}" for i in jd["decisions_pending"]]
     return "\n".join(out) + "\n"

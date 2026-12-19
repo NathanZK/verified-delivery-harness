@@ -85,9 +85,9 @@ class Discovery:
     def __init__(self, model, ask: Callable[[str, str], str], brief: str, personas: list[dict], max_questions: int = 20, deadline_s: float = 600,
                  model_retries: int = 4, sleep=time.sleep, clock=time.monotonic, state: dict | None = None, save: Callable[[dict], None] | None = None,
                  check: Callable[[], None] = lambda: None, passthrough: tuple = (), coverage_required: bool = True,
-                 documents: tuple = (), omission: bool = False, usage: dict | None = None, reference: str = ""):
+                 documents: tuple = (), omission: bool = False, usage: dict | None = None, reference: str = "", earlier: tuple = ()):
         self.model, self.ask, self.brief, self.personas = model, ask, brief or "", personas
-        self.reference = reference
+        self.reference, self.earlier = reference, list(earlier)
         self.ids = {p["id"] for p in personas}
         self.cap = max(0, min(int(max_questions), WORLD_CAP))
         self.cap1 = self.cap - (-(-self.cap // 4) if omission else 0)    # the interview's share is cap - ceil(cap/4); the rest is kept for asking about exception paths
@@ -338,6 +338,8 @@ class Discovery:
         return json.dumps({
             "brief": self.brief,
             **({"reference": self.reference} if self.reference else {}),      # context only: _ref accepts no quote from it
+            **({"earlier_answers": {"how": "Given in an earlier interview and still in force. Only if an answer in this interview says one has changed, send the "
+                                           "new confirmed item with \"replaces\":[its id].", "answers": self.earlier}} if self.earlier else {}),
             "personas": [{k: p.get(k) for k in ("id", "name", "role", "suggested_questions")} for p in self.personas],
             "ledger": list(self.items.values()),
             "transcript": [{"n": i + 1, "persona_id": t["persona_id"], "question": t["question"], "unknown_id": t["unknown_id"], "answer": (t.get("answer") or "")[:ANSWER_CAP] if t.get("answer") is not None else None, "error": t.get("error")}
@@ -432,6 +434,8 @@ class Discovery:
             iid, kind, text = str(u.get("id") or "")[:40], u.get("kind"), str(u.get("text") or "").strip()[:400]
             if not iid or kind not in KINDS or not text:
                 continue
+            if any(c["id"] == iid for c in self.earlier):
+                iid = f"new-{iid}"[:40]                         # a replacement under the old id would be retired together with it
             srcs = [{"ref": r, "quote": s["quote"].strip()[:300]} for s in (u.get("sources") if isinstance(u.get("sources"), list) else []) if (r := self._ref(s))]
             note = ""
             if kind == "confirmed" and srcs:
@@ -465,6 +469,9 @@ class Discovery:
                 continue
             self.items[iid] = {"id": iid, "kind": kind, "text": text, "sources": srcs if kind in ("confirmed", "conflict", "delegated") else [], **({"note": note} if note else {})}
             self._extras(self.items[iid], u, kind, trig, self.items)
+            if kind == "confirmed" and isinstance(u.get("replaces"), list):
+                if claimed := [c["id"] for c in self.earlier if c["id"] in u["replaces"]]:
+                    self.items[iid]["replaces"] = claimed
             if kind == "confirmed" and srcs and isinstance(u.get("resolves"), list):
                 sup = []                                        # a verified confirmed item may close open items the model names; nothing is closed by guesswork
                 for rid in u["resolves"][:5]:
