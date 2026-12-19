@@ -54,6 +54,8 @@ trust; a requirement an open conflict puts in doubt (named by the conflict's `di
 a requirement) is excluded from the rules while it stays in the record with its provenance and a `disputed by` reason, and the conflict stays in the
 judgement. Rule ids and rule text are fixed once when the record is frozen and are never recomputed, so a resumed run is judged against identical rules.
 
+From the seven interviews of 2026-12-19 (`tests/test_discovery_postmortem.py`): once one person has given the same answer twice about one item, another wording is not sent to them; a carried answer echoed back adds no item; a stop without a valid coverage check is headlined `coverage NOT verified` with the count of unresolved items; the world's run instructions are shown to the interviewer as context and can never be quoted as the client's words.
+
 ### Completeness
 
 Completeness is judged against a stated purpose, "the build can be specified without guessing any decision the client owns", and never claimed outright.
