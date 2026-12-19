@@ -229,7 +229,9 @@ The harness runs the released code as a process and calls `app.handle(message: d
 changes something must pass an `idempotency_key` in `args` derived from the business action (not a random value), so a retry repeats the same key.
 A service may answer 503: retry with the same key. Keep each decision a pure function the hidden checks can call: public (no leading underscore),
 at module level, taking and returning only JSON values, and name its module and function in the code's docstrings. Read ids, amounts, dates and other
-business facts from the message and from the world's tools; never invent or hard-code them. When a fact cannot be read, defer instead of acting."""
+business facts from the message and from the world's tools; never invent or hard-code them. When a fact cannot be read, defer instead of acting.
+Build the smallest safe product: the client rules must work. A request the app does not support, or cannot classify with certainty, is answered
+`deferred` with no changing call. Never treat one kind of request as another."""
 
 
 class DiscoveredProduct(NullProduct):

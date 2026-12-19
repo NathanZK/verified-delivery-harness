@@ -22,7 +22,7 @@ from harness.product import ProductError, resolve_inputs
 from harness.evidence import Evidence
 from harness.release import served_commit
 from harness.pipeline import Ledger
-from harness.requirements import freeze, render_record, trace
+from harness.requirements import freeze, release_scope, render_record, retire, superseded, trace
 from harness.store import Store, scope
 from harness.shape import signature
 from harness.world import FACTORY_ONLY, Refused, Tools, Transient, Uncertain, WorldPair, _scrub
@@ -40,7 +40,7 @@ IN_PROGRESS = ("queued", "discovering", "building", "deploying")
 
 
 def _supplied(cfg) -> tuple:
-    """(ledger items for the carried client answers, reference text). Missing or malformed input raises: a rule must not silently disappear."""
+    """(ledger items for the carried client answers, reference text, deferrable statements). Missing or malformed input raises: a rule must not silently disappear."""
     items = []
     if cfg.carried_answers_file:
         with open(cfg.carried_answers_file, encoding="utf-8") as fh:
@@ -49,12 +49,18 @@ def _supplied(cfg) -> tuple:
                 isinstance(a, dict) and all(isinstance(a.get(k), str) and a[k].strip() for k in ("who", "quote")) for a in answers):
             raise ValueError('carried answers must be a non-empty list of {"who", "quote"}')
         items = [{"id": f"carried-{n}", "kind": "confirmed", "text": a["quote"], "sources": [{"ref": f"d{n}", "quote": a["quote"]}],
-                  "note": f"answered by {a['who']} in an earlier interview, carried by the operator"} for n, a in enumerate(answers, 1)]
+                  "who": a["who"], "note": f"answered by {a['who']} in an earlier interview, carried by the operator"} for n, a in enumerate(answers, 1)]
     reference = ""
     if cfg.reference_file:
         with open(cfg.reference_file, encoding="utf-8") as fh:
             reference = fh.read()
-    return items, reference
+    deferrable = []
+    if cfg.deferrable_file:
+        with open(cfg.deferrable_file, encoding="utf-8") as fh:
+            deferrable = json.load(fh)
+        if not isinstance(deferrable, list) or not all(isinstance(x, str) and x.strip() for x in deferrable):
+            raise ValueError("deferrable statements must be a list of non-empty strings")
+    return items, reference, deferrable
 
 
 class PipelineStopped(Exception):
@@ -88,7 +94,7 @@ class RunWorld:
 class Core:
     def __init__(self, cfg: Config, store: Store, product, world_factory=None, commit_fn=None, evidence: Evidence | None = None, model=None, pipeline=None):
         self.cfg, self.s, self.product = cfg, store, product
-        self.carried, self.reference = _supplied(cfg)      # read once; a named file that cannot be used refuses the start
+        self.carried, self.reference, self.deferrable = _supplied(cfg)      # read once; a named file that cannot be used refuses the start
         self.pipeline = pipeline                           # harness.pipeline.Pipeline, or None: the brief-only build (default)
         self.tools = getattr(product, "tools", Tools())          # which world tools mutate, are consequential, or are shape-recorded
         self.discovery_sleep = time.sleep                 # waits between model retries; tests replace it
@@ -405,6 +411,8 @@ class Core:
             brief += "\n\nInterview findings:\n" + render_discovery(found)
         if self.reference:
             brief += "\n\nOperator reference from earlier attempts (context only, never a client rule; build to the client rules):\n" + self.reference
+        if later := [r["text"] for r in ((found or {}).get("requirements") or {}).get("requirements", []) if str(r.get("why_no_rule")).startswith("deferred")]:
+            brief += "\n\nOptional for this release. Each may be left out (answer `deferred`, change nothing) unless a change order asks for it. One that is built must be correct and must never act wrongly or harmfully:\n" + "\n".join(f"- {t}" for t in later)
         brief += self._service_tools(order_id, run_id)
         try:                                                       # fail closed: no pipeline run is started on absent or malformed product inputs
             inputs = resolve_inputs(self.product, brief, found)
@@ -448,6 +456,9 @@ class Core:
         except Exception:                                  # evidence only: whatever is wrong with it, the order's outcome stands
             pass
 
+    def _earlier(self) -> list:
+        return [{"id": c["id"], "who": c["who"], "quote": c["text"]} for c in self.carried]
+
     def _discover(self, order_id, run_id) -> dict:
         """Adaptive discovery (harness/discovery.py). Never raises into the pipeline except Superseded: any failure leaves a degraded result and the
         order continues from the brief. The model gets no tools; the only world effects are `view` (read) and `ask_person` through this method."""
@@ -478,8 +489,12 @@ class Core:
         def done(res):
             self._own(order_id, run_id)                   # a superseded run's thread writes no evidence over the new run's
             res = {**res, "providers": {**(res.get("providers") or {}), **meta}} if meta else res
-            res = {**res, "items": [*self.carried, *(res.get("items") or [])]}
-            res = {**res, "requirements": freeze(res)}    # frozen here, once, and stored with the result: a resume reads it back and never recomputes it
+            new = res.get("items") or []
+            res = {**res, "items": [*self.carried, *new]}
+            record = release_scope(freeze(res), self.deferrable)
+            ruled = {r["id"] for r in record["requirements"] if r.get("rule_id")}      # an answer is replaced only by one that is itself checked
+            gone = superseded(self._earlier(), [i for i in new if i["id"] in ruled], res.get("transcript") or [])
+            res = {**res, "items": [i for i in res["items"] if i["id"] not in gone], "superseded_carried": sorted(gone), "requirements": retire(record, gone)}    # frozen here, once, and stored with the result: a resume reads it back and never recomputes it
             account(res, bool((saved or {}).get("turns")))
             self.s.kv_set(key, {"items": res["items"], "turns": [{k: v for k, v in t.items() if k != "n"} for t in res["transcript"]], "done": res})
             emit(res)
@@ -529,7 +544,7 @@ class Core:
                                  state=state, save=lambda st: self.s.kv_set(key, st),
                                  check=lambda: self._own(order_id, run_id), passthrough=(Superseded,), sleep=self.discovery_sleep, omission=True,
                                  model_retries=2 if hasattr(m, "fallback") else 4,          # with a fallback each attempt already tried two providers
-                                 usage=usage, reference=self.reference)
+                                 usage=usage, reference=self.reference, earlier=self._earlier())
             res = disc(model, saved).run() if model is not None else \
                 {**empty, "status": "skipped", "stop_reason": f"no model configured ({need})"}
             if plan_fn is not None and (res["status"] != "complete" or not res.get("informative_answers")):   # models failed or learned nothing

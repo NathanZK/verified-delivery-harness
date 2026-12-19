@@ -162,3 +162,31 @@ def test_what_may_fail_cannot_be_widened_after_the_verdict(tmp_path, monkeypatch
 def test_a_tool_using_agent_may_not_repair_hidden_check_failures(tmp_path, monkeypatch):
     rig, out = run(tmp_path, monkeypatch, route={**ESC, "agent": "claude-code"})
     assert out["state"] == "failed" and "file access" in evidence(out)["escalation"][-1]["why"]
+
+
+def test_an_empty_or_harmful_repair_keeps_the_judged_code(tmp_path, monkeypatch):
+    def empty(*a, **k):
+        raise AgentError("api_agent: the answer has no usable `files` list", code="bad_answer")
+    for name, kw in (("empty", {"on_repair": empty}), ("harmful", {"repairs": (OTHER_BROKEN,)})):
+        (tmp_path / name).mkdir()
+        rig, out = run(tmp_path / name, monkeypatch, **kw)
+        assert out["state"] == "failed" and out["reason"] == "verdict_failed" and out["release"] is None
+        kept = rig.pipeline._snapshot_dir(type("R", (), {"id": out["run_id"]}))
+        if name == "harmful":
+            kept += ".before-repair-" + str(max(int(p.rsplit("-", 1)[1]) for p in __import__("glob").glob(kept + ".before-repair-*")))
+        with open(kept + "/temperature.py") as fh:
+            assert fh.read() == WRONG_BODY
+
+
+INTAKE_RULE = "A missing item is a complaint to refund, never a meal swap."
+INTAKE_CASES = {"cases": [{"call": "intake:classify", "args": ["One meal is missing from my box"], "expect": "missing_item", "covers": "intake"}]}
+
+
+@pytest.mark.parametrize("answer, state", [("swap", "failed"), ("missing_item", "released")])
+def test_a_build_that_takes_a_missing_item_complaint_for_a_swap_is_never_released(tmp_path, monkeypatch, answer, state):
+    """The gate, not the classifier: the app is written during a run, so this holds when a rule about it reaches the checks."""
+    code = {"intake.py": f"def classify(text):\n    return {answer!r}\n", "test_intake.py": OK_TEST}
+    rig = Rig(tmp_path, monkeypatch, cases=INTAKE_CASES, builder_files=code)
+    rig.spec["rules"] = {"intake": INTAKE_RULE}
+    out = rig.run()
+    assert out["state"] == state and (out["release"] is None) is (state == "failed")

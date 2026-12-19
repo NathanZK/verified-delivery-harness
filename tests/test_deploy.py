@@ -285,3 +285,17 @@ def test_app_entry_must_look_like_module_function():
     with pytest.raises(ProductError):
         validate_product(P())
     validate_product(AppProduct())
+
+
+def test_repeating_a_request_never_charges_twice_even_if_the_app_changes_its_key(rig):
+    """Release-critical: no duplicate refunds or credits. The harness answers an already answered request itself, so the built code is not run again. A
+    crash between the charge and the answer, or the same action under a new id, rests on the app's own key."""
+    e = rig
+    e.live()
+    first = e.d("k1", {"charge": True, "key": "ck1"})
+    assert e.d("k1", {"charge": True, "key": "another"}) == first and len(e.fw.effects_of("ledger_charge")) == 1
+    e.core.deploy.stop_all()
+    e.core = e.boot(Store(e.cfg.db_path))                                     # and after a restart
+    assert e.d("k1", {"charge": True, "key": "a-third"}) == first
+    assert e.d("k2", {"charge": True, "key": "ck1"})["status"] == "handled"   # the same action under a new request id: the app's own key holds it
+    assert len(e.fw.effects_of("ledger_charge")) == 1
