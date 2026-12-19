@@ -364,3 +364,17 @@ def test_pytest_collects_test_app_py_and_not_tests_written_inside_app_py(tmp_pat
     iso.write_files(ws, {"test_app.py": "import app\n\ndef test_app():\n    app.test_inline()\n"})
     code, out = iso.visible_tests(ws)
     assert code == 0 and "1 passed" in out
+
+
+def test_resuming_a_killed_run_repeats_no_model_call_that_had_finished(tmp_path, monkeypatch):
+    rig = Rig(tmp_path, monkeypatch)
+    def die(n, wd, stop):
+        raise KeyboardInterrupt                                                  # not an Exception: the run is left "running", as a killed process leaves it
+    rig.checker.on_run = die
+    with pytest.raises(KeyboardInterrupt):
+        rig.run()
+    done = [len(a.prompts) for a in (rig.analyst, rig.planner, rig.builder)]
+    assert all(done)
+    rig.checker.on_run = None
+    out = rig.run(resume=True)
+    assert out["state"] == "released" and [len(a.prompts) for a in (rig.analyst, rig.planner, rig.builder)] == done

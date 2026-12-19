@@ -4,13 +4,14 @@ TRANSPORT=relay (default): connect out to the Sim Hours relay and work its inbox
 TRANSPORT=https: serve the signed MCP front door with uvicorn.
 HARNESS_PRODUCT=package.module:Class selects the client product; it is required (`null` is the explicit do-nothing product).
 """
+import fcntl
 import os
 import signal
 import sys
 import threading
 
 from harness.config import Config
-from harness.core import Core
+from harness.core import Core, start_blocker
 from harness.product import ProductError, load_product
 from harness.store import Store
 
@@ -33,6 +34,14 @@ def main():
     if getattr(product, "requires_pipeline", False) and not cfg.pipeline:
         sys.exit("refusing to start: this product is built by the pipeline; set PIPELINE=1")
     os.makedirs(os.path.dirname(cfg.db_path) or ".", exist_ok=True)
+    lock = open(cfg.db_path + ".lock", "a")          # held for the life of the process: two harnesses would both resume the same orders
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit(f"refusing to start: another harness is using {cfg.db_path}")
+    blocker = start_blocker(os.environ.get("HARNESS_START", ""), cfg.db_path)
+    if blocker:
+        sys.exit(f"refusing to start: {blocker}")
     store = Store(cfg.db_path)
     pipe = None
     if cfg.pipeline:
