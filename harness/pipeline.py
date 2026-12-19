@@ -114,6 +114,7 @@ class PipelineConfig:
     premium_usd: float = HARD_PREMIUM_USD           # hard ceiling: $0.30
     paid_ceiling_usd: float = HARD_PAID_CEILING_USD # over all paid tiers together (hard ceiling: $1.00; $2 reserve stays inaccessible)
     paid_per_run: int = 2               # paid escalations per overall run (a Sim Hours run: its order and its change orders)
+    learning_release: bool = False      # LEARNING_RELEASE=1, simulated exercises only: release after a FAILED verdict, recorded and marked as failed
 
     def __post_init__(self):
         self.escalate_runs = min(2, max(0, int(self.escalate_runs)))
@@ -144,7 +145,8 @@ class PipelineConfig:
                    lowcost_usd=_parse_env_usd(e, "ESCALATE_LOWCOST_USD", HARD_LOWCOST_USD, HARD_LOWCOST_USD),
                    premium_usd=_parse_env_usd(e, "ESCALATE_PREMIUM_USD", HARD_PREMIUM_USD, HARD_PREMIUM_USD),
                    paid_ceiling_usd=_parse_env_usd(e, "ESCALATE_PAID_CEILING_USD", HARD_PAID_CEILING_USD, HARD_PAID_CEILING_USD),
-                   paid_per_run=max(0, num("ESCALATE_PAID_PER_RUN", 2, int)))
+                   paid_per_run=max(0, num("ESCALATE_PAID_PER_RUN", 2, int)),
+                   learning_release=e.get("LEARNING_RELEASE") == "1")
 
 
 class GitHubGateway:
@@ -464,7 +466,7 @@ class Pipeline:
         state, reason, detail, release = "failed", "internal_error", "", None
         try:
             release = self._execute(run)
-            state, reason = "released", ""
+            state, reason = "released", "learning_release_verdict_failed" if release.get("learning") else ""
         except Halt as h:
             state, reason, detail = h.state, h.reason, h.detail
         except RouteError as e:
@@ -562,6 +564,9 @@ class Pipeline:
             raise Halt("refused", "bad_routes", "HARNESS_CHECKS_REPO (owner/name) is required")
         if self.boundary is not None:
             self.boundary.residue_sweep(run)          # an earlier run's examiner session must be gone before any builder-side session starts
+        if run.get("learning_release") not in (None, self.cfg.learning_release):   # nor relax the gate after seeing what failed
+            raise Halt("refused", "rules_changed", "the learning-release setting differs from the one this run started with")
+        run.set("learning_release", self.cfg.learning_release)
         repo = self._preflight(run)
         ws = iso.workspace(run.id)
         self._evidence(run, {"product_inputs": record})
@@ -575,12 +580,22 @@ class Pipeline:
             try:
                 self._evaluate(run, snap)
                 break
-            except Halt:
+            except Halt as h:
                 if not self._repair(run, ws):
-                    raise
+                    if h.reason != "verdict_failed" or not self._learning(run):
+                        raise
+                    if tree_digest(left := read_files(ws)) != tree_digest(read_files(snap)):
+                        self._keep(f"{snap}.abandoned-repair", left)     # evidence; what ships is what was judged
+                        self._keep(ws, read_files(snap))
+                    break
                 snap = self._freeze(run, ws)                  # every check, including those that passed, is run again on the repaired tree
         self._planted(run, snap)
         return self._release(run, repo, ws, snap)
+
+    def _learning(self, run) -> dict | None:
+        """The recorded FAILED verdict a learning release ships under, or None. Only a completed examination counts."""
+        v = run.get("step:evaluate")
+        return v if self.cfg.learning_release and v and v.get("passed") is False and v.get("cases") else None
 
     def _step(self, run, key, fn):
         done = run.get(f"step:{key}")
@@ -1196,9 +1211,10 @@ class Pipeline:
 
     def _release(self, run, repo, ws, snap) -> dict:
         v = run.get("step:evaluate")
-        if not v or (v.get("passed") is not True and not self._only_non_critical(run, v)):
+        learning = self._learning(run)
+        if not v or (v.get("passed") is not True and not self._only_non_critical(run, v) and not learning):
             raise Halt("failed", "verdict_failed", "no passing verdict is recorded")      # the gate: release never trusts a caller's flag
-        if problems := examiner.unproven_high_risk(v.get("executions"), run.high_risk, v.get("high_risk_cases")):
+        if not learning and (problems := examiner.unproven_high_risk(v.get("executions"), run.high_risk, v.get("high_risk_cases"))):
             raise Halt("failed", "verdict_failed", "high-risk checks are not proven: " + "; ".join(problems[:5]))
         if self.boundary is not None and run.get("bridge:scrub_ok") is not True:
             raise Halt("refused", "scrub_failed", "no recorded clean scrub")
@@ -1222,7 +1238,10 @@ class Pipeline:
                     fh.write(content)
             models = sorted({m for x in run.ledger.lines() if x.get("stage") == "implement" for m in (x.get("model") or [])})
             caveat = "".join(f"\nFailed hidden check (non-critical): rule {f['rule']}, case {f['case']}: {f['reason']}" for f in v.get("failures") or [])
-            if caveat:
+            if learning:
+                caveat = (f"\nLEARNING RELEASE: examiner verdict FAILED, {learning['failed']} of {learning['cases']} hidden checks failed. Not a passing build."
+                          + "".join(f"\nFailed hidden check: rule {f['rule']}, case {f['case']}" for f in learning.get("failures") or []))
+            elif caveat:
                 caveat = "\nReleased with non-critical failures:" + caveat
             sha = gitops.commit_all(d, f"Release {run.product}\n\nRefs #{info['implement']}\nRun: {run.id}\nOrder: {run.order}\nBuilt with: {', '.join(models)}{caveat}",
                                     *self._ident(), env=dates)
@@ -1238,5 +1257,8 @@ class Pipeline:
             raise Halt("failed", "release_failed", "the pushed commit could not be read back")
         self._hline(run, "release", attempt, "ok", self.now() - t0, commit=sha)
         self._end(run)
-        return {"commit": sha, "remote_sha": push["remote_sha"], "repo_url": run.get("step:repo")["html_url"], "issue": info["implement"], "isolated": v["isolated"],
+        mark = {"cases": learning["cases"], "failed": learning["failed"], "rules": sorted({f["rule"] for f in learning.get("failures") or []})} if learning else None
+        if mark:
+            self._evidence(run, {"learning_release": {**mark, "commit": sha}})
+        return {**({"learning": mark} if mark else {}), "commit": sha, "remote_sha": push["remote_sha"], "repo_url": run.get("step:repo")["html_url"], "issue": info["implement"], "isolated": v["isolated"],
             "snapshot": snap, "tree_digest": v["tree_digest"]}             # what was judged and pushed: the deployer runs exactly this tree
