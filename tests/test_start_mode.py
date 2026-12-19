@@ -19,7 +19,7 @@ def interrupted(tmp_path, state="building", stage="pipeline"):
 
 
 def blocker(env, mode="resume"):
-    return start_blocker(mode, env.cfg.db_path, env._factory)
+    return start_blocker(mode, env.cfg.db_path, env._factory, sleep=lambda s: None)
 
 
 def test_a_fresh_start_takes_a_new_database_and_never_an_existing_one(tmp_path):
@@ -67,7 +67,6 @@ def test_an_ended_or_unconfirmed_run_is_not_resumed(tmp_path, answer):
         env.store.kv_set("ended:run1", True)
     else:
         raising(env, "view", *[Unavailable("503")] * 3)
-    env.core.cfg.retry_base_s = 0.01
     assert blocker(env)
     assert env.core.order_status("o1")["state"] == "building"        # nothing was changed
 

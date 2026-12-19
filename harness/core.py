@@ -4,10 +4,13 @@ Reusable: it talks to a "product" object (see harness/product.py) and never impo
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import pathlib
 import queue
 import re
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
@@ -72,7 +75,8 @@ class WorldReadFailed(PipelineStopped):
     transient = False
 
 
-READ_ATTEMPTS = 3
+READ_WAITS = (2, 4)                                  # Sim Hours asks for 2, 4, 8 s; three attempts have two waits
+READ_ATTEMPTS = len(READ_WAITS) + 1
 _PASSING = re.compile(r"\b50[234]\b|bad.gateway|gateway.time-?out|timed.out|timeout|unavailable", re.I)
 
 
@@ -86,7 +90,7 @@ def _passing_failure(e) -> bool:
     return isinstance(e, Refused) and bool(_PASSING.search(e.code if e.code else str(e)))
 
 
-def start_blocker(mode: str, db_path: str, world_factory=None) -> str | None:
+def start_blocker(mode: str, db_path: str, world_factory=None, sleep=None) -> str | None:
     """Why the harness must not start, or None. "fresh" takes only a new database; "resume" only one whose run the world still has open;
     unset, no check. Read before Core is built, because building Core resumes."""
     if not mode:
@@ -97,13 +101,19 @@ def start_blocker(mode: str, db_path: str, world_factory=None) -> str | None:
         return f"{db_path} exists; a fresh run needs a new database (HARNESS_START=resume continues it)" if os.path.exists(db_path) else None
     if not os.path.exists(db_path):
         return f"nothing to resume: {db_path} does not exist"
-    s = Store(db_path)
-    run = s.kv_get(ACTIVE)
-    rows = s.query("SELECT state, stage, kind FROM orders WHERE run_id=?", (run,)) if run else []
-    if not any(r["state"] in (*IN_PROGRESS, "live") or (r["state"], r["stage"], r["kind"]) == ("failed", "world_unavailable", "new_product") for r in rows):
+    try:                                              # read only: a refused start must leave the evidence exactly as it was
+        with contextlib.closing(sqlite3.connect(f"{pathlib.Path(db_path).resolve().as_uri()}?mode=ro", uri=True)) as db:
+            def kv(k):
+                r = db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+                return json.loads(r[0]) if r else None
+            run = kv(ACTIVE)
+            rows = db.execute("SELECT state, stage, kind FROM orders WHERE run_id=?", (run,)).fetchall()
+            blocks, ended = kv(f"worlds:{run}"), kv(f"ended:{run}")
+    except sqlite3.Error as e:
+        return f"{db_path} is not a readable harness database: {e}"
+    if not any(state in (*IN_PROGRESS, "live") or (state, stage, kind) == ("failed", "world_unavailable", "new_product") for state, stage, kind in rows):
         return "nothing to resume: no order of the last run is in progress, serving, or stopped by an outage"
-    blocks = s.kv_get(f"worlds:{run}", [])
-    if not blocks or s.kv_get(f"ended:{run}"):
+    if not blocks or ended:
         return f"run {run} has ended or has no world"
     pair = (world_factory or (lambda w: WorldPair(w["mcp_url"], w["factory_token"], w["app_token"])))(blocks[-1])
     pair.max_retries = 0
@@ -112,7 +122,7 @@ def start_blocker(mode: str, db_path: str, world_factory=None) -> str | None:
             view = pair.call("view", {}, copy="practice")
         except Exception as e:
             if _passing_failure(e) and attempt + 1 < READ_ATTEMPTS:
-                time.sleep(backoff(attempt, 0.5, 4))
+                (sleep or time.sleep)(READ_WAITS[attempt])
                 continue
             err = _scrub(f"{type(e).__name__}: {e}", blocks[-1].get("factory_token", ""), blocks[-1].get("app_token", ""))
             return f"cannot confirm run {run} is still open: {err[:200]}"
@@ -150,6 +160,7 @@ class Core:
         self.pipeline = pipeline                           # harness.pipeline.Pipeline, or None: the brief-only build (default)
         self.tools = getattr(product, "tools", Tools())          # which world tools mutate, are consequential, or are shape-recorded
         self.discovery_sleep = time.sleep                 # waits between model retries; tests replace it
+        self.read_sleep = time.sleep                      # waits between world read retries; tests replace it
         self.model = model                              # discovery's text model; None -> built from the environment when DISCOVERY=1
         self._shapes_seen: dict[str, set] = {}
         self._schemas_requested = False
@@ -393,7 +404,7 @@ class Core:
                     failed = WorldReadFailed(f"world {tool} failed after {attempt} attempt(s): {err}")
                     failed.transient = passing
                     raise failed from None
-                time.sleep(backoff(attempt - 1, self.cfg.retry_base_s, 4))
+                self.read_sleep(READ_WAITS[attempt - 1])
 
     def _retry_until(self, fn, deadline_s, order_id="", run_id=""):
         """mark_build_complete is idempotent (a second call returns the first result), so it is safe to repeat.
