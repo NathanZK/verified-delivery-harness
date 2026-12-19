@@ -35,6 +35,12 @@ PIPELINE_NOTE = (" Built by the harness pipeline in the product repository named
                  "deliveries of this run are served by the harness's own product desk (deployment is a separate change).")
 DEPLOYED_NOTE = (" Built by the harness pipeline in the product repository named by repo_url at commit_sha; that exact commit was started as its own process, "
                  "passed its health check, and serves the deliveries of this run.")
+def learning_note(built) -> str:
+    """How a release made over a failed verdict is named wherever it is reported; empty for any other release."""
+    m = (built or {}).get("learning")
+    return f"LEARNING RELEASE: the examiner verdict was FAILED ({m['failed']} of {m['cases']} hidden checks failed)" if m else ""
+
+
 INTERVIEW_NOTE =("\n\n---\n## Interview result\nThe product's sections above predate the interview and are NOT updated by it (including any 'nothing confirmed' line). "
                   "Where they disagree, the interview's Confirmed items (quoted sources) win; its Assumptions and Unresolved items are defaults, not requirements. "
                   "Nothing below changes a rule on its own.\n\n")
@@ -462,7 +468,7 @@ class Core:
                 self.s.kv_set(f"serving:{run_id}", True)     # serve before the shift can start
             release = {"version": version, "product_id": product_id, "commit_sha": commit,
                        "repo_url": (built["repo_url"] if built else self.cfg.repo_url) if re.match(r"^https://\S{1,492}$", (built["repo_url"] if built else self.cfg.repo_url) or "") else None,   # the schema takes https or null, never ""
-                       "notes": getattr(self.product, "notes", "") + (DEPLOYED_NOTE if deployed else PIPELINE_NOTE if built else "")}
+                       "notes": (learning_note(built) + ". " if learning_note(built) else "") + getattr(self.product, "notes", "") + (DEPLOYED_NOTE if deployed else PIPELINE_NOTE if built else "")}
             if not relay:                                # over relay the release carries no webhook_url and no endpoints
                 release["webhook_url"] = f"{self.cfg.public_base_url}/webhooks/world"
             w = self.world(run_id)
@@ -472,8 +478,8 @@ class Core:
                 return w.call("mark_build_complete", {"order_id": order_id, "release": release})
             self._retry_until(report, self.cfg.build_deadline_s, order_id, run_id)
             self._own(order_id, run_id)
-            self.ev.release(version, commit, run_id, "first release", product=product_id, ledger=(built or {}).get("ledger", "none (no pipeline, no gate)"))
-            step("live", "live", "serving", release=version)
+            self.ev.release(version, commit, run_id, learning_note(built) or "first release", product=product_id, ledger=(built or {}).get("ledger", "none (no pipeline, no gate)"))
+            step("live", "live", f"{learning_note(built)}; serving" if learning_note(built) else "serving", release=version)
         except PipelineStopped as e:
             self._set(order_id, "failed", "world_unavailable" if getattr(e, "transient", False) else "build", str(e)[:200], run_id=run_id)
         except Superseded as e:
@@ -509,6 +515,8 @@ class Core:
                                    "planted": getattr(self.product, "planted", None)}, resume=True)
         self._own(order_id, run_id)
         self._trace(order_id, found, out)
+        if mark := (out.get("release") or {}).get("learning"):
+            self.s.diag("release.learning", {"order": order_id, "run": run_id, **mark})
         if out.get("state") != "released":
             self.s.diag("pipeline.not_released", {"order": order_id, "run": run_id, "state": out.get("state"), "reason": out.get("reason")})
             raise PipelineStopped(f"{out.get('state')}: {out.get('reason')}")
@@ -744,7 +752,8 @@ class Core:
                 try:
                     self.ev.release(new.label, built["commit"], run_id, "change order: rebuilt from the mold, started beside the previous version, traffic switched after its health check",
                                     product=self.s.kv_get(f"order_product:{orig['order_id']}", "") if orig else "", ledger=built.get("ledger", ""))
-                    self._set(order_id, "live", "live", f"version {new.label} serving", release=new.label, run_id=run_id)
+                    mark = f"{learning_note(built)}; " if learning_note(built) else ""
+                    self._set(order_id, "live", "live", f"{mark}version {new.label} serving", release=new.label, run_id=run_id)
                 except Exception as e:                       # the world was told: never undo it
                     self.s.diag("change.record_failed", {"order": order_id, "err": f"{type(e).__name__}: {e}"[:200]})
             except Superseded as e:
