@@ -35,6 +35,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
+from harness import contract as ct
 from harness import examiner, gitops, isolation as iso
 from harness.agent import ADAPTERS, AgentError, make_agent
 from harness.build import build, read_files, read_files_report
@@ -103,6 +104,7 @@ class PipelineConfig:
     max_rounds: int = 3
     noncritical_rules: tuple = ()              # RELEASE_NONCRITICAL_RULES=id,id: operator-named rules whose failed checks may ship; never a high-risk rule
     checks_see_signatures: bool = False        # CHECKS_SEE_SIGNATURES=1: the examiner is told function and argument names, nothing else
+    interface: list = field(default_factory=list)  # HARNESS_INTERFACE_FILE (harness/contract.py): functions both the builder and the checks are held to
     extra: dict = field(default_factory=dict)
     # escalation (route `implement.escalate`): at most this many extra implement attempts per task (0 to 2); paid tiers only when allowed
     escalate_runs: int = 1
@@ -138,6 +140,7 @@ class PipelineConfig:
                    allow_premium=e.get("ESCALATE_ALLOW_PREMIUM") == "1",
                    noncritical_rules=tuple(x.strip() for x in (e.get("RELEASE_NONCRITICAL_RULES") or "").split(",") if x.strip()),
                    checks_see_signatures=e.get("CHECKS_SEE_SIGNATURES") == "1",
+                   interface=ct.load(e["HARNESS_INTERFACE_FILE"]) if e.get("HARNESS_INTERFACE_FILE") else [],
                    lowcost_usd=_parse_env_usd(e, "ESCALATE_LOWCOST_USD", HARD_LOWCOST_USD, HARD_LOWCOST_USD),
                    premium_usd=_parse_env_usd(e, "ESCALATE_PREMIUM_USD", HARD_PREMIUM_USD, HARD_PREMIUM_USD),
                    paid_ceiling_usd=_parse_env_usd(e, "ESCALATE_PAID_CEILING_USD", HARD_PAID_CEILING_USD, HARD_PAID_CEILING_USD),
@@ -544,6 +547,10 @@ class Pipeline:
             raise Halt("refused", "rules_changed", "the non-critical rules differ from those this run started with")
         run.set("noncritical_rules", allowed_rules)
         run.set("rules_digest", digest)
+        interface = hashlib.sha256(ct.render(self.cfg.interface).encode()).hexdigest() if self.cfg.interface else ""
+        if run.get("interface") not in (None, interface):         # the code and the checks must be written to one interface, across resumes too
+            raise Halt("refused", "rules_changed", "the interface differs from the one this run started with")
+        run.set("interface", interface)
         inputs = spec.get("inputs")
         record = inputs.record() if inputs is not None else {"rules_digest": digest, "rule_ids": sorted(spec["rules"])}
         run.ledger.base = {"rules_digest": digest, "rules_version": record.get("rules_version") or None}
@@ -717,6 +724,8 @@ class Pipeline:
         if stored:                                               # a crash after checks_put: reuse, never write them twice
             try:
                 examiner.coverage(examiner.validate_cases(stored["data"].get("cases")), run.rules)
+                if self.cfg.interface and ct.check_cases(stored["data"]["cases"], self.cfg.interface):
+                    raise examiner.ChecksRefused("bad_checks", "stored checks do not match the interface")
                 info = {"blob_sha": stored["blob_sha"], "commit": None, "reused": True}
             except examiner.ChecksRefused:
                 info = None
@@ -731,10 +740,10 @@ class Pipeline:
             def on_rec(rec):
                 self._observe(run, "checks", "checks", route, rec, ca.ordinals[-1] if ca.ordinals else attempt, rec.get("seconds") or 0)
             try:
-                seen = examiner.signatures(read_files(self._snapshot_dir(run))) if self.cfg.checks_see_signatures else None
+                seen = examiner.signatures(read_files(self._snapshot_dir(run))) if self.cfg.checks_see_signatures and not self.cfg.interface else None
                 if seen is not None:
                     self._evidence(run, {"examiner_saw": seen})
-                cases, _ = examiner.write_checks(run.rules, ca, on_record=on_rec, canary=canary, interface=seen)
+                cases, _ = examiner.write_checks(run.rules, ca, on_record=on_rec, canary=canary, interface=seen, contract=self.cfg.interface)
             except examiner.ChecksRefused as e:
                 self._hline(run, "checks_stored", attempt, "refused", error=e.code)
                 raise
@@ -873,7 +882,7 @@ class Pipeline:
                               "identity_source": bl.get("identity_source"), "conversation_id": bl.get("conversation_id"), "tokens": bl.get("tokens"), "model_calls": bl.get("model_calls"),
                               "usage_raw": bl.get("usage_raw"), "cost_usd": bl.get("cost_usd"), "seconds": bl.get("seconds"), "outcome": bl.get("outcome"),
                               "commit": None, "evidence": bl.get("evidence"), "round": bl.get("round"), "error": gitops.redact_all(bl.get("error") or "")[:200] or None})
-        res = build(task, ws, ca, iso.visible_tests, product=run.product, max_rounds=self.cfg.max_rounds,
+        res = build(task, ws, ca, self._visible_tests, product=run.product, max_rounds=self.cfg.max_rounds,
                     stop=lambda: self.should_stop(run, agent=True), after_round=gate, on_line=write_line,
                     escalate=escalate, keep_going=True, escalate_times=self.cfg.escalate_runs,
                     escalate_prompt=lambda res: (f"{task}\n\nAnother model could not complete this in {self.cfg.max_rounds} rounds.\n\n"
@@ -950,6 +959,17 @@ class Pipeline:
                    budget_usd_before=round(rem_micro / MICRO_USD, 6) if rem_micro is not None else None)
         return None
 
+    def _interface(self) -> str:
+        return f"\n\n{ct.render(self.cfg.interface)}" if self.cfg.interface else ""
+
+    def _visible_tests(self, ws):
+        """The builder's tests, then the interface: code that lacks a mandatory function is a failed build even when its own tests pass."""
+        code, output = iso.visible_tests(ws)
+        lacking = ct.missing(read_files(ws), self.cfg.interface) if self.cfg.interface else []
+        if code == 0 and lacking:
+            return 1, output + "\n" + "\n".join(f"FAILED interface: {p}" for p in lacking)
+        return code, output
+
     def _prompt_implement(self, run, ws) -> str:
         rules = "\n".join(f"[{k}] {v}" for k, v in run.rules.items())
         try:
@@ -958,7 +978,8 @@ class Pipeline:
             plan = ""
         return (f"{run.spec.get('brief', '')}\n\nClient rules:\n{rules}\n\nPlan:\n{plan}\n\nImplement it in this directory with pytest tests. "
                 "The harness runs your tests itself and judges the result separately."
-                + (f"\n\nProduct instructions:\n{run.instructions}" if run.instructions else ""))
+                + (f"\n\nProduct instructions:\n{run.instructions}" if run.instructions else "")
+                + self._interface())
 
     # -- evaluate / planted / release
 
@@ -1061,7 +1082,8 @@ class Pipeline:
                 + f"\n\nClient rules and their evidence:\n{rules}\n\nEarlier attempts:\n{history}\n\nProduct instructions:\n{run.instructions}"
                 + "\n\nMake the smallest change that fixes the failure. Keep everything else as it is, and return only the files you change. Never invent "
                   "business rules, identifiers, amounts, times or anyone's data. If a fix needs a fact you were not given, do not guess it: make the "
-                  "code defer that case. Never delete, skip or weaken a test to make it pass.")
+                  "code defer that case. Never delete, skip or weaken a test to make it pass."
+                + self._interface())
 
     def _repair(self, run, ws) -> bool:
         """After a verdict blocked on critical checks: one escalated repair at a time, until the builder's tests pass on a repair (True: freeze and
@@ -1113,7 +1135,7 @@ class Pipeline:
                 else:
                     run.sep.observe("implement", identity_check(er, rec))
                     run.set("sep", run.sep.snapshot())
-                    code, output = iso.visible_tests(ws)
+                    code, output = self._visible_tests(ws)
                     outcome = "ok" if code == 0 else "tests_failed"
             except IdentityError as e:
                 outcome, error = "model_substituted", str(e)

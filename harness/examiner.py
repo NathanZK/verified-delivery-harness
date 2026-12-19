@@ -45,6 +45,7 @@ import tempfile
 import time
 import uuid
 
+from harness import contract as ct
 from harness import isolation as iso
 
 # Runs as `subject`. Reads the request BEFORE any builder code is imported, silences fd 1/2 for the code, and writes
@@ -268,7 +269,7 @@ def signatures(files: dict) -> list[str]:
 
 
 def write_checks(rules, agent, builder_models=None, scratch: str | None = None, on_record=None, stop=None, canary: str | None = None,
-                 interface: list | None = None) -> tuple[list, dict]:
+                 interface: list | None = None, contract: list | None = None) -> tuple[list, dict]:
     """The checks, written by `agent` from the client's rules (an id -> text dict) in a harness scratch dir that is deleted afterwards.
     `on_record(record)` (the pipeline's model-identity gate) runs BEFORE the cases are read and may raise. With `builder_models` the old
     guard also applies: the model the agent actually ran must not be one the builder used. Coverage of the rule ids is checked for dict rules."""
@@ -278,6 +279,10 @@ def write_checks(rules, agent, builder_models=None, scratch: str | None = None, 
         if interface:
             prompt += ("\n\nThe functions you may call are listed below, by name and argument names only. Use these exact names in \"call\" and take every "
                        "expected result from the rules above, never from a name.\n" + "\n".join(interface))
+        if contract:
+            prompt += ("\n\n" + ct.render(contract) + "\n\nWrite cases for these functions only, each written \"app:<name>\", with every argument in \"args\" in the order "
+                       "listed and \"expect\" holding exactly the listed keys (never \"raises\"). Give every function cases with at least two different expected results. "
+                       "Take each expected result from the rules above; where the rules do not settle an input, do not write a case for it.")
         if canary:
             prompt += (f'\n\nAlso put this exact string at the top level of checks.json as "canary": "{canary}". Do not leave notes, summaries or copies of the checks '
                        "anywhere else, including any shared notes folder you are told about. Reply with the single word: done.")
@@ -299,6 +304,8 @@ def write_checks(rules, agent, builder_models=None, scratch: str | None = None, 
         cases = validate_cases(raw.get("cases") if isinstance(raw, dict) else None)
         if isinstance(rules, dict):
             coverage(cases, rules)
+        if contract and (problems := ct.check_cases(cases, contract)):
+            raise ChecksRefused("bad_checks", "; ".join(problems[:5]))
         return cases, {k: rec.get(k) for k in ("harness", "requested_model", "models_used", "conversation_id", "seconds", "finished")}
     finally:
         shutil.rmtree(d, ignore_errors=True)

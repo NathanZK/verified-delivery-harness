@@ -1,0 +1,17 @@
+[
+ {"function": "app:cutoff_for", "args": {"delivery_day": "weekday name of the delivery, e.g. \"Tuesday\""},
+  "returns": {"cutoff_day": "weekday name", "cutoff_time": "\"HH:MM\", Irish time"},
+  "behavior": "the packing cutoff for that delivery day"},
+ {"function": "app:applies_to", "args": {"delivery_day": "weekday name of the delivery", "changed_at": "when the change was asked for, ISO 8601 with offset (\"Z\" or \"+01:00\"); only moments from the day before that delivery's cutoff day to the day after it"},
+  "returns": {"applies": "\"this_delivery\" or \"following_week\""},
+  "behavior": "which delivery a change applies to; the cutoff is in Irish time"},
+ {"function": "app:missing_item_resolution", "args": {"meal_price": "the meal's price, a number in the order record's own unit"},
+  "returns": {"refund_amount": "number, same unit; 0 if no refund", "method": "\"card\", \"store_credit\" or \"none\""},
+  "behavior": "what a missing item is owed"},
+ {"function": "app:spoiled_item_resolution", "args": {"meal_price": "the meal's price, a number", "has_photo": "boolean: the customer sent a photo"},
+  "returns": {"credit_amount": "number, same unit; 0 if no money moves", "ask_for_photo": "boolean"},
+  "behavior": "what a spoiled item is owed"},
+ {"function": "app:swap_decision", "args": {"new_meal_allergens": "list of lowercase allergen names in the meal asked for", "subscription_allergens": "list of lowercase allergen names the subscription declares"},
+  "returns": {"allowed": "boolean"},
+  "behavior": "whether the swap may be made"}
+]
