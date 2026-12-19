@@ -4,6 +4,7 @@ import json
 import os
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +16,7 @@ from harness.product import ProductError, validate_product
 from harness.store import Store, scope
 from tests.support import CHANGE, ChargeProduct
 from tests.test_core_lifecycle import Env
+from tests.test_pipeline_core import completes
 
 APP = '''
 import os, time
@@ -242,6 +244,14 @@ def test_a_snapshot_that_does_not_match_its_digest_is_never_run(rig):
     e.pipe.out["run1"]["tree_digest"] = "0" * 64
     e.order("o1", "run1")
     assert "digest" in e.wait("o1", "failed")["note"] and e.core.deploy.live("run1") is None
+
+
+def test_a_learning_release_still_refuses_a_snapshot_that_does_not_match_its_digest(rig):
+    e = rig
+    e.pipe.cfg = SimpleNamespace(learning_release=True)
+    e.pipe.out["run1"]["tree_digest"] = "0" * 64
+    e.order("o1", "run1")
+    assert "digest" in e.wait("o1", "failed")["note"] and not completes(e)
 
 
 @pytest.mark.parametrize("mode", [None, "503", "lost"])

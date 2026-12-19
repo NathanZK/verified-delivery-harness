@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 
 from harness.backoff import backoff
 from harness.config import Config
-from harness.deploy import Deployments
+from harness.deploy import DeployError, Deployments, SnapshotChanged
 from harness.discovery import Discovery, render as render_discovery
 from harness.agent_model import AgentModel
 from harness.model import model_from_env
@@ -36,9 +36,15 @@ PIPELINE_NOTE = (" Built by the harness pipeline in the product repository named
 DEPLOYED_NOTE = (" Built by the harness pipeline in the product repository named by repo_url at commit_sha; that exact commit was started as its own process, "
                  "passed its health check, and serves the deliveries of this run.")
 def learning_note(built) -> str:
-    """How a release made over a failed verdict is named wherever it is reported; empty for any other release."""
+    """How a release made over a failed check is named wherever it is reported; empty for any other release."""
     m = (built or {}).get("learning")
-    return f"LEARNING RELEASE: the examiner verdict was FAILED ({m['failed']} of {m['cases']} hidden checks failed)" if m else ""
+    if not m:
+        return ""
+    verdict = (f"the examiner verdict was FAILED ({m['failed']} of {m['cases']} hidden checks failed)" if m["failed"]
+               else "the examiner verdict was PASSED" if m["cases"] else "the code was NOT EXAMINED")
+    broken = "the builder's own checks FAILED and " if m.get("builder_checks") else ""
+    other = f"; defects: {', '.join(d.split(':')[0] for d in m['defects'])}" if m.get("defects") else ""
+    return f"LEARNING RELEASE: {broken}{verdict}{other}"
 
 
 INTERVIEW_NOTE =("\n\n---\n## Interview result\nThe product's sections above predate the interview and are NOT updated by it (including any 'nothing confirmed' line). "
@@ -197,6 +203,10 @@ class Core:
     def _app_mode(self) -> bool:
         """Released versions are run and serve traffic only when there is a pipeline to release them and the product says what to run."""
         return self.pipeline is not None and bool(getattr(self.product, "app", None))
+
+    @property
+    def _learning_mode(self) -> bool:
+        return bool(getattr(getattr(self.pipeline, "cfg", None), "learning_release", False))
 
     def _app_world(self, run_id, tool, args):
         """The only door from a running app to the world: the run's live copy (factory tools are refused), a mutation only with the app's own key."""
@@ -458,17 +468,24 @@ class Core:
             commit = built["commit"] if built else self.commit_fn()      # the pipeline's release commit, or the code this worker started with
             version = self.product.version_label("1")
             self._own(order_id, run_id)
-            deployed = bool(built) and self._app_mode
+            deployed, undeployed = bool(built) and self._app_mode, ""
             if deployed:                                     # run it and see it healthy BEFORE telling the world it is built
-                new, old = self.deploy.deploy_release(run_id, commit, built["snapshot"], self.product.app, lambda n: self.product.version_label(str(n)),
-                                                      built.get("tree_digest"))
-                self.deploy.retire(old)
-                version = new.label
+                try:
+                    new, old = self.deploy.deploy_release(run_id, commit, built["snapshot"], self.product.app, lambda n: self.product.version_label(str(n)),
+                                                          built.get("tree_digest"))
+                    self.deploy.retire(old)
+                    version = new.label
+                except DeployError as e:                     # a learning release is still reported, and never as running
+                    if isinstance(e, SnapshotChanged) or not self._learning_mode:
+                        raise
+                    deployed, undeployed = False, "LEARNING RELEASE: deployment FAILED, the released code is not running"
+                    self.s.diag("deploy.failed", {"order": order_id, "run": run_id, "err": str(e)[:200]})
+            label = "; ".join(x for x in (learning_note(built), undeployed) if x)
             if self.s.kv_get(ACTIVE) == run_id:
                 self.s.kv_set(f"serving:{run_id}", True)     # serve before the shift can start
             release = {"version": version, "product_id": product_id, "commit_sha": commit,
                        "repo_url": (built["repo_url"] if built else self.cfg.repo_url) if re.match(r"^https://\S{1,492}$", (built["repo_url"] if built else self.cfg.repo_url) or "") else None,   # the schema takes https or null, never ""
-                       "notes": (learning_note(built) + ". " if learning_note(built) else "") + getattr(self.product, "notes", "") + (DEPLOYED_NOTE if deployed else PIPELINE_NOTE if built else "")}
+                       "notes": (label + ". " if label else "") + getattr(self.product, "notes", "") + (DEPLOYED_NOTE if deployed else "" if undeployed else PIPELINE_NOTE if built else "")}
             if not relay:                                # over relay the release carries no webhook_url and no endpoints
                 release["webhook_url"] = f"{self.cfg.public_base_url}/webhooks/world"
             w = self.world(run_id)
@@ -478,8 +495,8 @@ class Core:
                 return w.call("mark_build_complete", {"order_id": order_id, "release": release})
             self._retry_until(report, self.cfg.build_deadline_s, order_id, run_id)
             self._own(order_id, run_id)
-            self.ev.release(version, commit, run_id, learning_note(built) or "first release", product=product_id, ledger=(built or {}).get("ledger", "none (no pipeline, no gate)"))
-            step("live", "live", f"{learning_note(built)}; serving" if learning_note(built) else "serving", release=version)
+            self.ev.release(version, commit, run_id, label or "first release", product=product_id, ledger=(built or {}).get("ledger", "none (no pipeline, no gate)"))
+            step("live", "live", label if undeployed else f"{label}; serving" if label else "serving", release=version)
         except PipelineStopped as e:
             self._set(order_id, "failed", "world_unavailable" if getattr(e, "transient", False) else "build", str(e)[:200], run_id=run_id)
         except Superseded as e:
@@ -722,7 +739,7 @@ class Core:
         with lock:
             try:
                 before = self.deploy.live(run_id)
-                if not before:
+                if not before and not self._learning_mode:
                     raise RuntimeError("no_live_version")
                 rows = self.s.query("SELECT order_id, kind, state, payload FROM orders WHERE run_id=? ORDER BY at, rowid", (run_id,))
                 orig = next((r for r in rows if r["kind"] == "new_product"), None)

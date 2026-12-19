@@ -26,6 +26,10 @@ class DeployError(Exception):
     pass
 
 
+class SnapshotChanged(DeployError):
+    """What would run is not what was judged: integrity, so never passed over."""
+
+
 def _digest(files: dict) -> str:
     from harness.pipeline import tree_digest                 # the pipeline's own function: one definition of "the same tree"
     return tree_digest(files)
@@ -48,7 +52,7 @@ class Handle:
             code = os.path.join(self.root, "code")
             shutil.copytree(snapshot, code)
             if tree_digest and _digest(read_files(code)) != tree_digest:        # what runs is what was judged, or nothing runs
-                raise DeployError("the snapshot does not match its recorded digest")
+                raise SnapshotChanged("the snapshot does not match its recorded digest")
             for d, dirs, files in os.walk(code, topdown=False):         # read-only: the app cannot rewrite the code it was judged on
                 for f in files:
                     os.chmod(os.path.join(d, f), 0o444)
