@@ -94,6 +94,15 @@ def write_files(workdir: str, files) -> list:
     return sorted(files)
 
 
+def _tokens(usage: dict) -> dict | None:
+    """Input and output token counts from either provider shape; None when the provider reported neither."""
+    i = usage.get("prompt_tokens", usage.get("promptTokenCount"))
+    o = usage.get("completion_tokens")
+    if o is None and "candidatesTokenCount" in usage:
+        o = usage["candidatesTokenCount"] + usage.get("thoughtsTokenCount", 0)      # thinking tokens are billed as output
+    return None if i is None and o is None else {"input": i, "output": o}
+
+
 class ApiAgent:
     name = "api"
     spend = None          # set by the pipeline for paid escalation: reserve(usd) before EVERY request, settle(reserved, reported) after
@@ -157,6 +166,16 @@ class ApiAgent:
             raise AgentError(f"api_agent: finish_reason {ch.get('finish_reason')}", code="bad_answer")
         return ch["message"]["content"], data.get("model"), data.get("usage") or {}
 
+    def _cost(self, reported: list, r) -> float | None:
+        """The paid ledger's charge for an escalation; otherwise the provider's own figure when it gives one. Never estimated."""
+        if reported:
+            return round(sum(reported), 6)
+        try:
+            c = (r.json().get("usage") or {}).get("cost")
+        except Exception:
+            return None
+        return round(c, 6) if isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) and c >= 0 else None
+
     def run(self, prompt: str, workdir: str, title: str = "harness", stop=None) -> dict:
         t0 = time.time()
         if stop and stop():
@@ -219,19 +238,31 @@ class ApiAgent:
                 break
         if err is not None:
             raise AgentError(f"api_agent: {err} (after {calls} call(s))", code=f"provider_{err.kind}") from None
+        usage, actual, written = {}, None, None
         try:
-            text, actual, usage = self._parse(r.json())
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            raise AgentError("api_agent: the provider's response had no answer text", code="bad_answer") from None
-        text = text.strip()
-        if text.startswith("```"):                         # some models fence their JSON despite the instruction
-            text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
-        try:
-            answer = json.loads(text)
-        except ValueError:
-            raise AgentError(f"api_agent: the answer is not JSON ({len(text)} chars)", code="bad_answer") from None   # no excerpt: an examiner's answer is the hidden checks
-        written = write_files(workdir, answer.get("files") if isinstance(answer, dict) else None)
+            try:
+                text, actual, usage = self._parse(r.json())
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                raise AgentError("api_agent: the provider's response had no answer text", code="bad_answer") from None
+            text = text.strip()
+            if text.startswith("```"):                         # some models fence their JSON despite the instruction
+                text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
+            try:
+                answer = json.loads(text)
+            except ValueError:
+                raise AgentError(f"api_agent: the answer is not JSON ({len(text)} chars)", code="bad_answer") from None   # no excerpt: an examiner's answer is the hidden checks
+            written = write_files(workdir, answer.get("files") if isinstance(answer, dict) else None)
+        except AgentError as e:                            # a refused answer was still paid for: the ledger gets what the provider reported
+            if not usage:                                  # refused before the answer was read: the usage is still in the response
+                try:
+                    d = r.json()
+                    usage = d.get("usage") or d.get("usageMetadata") or {}
+                except Exception:
+                    usage = {}
+            e.record = {"model": [actual] if actual else [], "model_calls": calls, "usage_raw": [usage], "tokens": _tokens(usage),
+                        "cost_usd": self._cost(reported, r)}
+            raise
         return {"harness": self.name, "requested_agent": self.name, "requested_model": self.model,
                 "models_used": [actual] if actual else [], "identity_source": "execution_record" if actual else "none",
                 "conversation_id": None, "finished": True, "seconds": round(time.time() - t0, 2), "model_calls": calls,
-                "usage_raw": [usage], "cost_usd": round(sum(reported), 6) if reported else None, "files_written": written}
+                "usage_raw": [usage], "tokens": _tokens(usage), "cost_usd": self._cost(reported, r), "files_written": written}

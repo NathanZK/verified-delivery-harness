@@ -85,7 +85,7 @@ class Discovery:
     def __init__(self, model, ask: Callable[[str, str], str], brief: str, personas: list[dict], max_questions: int = 20, deadline_s: float = 600,
                  model_retries: int = 4, sleep=time.sleep, clock=time.monotonic, state: dict | None = None, save: Callable[[dict], None] | None = None,
                  check: Callable[[], None] = lambda: None, passthrough: tuple = (), coverage_required: bool = True,
-                 documents: tuple = (), omission: bool = False):
+                 documents: tuple = (), omission: bool = False, usage: dict | None = None):
         self.model, self.ask, self.brief, self.personas = model, ask, brief or "", personas
         self.ids = {p["id"] for p in personas}
         self.cap = max(0, min(int(max_questions), WORLD_CAP))
@@ -98,6 +98,7 @@ class Discovery:
         self._flagged: set = set()
         self.used: dict = {}                                   # "provider/model" -> answers it gave in this run (not persisted across a restart)
         self.fallbacks: list = []
+        self.usage = usage if usage is not None else {"calls": 0, "reported": 0, "input": 0, "output": 0}      # accounting only, never in the result
         state = state or {}
         self.items: dict[str, dict] = {i["id"]: i for i in state.get("items", [])}
         self.turns: list[dict] = state.get("turns", [])
@@ -346,7 +347,12 @@ class Discovery:
             if self.clock() > self.t_end:
                 raise _End("degraded", "deadline")
             try:
+                self.usage["calls"] += 1
                 text = self.model.generate(system, prompt)
+                if tokens := (getattr(self.model, "last", None) or {}).get("tokens"):
+                    self.usage["reported"] += 1
+                    for k in ("input", "output"):
+                        self.usage[k] += tokens.get(k) or 0
                 self._note_provider(getattr(self.model, "last", None))
                 return text
             except ModelError as e:

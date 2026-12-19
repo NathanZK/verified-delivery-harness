@@ -252,6 +252,7 @@ class WorldPair:
         self.observer, self._tl = observer, threading.local()
         self.transport = transport or mcp_transport(mcp_url, tap=self._tap if observer else None, observed=tools.observed)
         self.max_retries, self.sleep, self.base_delay = max_retries, sleep, base_delay
+        self.ended, self.on_ended = False, None          # set once the world answers `run_ended`: these tokens are not used again
 
     # -- structure-only observation of selected reads (never changes what the caller receives) --------------------
     def _tap(self, tool, desc):
@@ -275,6 +276,20 @@ class WorldPair:
         return self.factory_token if copy == "practice" else self.app_token  # services default to the live copy
 
     def call(self, tool: str, args: dict | None = None, key: str | None = None, copy: str | None = None) -> dict:
+        if self.ended:
+            e = Refused("run_ended: the run has ended")
+            e.code = "run_ended"
+            raise e
+        try:
+            return self._call(tool, args, key, copy)
+        except WorldError as e:
+            if e.code == "run_ended":
+                self.ended = True
+                if self.on_ended:
+                    self.on_ended()
+            raise
+
+    def _call(self, tool, args, key, copy):
         args = dict(args or {})
         token = self._token(tool, copy)
         mutating = tool in self.tools.mutating or key is not None      # a caller that supplies a key means a mutation, declared or not

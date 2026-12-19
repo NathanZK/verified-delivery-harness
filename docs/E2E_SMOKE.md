@@ -80,6 +80,6 @@ answered 503 (overloaded), returned non-JSON, and ran out of output room while t
 (`finish_reason length`). Each led to one fix in the adapter (a response schema, JSON mode, a thinking or reasoning cap), never to a
 silent switch of provider.
 
-Usage, all attempts that day: GLM 5.3 free 24 calls (84k in, 35k out, cost 0 as OpenRouter reports it); gpt-oss-120b on Groq's free tier
-5 calls (5k in, 8k out); Gemini Flash 3 calls and Flash Lite 1 (9k in, 14k out). Antigravity was not run (its quota is kept); the
-Claude Desktop bridge is parked (see the README).
+Usage recorded in the committed ledgers (`evidence/e2e-api/*.jsonl`): GLM 5.3 free 10 answered calls (40,071 in, 14,802 out, cost 0 as OpenRouter reports
+it); gpt-oss-120b 2 (1,869 in, 1,938 out); Gemini 3.5 Flash Lite 1 (789 in, 324 out, plus 1,905 thinking). Attempts that failed before a ledger line are not
+counted, and no committed file supports a total for them. Antigravity was not run (its quota is kept); the Claude Desktop bridge is parked (see the README).

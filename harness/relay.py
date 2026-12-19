@@ -384,9 +384,9 @@ class McpRelayClient:
     async def _run(self):
         from mcp import ClientSession
         from mcp.client.streamable_http import streamablehttp_client
-        self._broken = asyncio.Event()
         delay = 1.0
         while not self._stopping:
+            broken = self._broken = asyncio.Event()      # one per session: a late failure of an old session cannot end a newer one
             try:
                 async with streamablehttp_client(self.url, headers={"Authorization": f"Bearer {self.key}"}) as (r, w, _):
                     async with ClientSession(r, w) as s:
@@ -400,12 +400,12 @@ class McpRelayClient:
                             pass
                         self._session, delay = s, 1.0
                         self._ready.set()
-                        await self._broken.wait()
+                        if not self._stopping:
+                            await broken.wait()
             except Exception as e:
                 self.diag("relay.connect_error", {"err": scrub(describe_error(e), self.key)[:300]})
             self._session = None
             self._ready.clear()
-            self._broken.clear()
             if not self._stopping:
                 await asyncio.sleep(delay * random.uniform(0.8, 1.2))
                 delay = min(delay * 2, 30.0)
@@ -417,10 +417,14 @@ class McpRelayClient:
         if box is not None:
             box["loop_wait_s"] = round(_mono() - t_submit, 6)     # submit -> coroutine running: client event-loop queueing
         t = _mono()
+        session, broken = self._session, self._broken
         try:
-            return await self._session.call_tool(tool, args, read_timeout_seconds=timedelta(seconds=60))
+            if session is None:
+                raise RelayError("relay not connected")
+            return await session.call_tool(tool, args, read_timeout_seconds=timedelta(seconds=60))
         except Exception as e:
-            self._broken.set()
+            if session is not None:
+                broken.set()
             raise RelayError(scrub(describe_error(e), self.key)[:300]) from None
         finally:
             if box is not None:

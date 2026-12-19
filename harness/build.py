@@ -113,7 +113,7 @@ def build(task: str, workspace: str, agent, run_tests, product: str = "smoke", m
         except Exception as e:                            # the agent failing is a stage outcome, not a crash
             code = getattr(e, "code", None) or ""
             bad = bool(escalate) and code == "bad_answer"
-            line.update(outcome="bad_answer" if bad else "agent_error", error=f"{type(e).__name__}: {str(e)[:300]}", error_code=code or None)
+            line.update(outcome="bad_answer" if bad else "agent_error", error=f"{type(e).__name__}: {str(e)[:300]}", error_code=code or None, **getattr(e, "record", {}))
             res.ledger.append(line); res.error, res.outcome, res.error_code = line["error"], line["outcome"], code
             if on_line:
                 on_line(line)

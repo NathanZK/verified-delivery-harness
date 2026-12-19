@@ -5,6 +5,7 @@ Reusable: it talks to a "product" object (see harness/product.py) and never impo
 from __future__ import annotations
 
 import json
+import os
 import queue
 import re
 import threading
@@ -20,6 +21,7 @@ from harness.model import model_from_env
 from harness.product import ProductError, resolve_inputs
 from harness.evidence import Evidence
 from harness.release import served_commit
+from harness.pipeline import Ledger
 from harness.requirements import freeze, render_record, trace
 from harness.store import Store, scope
 from harness.shape import signature
@@ -30,7 +32,7 @@ PIPELINE_NOTE = (" Built by the harness pipeline in the product repository named
                  "deliveries of this run are served by the harness's own product desk (deployment is a separate change).")
 DEPLOYED_NOTE = (" Built by the harness pipeline in the product repository named by repo_url at commit_sha; that exact commit was started as its own process, "
                  "passed its health check, and serves the deliveries of this run.")
-INTERVIEW_NOTE =("\n\n---\n## Interview result\nThe hand-written sections above predate the interview and are NOT updated by it (including any 'nothing confirmed' line). "
+INTERVIEW_NOTE =("\n\n---\n## Interview result\nThe product's sections above predate the interview and are NOT updated by it (including any 'nothing confirmed' line). "
                   "Where they disagree, the interview's Confirmed items (quoted sources) win; its Assumptions and Unresolved items are defaults, not requirements. "
                   "Nothing below changes a rule on its own.\n\n")
 SYNTHETIC_NOTE = "synthetic world (Check contract): no background work"
@@ -157,7 +159,10 @@ class Core:
         blocks = self._world_blocks(run_id)
         if not blocks:
             raise KeyError(f"no world for run {run_id}")
-        return self.world_factory(blocks[-1])           # newest tokens win [Assumed]
+        pair = self.world_factory(blocks[-1])           # newest tokens win [Assumed]
+        pair.ended = bool(self.s.kv_get(f"ended:{run_id}"))
+        pair.on_ended = lambda: self.s.kv_set(f"ended:{run_id}", True)
+        return pair
 
     def desk(self, run_id):
         with self._dl:
@@ -359,7 +364,7 @@ class Core:
                 return w.call("mark_build_complete", {"order_id": order_id, "release": release})
             self._retry_until(report, self.cfg.build_deadline_s, order_id, run_id)
             self._own(order_id, run_id)
-            self.ev.release(version, commit, run_id, "first release")
+            self.ev.release(version, commit, run_id, "first release", product=product_id, ledger=(built or {}).get("ledger", "none (no pipeline, no gate)"))
             step("live", "live", "serving", release=version)
         except PipelineStopped as e:
             self._set(order_id, "failed", "build", str(e)[:200], run_id=run_id)
@@ -395,7 +400,7 @@ class Core:
         if out.get("state") != "released":
             self.s.diag("pipeline.not_released", {"order": order_id, "run": run_id, "state": out.get("state"), "reason": out.get("reason")})
             raise PipelineStopped(f"{out.get('state')}: {out.get('reason')}")
-        return out["release"]
+        return {**out["release"], **({"ledger": f"ledger/{out['run_id']}.jsonl"} if out.get("run_id") else {})}
 
     def _service_tools(self, order_id, run_id) -> str:
         """The world's own service tools and input schemas (practice copy) for the builder, so the app calls them by their real names.
@@ -434,10 +439,26 @@ class Core:
             except OSError:
                 pass                                      # a file that cannot be written never fails the order
 
+        usage, t_start = {"calls": 0, "reported": 0, "input": 0, "output": 0}, time.monotonic()
+
+        def account(res, resumed):
+            """One ledger line for the interview. Tokens only as far as the provider reported them; no provider reports a price here."""
+            try:
+                ledger_dir = getattr(getattr(self.pipeline, "cfg", None), "ledger_dir", None) or os.path.join(self.ev.root, "ledger")
+                slug = re.sub(r"[^a-z0-9]+", "-", self.product.name.split()[0].lower()).strip("-")[:40] or "product"
+                Ledger(ledger_dir, "discovery-" + re.sub(r"[^A-Za-z0-9._-]", "_", run_id)[:100]).stage({
+                    "stage": "discovery", "attempt": order_id, "sim_run": run_id, "order": order_id, "product": slug, "outcome": res["status"],
+                    "seconds": round(time.monotonic() - t_start, 2), "questions": res["questions_used"], "model": sorted((res.get("providers") or {}).get("used") or {}),
+                    "model_calls": usage["calls"], "tokens": {"input": usage["input"], "output": usage["output"]} if usage["reported"] else None,
+                    "tokens_complete": bool(usage["reported"]) and usage["reported"] == usage["calls"] and not resumed, "resumed": resumed, "cost_usd": None})
+            except OSError:
+                pass
+
         def done(res):
             self._own(order_id, run_id)                   # a superseded run's thread writes no evidence over the new run's
             res = {**res, "providers": {**(res.get("providers") or {}), **meta}} if meta else res
             res = {**res, "requirements": freeze(res)}    # frozen here, once, and stored with the result: a resume reads it back and never recomputes it
+            account(res, bool((saved or {}).get("turns")))
             self.s.kv_set(key, {"items": res["items"], "turns": [{k: v for k, v in t.items() if k != "n"} for t in res["transcript"]], "done": res})
             emit(res)
             try:
@@ -485,7 +506,8 @@ class Core:
                                  max(self.cfg.discovery_deadline_s - (time.monotonic() - t0), 0),
                                  state=state, save=lambda st: self.s.kv_set(key, st),
                                  check=lambda: self._own(order_id, run_id), passthrough=(Superseded,), sleep=self.discovery_sleep, omission=True,
-                                 model_retries=2 if hasattr(m, "fallback") else 4)          # with a fallback each attempt already tried two providers
+                                 model_retries=2 if hasattr(m, "fallback") else 4,          # with a fallback each attempt already tried two providers
+                                 usage=usage)
             res = disc(model, saved).run() if model is not None else \
                 {**empty, "status": "skipped", "stop_reason": f"no model configured ({need})"}
             if plan_fn is not None and (res["status"] != "complete" or not res.get("informative_answers")):   # models failed or learned nothing
@@ -536,7 +558,8 @@ class Core:
                 commit = self.commit_fn()
                 self._own(order_id, run_id)
                 w.call("report_change_live", {"order_id": order_id, "version": label, "commit_sha": commit})
-                self.ev.release(label, commit, run_id, "change order: same commit, the new version activated by the version schedule, no rebuild")
+                self.ev.release(label, commit, run_id, "change order: same commit, the new version activated by the version schedule, no rebuild",
+                                product=product_id, ledger="none (no build)")
                 if not self._set(order_id, "live", "live", f"version {version} active from {effective}", release=label, run_id=run_id):
                     raise Superseded(f"order {order_id} is no longer this run's")
                 return
@@ -590,7 +613,8 @@ class Core:
                 if started:
                     self.deploy.retire(old)
                 try:
-                    self.ev.release(new.label, built["commit"], run_id, "change order: rebuilt from the mold, started beside the previous version, traffic switched after its health check")
+                    self.ev.release(new.label, built["commit"], run_id, "change order: rebuilt from the mold, started beside the previous version, traffic switched after its health check",
+                                    product=self.s.kv_get(f"order_product:{orig['order_id']}", "") if orig else "", ledger=built.get("ledger", ""))
                     self._set(order_id, "live", "live", f"version {new.label} serving", release=new.label, run_id=run_id)
                 except Exception as e:                       # the world was told: never undo it
                     self.s.diag("change.record_failed", {"order": order_id, "err": f"{type(e).__name__}: {e}"[:200]})
@@ -609,7 +633,7 @@ class Core:
 
     # ---- deliver --------------------------------------------------------------------------------
     def deliver(self, a: dict) -> dict:
-        request_id = str(a["request_id"])
+        request_id, t0 = str(a["request_id"]), time.time()
         run_id = self._run_for(a)
         rk = scope(run_id or "-", request_id)
         state, res = self.s.begin_request(rk)
@@ -618,20 +642,20 @@ class Core:
             if row and row["at"] < self.started:
                 state, res = self.s.begin_request(rk, reclaim_stale=True)
         if state == "done":
-            return json.loads(res)
+            return self._record(run_id, a, json.loads(res), "repeat", t0)
         if state == "in_flight":
             end = time.time() + self.cfg.deliver_budget_s
             while time.time() < end:
                 _, res = self.s.begin_request(rk)
                 if res is not None:
-                    return json.loads(res)
+                    return self._record(run_id, a, json.loads(res), "repeat", t0)
                 time.sleep(0.05)
-            return self._answer(request_id, "deferred", "Still processing the first copy of this request.", self._label(a, run_id))
+            return self._record(run_id, a, self._answer(request_id, "deferred", "Still processing the first copy of this request.", self._label(a, run_id)), "repeat", t0)
         fut = self.work_pool.submit(self._handle, a, run_id, request_id)
         try:
             out = fut.result(timeout=self.cfg.deliver_budget_s)
         except FutTimeout:
-            out = self._answer(request_id, "deferred", "Accepted; finishing in the background.", self._label(a, run_id))
+            out = self._record(run_id, a, self._answer(request_id, "deferred", "Accepted; finishing in the background.", self._label(a, run_id)), "timeout", t0)
         self.s.finish_request(rk, json.dumps(out))
         return out
 
@@ -655,10 +679,22 @@ class Core:
     def _answer(self, request_id, status, summary, version):
         return {"request_id": request_id, "status": status, "served_by_version": version, "summary": summary[:2000]}
 
+    def _record(self, run_id, a, out, disposition, t0, **extra) -> dict:
+        """One line in deliveries/<run>.jsonl per answer given (served, rejected, repeat, timeout). A record that cannot be written never changes the answer."""
+        try:
+            self.ev.delivery(run_id or "unassigned", {
+                "request_id": out["request_id"], "product_id": a.get("product_id", ""), "kind": a.get("kind", ""), "virtual_now": a.get("virtual_now", ""),
+                "status": out["status"], "served_by_version": out["served_by_version"], "disposition": disposition,
+                "seconds": round(time.time() - t0, 3), "summary": out["summary"], **extra})
+        except OSError as e:
+            self.s.diag("deliveries.write_failed", {"run": run_id, "err": type(e).__name__})
+        return out
+
     def _handle(self, a, run_id, request_id):
         kind, vnow, payload = a.get("kind", ""), a.get("virtual_now", ""), a.get("payload") or {}
+        t0 = time.time()
         if not run_id or not self.s.kv_get(f"serving:{run_id}"):
-            return self._answer(request_id, "rejected", "No product is registered to serve this request.", "")
+            return self._record(run_id, a, self._answer(request_id, "rejected", "No product is registered to serve this request.", ""), "rejected", t0)
         clauses = ()
         if self._app_mode:
             h = self.deploy.acquire(run_id)
@@ -679,10 +715,8 @@ class Core:
         except Exception as e:
             self.s.diag("deliver.error", {"request": request_id, "err": f"{type(e).__name__}: {e}"[:300]})
             out = self._answer(request_id, "deferred", "Temporary problem; the request is queued for review.", self._label(a, run_id))
-        self.ev.delivery(run_id, {"request_id": request_id, "kind": kind, "virtual_now": vnow, "status": out["status"],
-                                  "served_by_version": out["served_by_version"], "clauses": list(clauses), "summary": out["summary"],
-                                  "world_calls": self._stash.pop((run_id, request_id), [])})
-        return out
+        return self._record(run_id, a, out, "rejected" if out["status"] == "rejected" else "served", t0,
+                            clauses=list(clauses), world_calls=self._stash.pop((run_id, request_id), []))
 
     def _app_budget(self) -> float:
         """Shorter than the deliver budget, so the answer recorded in deliveries/ is the one the caller gets, not a late one."""
@@ -690,7 +724,7 @@ class Core:
 
     def _handle_app(self, h, a, run_id, request_id):
         """The delivery goes to the live version that took the reference, and is answered by it (or deferred): never by two versions."""
-        kind, vnow = a.get("kind", ""), a.get("virtual_now", "")
+        kind, vnow, t0 = a.get("kind", ""), a.get("virtual_now", ""), time.time()
         try:
             if h is None:
                 raise RuntimeError("no live version")
@@ -701,9 +735,7 @@ class Core:
         except Exception as e:
             self.s.diag("deliver.error", {"request": request_id, "err": f"{type(e).__name__}: {e}"[:300]})
             out = self._answer(request_id, "deferred", "Temporary problem; the request is queued for review.", h.label if h else "")
-        self.ev.delivery(run_id, {"request_id": request_id, "kind": kind, "virtual_now": vnow, "status": out["status"], "served_by_version": out["served_by_version"],
-                                  "commit": h.commit if h else None, "summary": out["summary"]})
-        return out
+        return self._record(run_id, a, out, "rejected" if out["status"] == "rejected" else "served", t0, commit=h.commit if h else None)
 
     # ---- world webhooks (durable, then asynchronous) -------------------------------------------
     def accept_webhook(self, msg_id: str, run_id: str, body: str) -> str:
@@ -727,7 +759,7 @@ class Core:
         while True:
             time.sleep(3)
             for run_id in {r["run_id"] for r in self.s.query("SELECT DISTINCT run_id FROM orders")}:
-                if self.s.kv_get(f"serving:{run_id}") and not self.s.kv_get(f"synthetic:{run_id}") and not self._app_mode:
+                if self.s.kv_get(f"serving:{run_id}") and not self.s.kv_get(f"synthetic:{run_id}") and not self.s.kv_get(f"ended:{run_id}") and not self._app_mode:
                     try:
                         self.desk(run_id).retry_pending()
                     except Exception as e:

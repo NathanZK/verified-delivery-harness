@@ -78,7 +78,9 @@ class GeminiModel:
             text = "".join(p["text"] for p in cand["content"]["parts"] if not p.get("thought"))
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise ModelError("invalid", "no text in response (blocked or empty)") from None
-        self.last = {"provider": "gemini", "model": self.model}
+        u = r.json().get("usageMetadata") or {}
+        self.last = {"provider": "gemini", "model": self.model,
+                     **({"tokens": {"input": u.get("promptTokenCount"), "output": (u.get("candidatesTokenCount") or 0) + (u.get("thoughtsTokenCount") or 0)}} if u else {})}
         return text
 
 
@@ -109,7 +111,9 @@ class GroqModel:
                 raise ValueError
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise ModelError("invalid", "no text in response (empty or malformed)") from None
-        self.last = {"provider": "groq", "model": self.model}
+        u = r.json().get("usage") or {}
+        self.last = {"provider": "groq", "model": self.model,
+                     **({"tokens": {"input": u.get("prompt_tokens"), "output": u.get("completion_tokens")}} if u else {})}
         return text
 
 

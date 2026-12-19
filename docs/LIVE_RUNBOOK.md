@@ -12,10 +12,11 @@ Each step needs the owner's explicit go-ahead before it starts. Nothing in this 
    SIMHOURS_RELAY_KEY=<the swrelay.v1 key>
    REPO_URL=https://github.com/NathanZK/verified-delivery-harness
    HARNESS_DB=data/harness.db
-   EVIDENCE_DIR=evidence
+   # leave EVIDENCE_DIR and LEDGER_DIR unset: the run's records then land in this checkout's root folders, which git tracks
    HARNESS_PRODUCT=package.module:Class   # required; `null` is the explicit do-nothing product
    ```
-3. Push the release commit first. `commit_sha` is this checkout's `HEAD`, so `HEAD` must exist on GitHub.
+3. Commit and push the release code first. `commit_sha` is this checkout's `HEAD`, so `HEAD` must exist on GitHub, and a worker whose `harness/` differs from it reports no commit.
+4. Start from an empty `data/` database for the run you submit, so old runs are not retried.
 
 ## 1. Start the harness
 ```bash
@@ -63,6 +64,15 @@ Only start this once step 4 is clean, and record the run id, commit and score in
 .venv/bin/python scripts/diag.py data/harness.db
 ```
 ```bash
-.venv/bin/python scripts/trace.py <ticket_id> data/harness.db evidence
+.venv/bin/python scripts/trace.py <ticket_id> data/harness.db .
 ```
-Also look at `evidence/RELEASES.md`, `evidence/deliveries/<run>.jsonl` and `evidence/conversations/`.
+## 6. Capture before closing the run
+- [ ] Sim Hours run id, request/order ids, score and its screenshot or export (in `evidence/<submission>/SUBMISSION.md`)
+- [ ] harness commit (`git rev-parse HEAD`), routes used (`HARNESS_ROUTES`, no keys), product repository URL and issue numbers
+- [ ] `ledger/` has a `discovery-<run>.jsonl` and one file per build and per change; `python scripts/totals.py` runs on them
+- [ ] `conversations/`, `requirements/`, `mold/`: read them; every DEFAULT has a reason
+- [ ] `deliveries/<run>.jsonl`, `RELEASES.md` rows, `pipeline/<run>.json` (verdict, `runs_per_rule`, `high_risk`) and the ledger's `check_execution` lines
+- [ ] planted bugs: `python scripts/planted.py <released code> <checks.json from the private repository> <mutants.json> > pipeline/<run>.planted.json`; keep `checks.json` outside this repository
+- [ ] any routing change, with why and the ledgers before and after, in RESULTS.md
+- [ ] stop the harness; search the new files for tokens or keys; then commit them unedited
+- [ ] fill RESULTS.md and CLAIMS.md from those files only

@@ -14,6 +14,8 @@ semantics; it validates the shape below, records what it received, and fails clo
   make_desk(store, world, run, emit) -> a desk (below)
   plan_questions(personas)         -> optional: ([(persona_id, topic, question)], not_asked); fixed questions when the model fails
   rules(brief, findings)           -> required for PIPELINE=1: {rule_id: text}, the acceptance criteria the hidden checks must cover; none => the build is refused
+  high_risk(rules)                 optional: the ids (from that dict) of the rules whose failure is costly. Every case checking one is executed at least twice,
+                                   separately, and release needs both on record. The harness gives the label no other meaning; no method => none is high-risk
   rules_version                    str, optional: the product's own version of those rules (recorded beside their digest)
   rules_source                     str, optional: where the rules come from (provenance: a document, a person, a commit); recorded, never interpreted
   instructions                     str, optional: how to build and test it (shown to the builder; the harness runs only its fixed visible-test command)
@@ -97,10 +99,11 @@ class ProductInputs:
     source: str = ""
     instructions: str = ""
     constraints: dict = field(default_factory=dict)
+    high_risk: tuple = ()       # rule ids the product names high-risk, sorted
 
     def record(self) -> dict:
         return {"rules_digest": self.digest, "rules_version": self.version, "rules_source": self.source, "rule_ids": sorted(self.rules),
-                "constraints": dict(self.constraints)}
+                "high_risk_rules": list(self.high_risk), "constraints": dict(self.constraints)}
 
 
 def rules_digest(rules: dict) -> str:
@@ -143,7 +146,24 @@ def resolve_inputs(product, brief: str, findings) -> ProductInputs:
             or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0 for v in constraints.values()) \
             or not float(constraints.get("budget_agent_runs", 1)).is_integer():
         raise ProductError("bad_constraints", f"constraints may only set positive numbers for {list(CONSTRAINT_KEYS)}")
-    return ProductInputs(rules, rules_digest(rules), _text(product, "rules_version"), _text(product, "rules_source"), _text(product, "instructions"), dict(constraints))
+    return ProductInputs(rules, rules_digest(rules), _text(product, "rules_version"), _text(product, "rules_source"), _text(product, "instructions"), dict(constraints),
+                         _high_risk(product, rules))
+
+
+def _high_risk(product, rules: dict) -> tuple:
+    """The product's high-risk rule ids. A declaration that cannot be read exactly refuses the build: a typo must not silently drop protection."""
+    fn = getattr(product, "high_risk", None)
+    if fn is None:
+        return ()
+    try:
+        ids = fn(dict(rules))
+        if not isinstance(ids, (list, tuple, set, frozenset)) or not all(isinstance(i, str) and i in rules for i in ids):
+            raise ProductError("bad_risk", "`high_risk` must return ids of the product's own rules")
+    except ProductError:
+        raise
+    except Exception as e:
+        raise ProductError("bad_risk", type(e).__name__) from None
+    return tuple(sorted(set(ids)))
 
 
 @dataclass
@@ -220,6 +240,9 @@ class DiscoveredProduct(NullProduct):
         from harness.requirements import rules_from          # requirements imports this module
         record = (findings or {}).get("requirements") if isinstance(findings, dict) else None
         return rules_from(record) if isinstance(record, dict) else {}
+
+    def high_risk(self, rules):
+        return list(rules)          # nothing here can tell which of an unseen client's rules are costly to get wrong, so all of them are
 
     def change_from_text(self, text, virtual_now, findings=None):
         return {"version": "next", "params": {}} if isinstance(text, str) and text.strip() else None

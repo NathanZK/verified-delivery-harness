@@ -36,6 +36,38 @@ The Wednesday submission, a rule-based Halden Trail refund desk (best run 83), i
 
 Guarantees the core keeps whatever the product: a repeated request returns its first answer; every world mutation carries an idempotency key and an ambiguous failure is never resent blindly; steps are written before the call and recovered after a crash; one order id is one order, and a second run reusing it cannot disturb the first; with `PIPELINE` off the reported commit is the code actually served (with it on, see "The build pipeline"); secrets are scrubbed from diagnostics and status.
 
+## Coding harnesses and models
+
+**Registered coding harnesses** (`harness/agent.py`, `ADAPTERS`), and what has actually been observed:
+
+| Name | What it is | Observed |
+|---|---|---|
+| `api` | One bounded API call per stage; providers `openrouter`, `groq`, `gemini` | Local stand-in runs completed stages and one release (`evidence/e2e-api/`) |
+| `antigravity` | Antigravity CLI (experimental) | One local smoke run with memory-held checks (`evidence/e2e/smoke.json`); a later run did not finish analyse |
+| `claude-code` | `claude -p` | No successful call: the CLI was not logged in (`evidence/agent-checks/`) |
+| `claude-desktop` | Bridge to the Claude Desktop app | Parked: needs relay sessions started by hand; a real attempt was refused (`docs/E2E_SMOKE.md`) |
+
+**Models that have answered through this harness** (from committed records, none in a Sim Hours run): `z-ai/glm-5.3:free`, `openai/gpt-oss-120b`,
+`gemini-3.5-flash-lite` (`evidence/e2e-api/`), `gemini-4-hydrogen` variants (`evidence/e2e/smoke.json`). No model or agent is built in.
+
+**How routing is configured:** `HARNESS_ROUTES`, one JSON entry per role; see "The build pipeline". `describe` currently reports empty `harnesses` and
+`models` lists. Discovery takes its model from `DISCOVERY_MODEL_SOURCE`, not from the routes.
+
+## What was reused, and what was written here
+
+- **Reused libraries** (not modified): the MCP Python SDK (`mcp`), Starlette, uvicorn, httpx; pytest for tests. Webhook signing follows the public
+  Standard Webhooks specification.
+- **Reused services and tools** (not part of this repository): Claude Code, Antigravity, the Claude Desktop app, and the model providers above. The
+  adapters that drive them are written here.
+- **Written for this project:** `harness/`, `examples/`, `demo/`, `scripts/`, `tests/` and the documents. No source file is vendored or copied from
+  another project. Commits are authored by Nathan Kebede with AI assistance; many carry a `Co-authored-by: Claude` trailer.
+
+## Records of a run
+
+Written by the harness, tracked in git, never edited by hand: `ledger/`, `deliveries/`, `conversations/`, `requirements/`, `mold/`, `pipeline/`,
+`RELEASES.md`. Each folder's README says what it holds and which files are historical copies. For a run to be recorded here, leave `EVIDENCE_DIR` and
+`LEDGER_DIR` unset (or point them at this checkout). Commit and push `harness/` before starting: a worker whose code differs from `HEAD` reports no commit.
+
 ## Run
 
 ```bash
@@ -61,7 +93,7 @@ python -m harness
 | `RELAY_POLLERS`, `RELAY_WAIT_S`, `BUILD_DEADLINE_S`, `BUILD_REFUSAL_RETRIES`, `ALLOW_DIRTY` | Tuning; `ALLOW_DIRTY=1` is never for a real run |
 | `PIPELINE=1` | Build each order through the pipeline (below). Off by default: the order is answered from the brief as before |
 
-Evidence is written under `EVIDENCE_DIR`: `deliveries/<run>.jsonl`, `RELEASES.md`, `conversations/`, `requirements/`, `mold/`. `python scripts/trace.py <id>` prints one delivery's trace; `python scripts/diag.py` prints relay shapes, schemas, discovery and error diagnostics. The live sequence is in `docs/LIVE_RUNBOOK.md`.
+Evidence is written under `EVIDENCE_DIR`: `deliveries/<run>.jsonl`, `RELEASES.md`, `conversations/`, `requirements/`, `mold/`, `pipeline/`; ledgers under `LEDGER_DIR` (default `ledger`). `python scripts/totals.py` reconciles cost and time. `python scripts/planted.py` reports, after a release, which planted bugs the hidden checks catch. `python scripts/trace.py <id>` prints one delivery's trace; `python scripts/diag.py` prints relay shapes, schemas, discovery and error diagnostics. The live sequence is in `docs/LIVE_RUNBOOK.md`.
 
 The design is in `docs/ARCHITECTURE.md`; evidence for preparation steps 2–5 is in `docs/STEPS_2_5.md`.
 
@@ -109,6 +141,8 @@ One order becomes a private product repository (owned by the bot account) with i
 | `ESCALATE_PAID_PER_RUN` (2) | Paid escalations per overall Sim Hours run (its order and change orders) |
 
 **Escalation (optional route `implement.escalate`).** Absent, nothing changes. When present it names one explicit model, `accepts` ids as every route, and `"tier"`: `free`, `lowcost` or `premium`; paid tiers also need `"max_price": {"in": <USD/Mtok>, "out": <USD/Mtok>}`. It runs at most once per task, and only when all three implement rounds ended in a task failure (`tests_failed`, or `bad_answer`: an unusable or truncated model answer); it gets the task, the current files and the last visible failure, never anything of the hidden checks, which do not exist yet. Provider failures (`provider_quota`, `provider_auth`, `provider_timeout`, `provider_unavailable`, `provider_invalid`), `budget_calls`, `model_substituted`, isolation refusals, stops and a hidden-check failure never escalate. It counts against `BUDGET_AGENT_RUNS` and `API_AGENT_MAX_CALLS`, its model goes through the identity check, must differ from the checks model, and a failed escalation fails the run. A `free` route on the API agent is refused unless its model is an OpenRouter `:free` id (a Gemini or Groq key may be billed, so it counts as paid); a subscription agent such as Antigravity bills nothing per call and may be a `free` route. A paid tier runs only on the API agent with OpenRouter, whose worst-case cost can be bounded: `max_price` is sent as `provider.max_price` (no dearer endpoint is used) and, before EVERY request including retries, the bound (prompt bytes × input price + `API_AGENT_MAX_OUTPUT_TOKENS` × output price) is reserved against the tier and the ceiling; afterwards the reservation is replaced by the provider's reported `usage.cost`, or kept whole if none is reported. A request that cannot be afforded or bounded is refused before it is sent (`budget_usd`). Each tier is its own configuration: an exhausted tier is never replaced by another. Every escalation, and every refused one with its reason (`paid_disabled`, `premium_disabled`, `cost_unbounded`, `budget_usd_exhausted`, `paid_run_limit`, `task_limit`, `free_tier_model_is_paid`), is a ledger line with tier, model, cost, tokens and the budget left.
+
+**High-risk rules.** A product may also define `high_risk(rules)`, returning the ids of the rules whose failure is costly. The label is the only thing the harness knows about them. Every hidden case of such a rule is executed at least twice, each time in a new process with its own working directory and copy of the code; the ledger gets one `check_execution` line per execution (rule id, case number, execution id, process id, outcome), and release is refused if any execution failed, is missing or is not distinct. An id that is not one of the rules refuses the build (`bad_risk`), and a resume that changes the list is refused. A product without the method is unaffected; a discovered product names every rule. Put your money-moving rules here: the harness cannot work out which they are.
 
 A product supplies the acceptance criteria the checks must cover by defining `rules(brief, findings) -> {rule_id: text}` (validated: ids, non-empty text, bounded size); every hidden check names the rule it covers, and a set that leaves a rule uncovered fails the run after the build (`incomplete_checks`, resumable: only the checks stage reruns against the frozen tree). The rules' digest, version and source are recorded in every ledger line and in the evidence. **The harness has no rules of its own: a product that defines none, or invalid ones, is refused (`no_rules`, `bad_rules`) before any run starts.** The demonstration products in `examples/` define theirs; a real product must supply its own. Run states: `running`, then `released`, `failed`, `refused` or `stopped`. `released` and `refused` are final; call `run` again with `resume=True` to continue a `failed` or `stopped` run (finished steps are not repeated, spend is kept). A run is keyed by the order id AND Core's run id, so a new Sim Hours run that reuses an order id is a new build in its own repository. `HARNESS_PRODUCT=examples.temperature.product:TemperatureProduct python -m harness.smoke` runs the pipeline on a demonstration product with planted bugs, with your configuration and go-ahead.
 
@@ -175,12 +209,12 @@ Discovery also writes `requirements/<order>.json` (the frozen record: every requ
 
 ## Known gaps
 
-- Nothing here has run against real Sim Hours since it was generalized. Against the local stand-in world (`docs/E2E_SMOKE.md`):
+- No Sim Hours run has been recorded with this version's pipeline. Against the local stand-in world (`docs/E2E_SMOKE.md`):
   - with the pipeline off, the relay, MCP, front door, desk, replay and change-order (version schedule) paths ran end to end;
   - with the pipeline on, every stage ran through to release, app deploy and change-over, but only with **deterministic agent doubles**;
-  - one real-model pipeline run (Antigravity, Gemini Flash Lite) passed discovery and preflight, then failed honestly at analyse.
+  - with real models through the `api` agent, one run built and released (`evidence/e2e-api/`), but the released app then failed the client check (a lost response was never retried), and the change order was refused (`bad_checks`).
 
-  No real model has yet completed an agent stage. The Wednesday run used the same core.
+  The Wednesday run used a hand-written product in this repository, without the pipeline.
 - Relay item shapes and the `endpoint_reply` output format are only partly documented; `harness/relay.py::parse_item` is defensive and records every new shape (`relay.shape`).
 - The step ledger tables in `harness/store.py` (`steps`, `pins`, `approvals`, `ops`) use the factory's own vocabulary (request, target, value); a `value` is an opaque string the product defines.
 - `Tools` only classifies tools by name; a world that renames a tool silently makes it a read until the product's declaration is updated.

@@ -162,6 +162,9 @@ class CreditDeskProduct(NullProduct):
     def rules(self, brief, findings):
         return dict(RULES)
 
+    def high_risk(self, rules):
+        return list(rules)          # every rule here decides whether, or how often, money is credited
+
     def change_from_text(self, text, virtual_now, findings=None):
         m = CHANGE.search(text or "")
         if not m:
