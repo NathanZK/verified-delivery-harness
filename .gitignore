@@ -177,9 +177,7 @@ data/
 docs/issues/
 docs/staging/
 
-# build pipeline runtime output (ledger/<run>.jsonl); evidence/ is tracked on purpose
-ledger/
-!evidence/**/ledger/
+# ledger/, deliveries/, conversations/, mold/, requirements/, pipeline/ and RELEASES.md are submission records: tracked on purpose, never ignored
 
 # simworld demo: generated certs and per-run state (keys, call logs)
 demo/simworld/.certs/

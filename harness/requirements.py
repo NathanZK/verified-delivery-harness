@@ -141,6 +141,18 @@ def rules_from(record) -> dict:
     return {r["rule_id"]: r["rule_text"] for r in record["requirements"] if r.get("rule_id") and r.get("rule_text")} if usable(record) else {}
 
 
+def _provenance(r: dict) -> str:
+    """Where one mold decision came from: DISCOVERED (cited), DERIVED (from cited facts) or DEFAULT (nobody stated it), and why."""
+    quotes = "; ".join(f'{s["ref"]} "{_one(s["quote"])[:TRIGGER_QUOTE]}"' for s in r.get("sources", []) if s.get("quote"))
+    if r["class"] in ("client_stated", "evidence"):
+        return f"DISCOVERED | Reason: {quotes or 'no quote recorded'}"
+    if r["class"] == "derived":
+        return f"DERIVED | Reason: engineering consequence of {', '.join(r.get('triggers') or []) or 'no recorded trigger'}"
+    said = {"delegated": "the client delegated it", "conflict": "the client's statements conflict"}.get(r["class"])
+    why = r.get("note") or (f"{said}: {quotes}" if said and quotes else "no client statement supports it")
+    return f"DEFAULT | Reason: {_one(why)}"
+
+
 def render_record(record) -> str:
     """Markdown for the mold: the verdict, then every requirement with its class and, where it has one, the id of the rule that checks it."""
     if not usable(record):
@@ -148,7 +160,7 @@ def render_record(record) -> str:
     jd = record["judgement"]
     out = ["\n\n## Requirements record", f"Verdict: {_one(jd['verdict'])}" + (f" ({_one('; '.join(jd['why']))})" if jd.get("why") else "") + f". Purpose: {_one(jd['purpose'])} {_one(jd['limits'])}", ""]
     for r in record["requirements"]:
-        out.append(f"- [{r['rule_id'] or 'no rule: ' + _one(r['why_no_rule'])}] {r['class']} {r['type']}: {_one(r['text'])}")
+        out.append(f"- [{r['rule_id'] or 'no rule: ' + _one(r['why_no_rule'])}] {r['class']} {r['type']}: {_one(r['text'])} | {_provenance(r)}")
     out += [f"- open question {q['item_id']}: {_one(q['text'])}" for q in jd["open_questions"]]
     out += [f"- decision pending (the client must decide; no rule): {_one(i)}" for i in jd["decisions_pending"]]
     return "\n".join(out) + "\n"

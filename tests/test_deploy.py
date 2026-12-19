@@ -126,7 +126,8 @@ def test_a_duplicate_request_returns_the_first_answer_and_the_app_sees_it_once(r
     e.live()
     a = e.d("d1", {"charge": True, "key": "k1"})
     b = e.d("d1", {"charge": True, "key": "k1"})
-    assert a == b and len(e.fw.effects_of("ledger_charge")) == 1 and len(lines(e)) == 1
+    assert a == b and len(e.fw.effects_of("ledger_charge")) == 1
+    assert [x["disposition"] for x in lines(e)] == ["served", "repeat"]          # both answers were given, so both are recorded
 
 
 def test_change_over_with_deliveries_in_flight_drops_and_duplicates_nothing(rig, tmp_path):

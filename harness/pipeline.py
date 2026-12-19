@@ -222,6 +222,7 @@ class Ledger:
             with open(self.path, "rb") as fh:
                 fh.seek(-1, os.SEEK_END)
                 lead = "" if fh.read(1) == b"\n" else "\n"                   # a crash left a partial line: end it so this record is not lost with it
+        obj = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **obj}      # when the line was written: the end of what it records
         with open(self.path, "a") as fh:
             fh.write(lead + json.dumps(obj, default=str) + "\n")
 
@@ -237,6 +238,7 @@ class _Run:
         self.budget_seconds = min(p.cfg.budget_seconds, float(cons.get("budget_seconds", p.cfg.budget_seconds)))
         self.budget_runs = min(p.cfg.budget_runs, int(cons.get("budget_agent_runs", p.cfg.budget_runs)))
         self.instructions = getattr(inputs, "instructions", "") or ""
+        self.high_risk = sorted(getattr(inputs, "high_risk", ()) or ())
         self.seg_start = p.now()
         self.sep = Separation.restore(self.get("sep"))
         self.evidence: dict = {}
@@ -516,10 +518,18 @@ class Pipeline:
         first = run.get("rules_digest")
         if first is not None and first != digest:                 # a resume must judge the same criteria the run started with
             raise Halt("refused", "rules_changed", "the product's rules differ from those this run started with")
+        if set(run.high_risk) - set(spec["rules"]):
+            raise Halt("refused", "bad_risk", "a high-risk id is not one of the rules")
+        first_risk = run.get("high_risk")
+        if first_risk is not None and first_risk != run.high_risk:   # a resume cannot quietly lower how hard a rule is checked
+            raise Halt("refused", "rules_changed", "the high-risk rules differ from those this run started with")
+        run.set("high_risk", run.high_risk)
         run.set("rules_digest", digest)
         inputs = spec.get("inputs")
         record = inputs.record() if inputs is not None else {"rules_digest": digest, "rule_ids": sorted(spec["rules"])}
         run.ledger.base = {"rules_digest": digest, "rules_version": record.get("rules_version") or None}
+        if spec.get("run_key"):                                   # the Sim Hours run (Core's run key is run_id or run_id:order_id): it names deliveries/<run>.jsonl
+            run.ledger.base["sim_run"] = spec["run_key"].split(":")[0]
         if not self.cfg.allow_writes:
             raise Halt("refused", "writes_not_approved", "HARNESS_ALLOW_GITHUB_WRITES=1 is the owner's go-ahead for GitHub writes")
         if not self.cfg.checks_repo or "/" not in self.cfg.checks_repo:
@@ -696,9 +706,17 @@ class Pipeline:
                 self._observe(run, "checks", "checks", route, rec, ca.ordinals[-1] if ca.ordinals else attempt, rec.get("seconds") or 0)
             try:
                 cases, _ = examiner.write_checks(run.rules, ca, on_record=on_rec, canary=canary)
+            except examiner.ChecksRefused as e:
+                self._hline(run, "checks_stored", attempt, "refused", error=e.code)
+                raise
             except AgentError as e:                             # the examiner's own words can describe the cases: keep only the reason code
                 code = getattr(e, "code", None) or "agent_error"
+                run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": "checks", "role": "checks",
+                                  "attempt": ca.ordinals[-1] if ca.ordinals else attempt, "requested_agent": route.agent, "requested_model": route.model,
+                                  "seconds": round(self.now() - t0, 2), "outcome": "agent_error", "error": code, "commit": None,
+                                  "tokens": None, "cost_usd": None, **getattr(e, "record", {})})
                 raise Halt("refused" if code in FINAL_CODES else "failed", code, "") from None
+            t0 = self.now()                                       # the examiner's time is on its own `checks` line: never counted twice
             put = self.gh.checks_put(self.cfg.checks_repo, path, {"cases": cases}, f"checks for {run.product}/{run.order} ({run.id})")
             info = {"blob_sha": put.get("blob_sha"), "commit": put.get("commit"), "reused": False}
             if self.boundary is not None:
@@ -722,7 +740,8 @@ class Pipeline:
         line = {"run": run.id, "product": run.product, "order": run.order, "stage": stage, "role": role, "attempt": attempt,
                 "requested_agent": route.agent, "requested_model": route.model, "harness": rec.get("harness"), "model": rec.get("models_used"),
                 "identity_source": rec.get("identity_source"), "conversation_id": rec.get("conversation_id"), "tokens": rec.get("tokens"),
-                "usage_raw": rec.get("usage_raw"), "cost_usd": rec.get("cost_usd"), "seconds": rec.get("seconds"), "commit": None, "evidence": rec.get("evidence")}
+                "usage_raw": rec.get("usage_raw"), "cost_usd": rec.get("cost_usd"), "seconds": rec.get("seconds"), "commit": None, "evidence": rec.get("evidence"),
+                "model_calls": rec.get("model_calls")}
         def fail(outcome, state, reason, detail=""):
             run.ledger.stage({**line, "outcome": outcome, "error": gitops.redact_all(detail)[:200]})
             raise Halt(state, reason, detail)
@@ -762,12 +781,14 @@ class Pipeline:
         self._ensure_issue(run, stage, f"{run.product}: {stage}", f"Stage `{stage}` of run `{run.id}`.")
         route = self.routes.resolve(stage)
         ca = CountedAgent(run, route, self._agent(route), stage=stage)
+        t0 = self.now()
         try:
             rec = ca.run(prompt, ws, title=f"{run.product}-{stage}")
         except AgentError as e:
             run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": stage, "role": stage, "attempt": ca.ordinals[-1] if ca.ordinals else attempt,
                               "requested_agent": route.agent, "requested_model": route.model, "harness": None, "model": None, "outcome": "agent_error",
-                              "error": gitops.redact_all(str(e))[:200], "commit": None, "tokens": None, "cost_usd": None})
+                              "error": gitops.redact_all(str(e))[:200], "commit": None, "tokens": None, "cost_usd": None,
+                              "seconds": round(self.now() - t0, 2), **getattr(e, "record", {})})
             code = getattr(e, "code", None) or "agent_error"
             raise Halt("refused" if code in FINAL_CODES else "failed", code, str(e))
         self._observe(run, stage, stage, route, rec, ca.ordinals[-1] if ca.ordinals else attempt, self.now() - t0)
@@ -820,7 +841,7 @@ class Pipeline:
             run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": "implement", "role": ESCALATE if bl.get("escalated") else "implement", **extra,
                               "attempt": mine[j] if j < len(mine) else i + 1, "requested_agent": bl.get("requested_agent") or (er.agent if bl.get("escalated") else route.agent),
                               "requested_model": bl.get("requested_model") or (er.model if bl.get("escalated") else route.model), "harness": bl.get("harness"), "model": bl.get("model"),
-                              "identity_source": bl.get("identity_source"), "conversation_id": bl.get("conversation_id"), "tokens": bl.get("tokens"),
+                              "identity_source": bl.get("identity_source"), "conversation_id": bl.get("conversation_id"), "tokens": bl.get("tokens"), "model_calls": bl.get("model_calls"),
                               "usage_raw": bl.get("usage_raw"), "cost_usd": bl.get("cost_usd"), "seconds": bl.get("seconds"), "outcome": bl.get("outcome"),
                               "commit": None, "evidence": bl.get("evidence"), "round": bl.get("round"), "error": gitops.redact_all(bl.get("error") or "")[:200] or None})
         res = build(task, ws, ca, iso.visible_tests, product=run.product, max_rounds=self.cfg.max_rounds,
@@ -921,19 +942,33 @@ class Pipeline:
         frozen = run.get("step:freeze")
         try:
             cases = self._fetch_checks(run)
+            runs = {}                                             # rule id -> the most times one of its cases is run; ids and counts only
+            for c in cases:
+                floor = examiner.HIGH_RISK_RUNS if c["covers"] in run.high_risk else 1
+                runs[c["covers"]] = max(runs.get(c["covers"], 1), c.get("repeat", 1), floor)
+            risky_cases = sum(c["covers"] in run.high_risk for c in cases)
             files = read_files(snap)                              # the frozen snapshot, never the live workspace
             if tree_digest(files) != frozen["tree_digest"]:
                 raise Halt("failed", "verdict_failed", "the frozen snapshot no longer matches its recorded digest")
-            v = examiner.examine(cases, snap, detail=True)
+            v = examiner.examine(cases, snap, detail=True, high_risk=run.high_risk)
         except gitops.GitError as e:
             self._hline(run, "evaluate", attempt, "git_error", self.now() - t0)
             raise Halt("failed", "release_failed", f"checks could not be fetched: {e}")
         finally:
             cases = None
         digest = tree_digest(files)
-        self._evidence(run, {"verdict": {"cases": v["cases"], "failed": v["failed"], "failed_rules": v.get("failed_rules"), "isolated": v["isolated"]}})
+        self._evidence(run, {"verdict": {"cases": v["cases"], "failed": v["failed"], "failed_rules": v.get("failed_rules"), "isolated": v["isolated"],
+                                        "runs_per_rule": runs, **({"high_risk": v.get("executions")} if run.high_risk else {})}})
+        for e in v.get("executions") or []:                       # one line per execution; its time is inside the `evaluate` line, so it carries none
+            for n, x in enumerate(e["runs"], 1):
+                run.ledger.stage({"run": run.id, "product": run.product, "order": run.order, "stage": "check_execution", "role": "harness",
+                                  "attempt": f"{attempt}.{e['case']}.{n}", "case": e["case"], "rule": e["rule"], "execution": x.get("execution"),
+                                  "pid": x.get("pid"), "outcome": "ok" if x["passed"] else "check_failed", "tree_digest": digest,
+                                  "checks_blob_sha": run.get("step:checks")["blob_sha"]})
         rec = {"passed": v["passed"], "tree_digest": digest, "cases": v["cases"], "failed": v["failed"], "isolated": v["isolated"],
                "checks_blob_sha": run.get("step:checks")["blob_sha"]}
+        if run.high_risk:
+            rec.update(executions=v.get("executions"), high_risk_cases=risky_cases)
         run.set("step:evaluate", rec)
         self._hline(run, "evaluate", attempt, "ok" if v["passed"] else "verdict_failed", self.now() - t0, cases=v["cases"], failed=v["failed"])
         self._end(run)
@@ -962,6 +997,8 @@ class Pipeline:
         v = run.get("step:evaluate")
         if not v or v.get("passed") is not True:
             raise Halt("failed", "verdict_failed", "no passing verdict is recorded")      # the gate: release never trusts a caller's flag
+        if problems := examiner.unproven_high_risk(v.get("executions"), run.high_risk, v.get("high_risk_cases")):
+            raise Halt("failed", "verdict_failed", "high-risk checks are not proven: " + "; ".join(problems[:5]))
         if self.boundary is not None and run.get("bridge:scrub_ok") is not True:
             raise Halt("refused", "scrub_failed", "no recorded clean scrub")
         attempt, t0 = self._begin(run, "release"), self.now()

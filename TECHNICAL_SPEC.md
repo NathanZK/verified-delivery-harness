@@ -68,6 +68,7 @@ A product is **data and code the factory is given**, never a branch inside the f
 | `rules(brief, findings) -> {id: text}` | yes for `PIPELINE=1` | The acceptance criteria: ids `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, non-empty text ≤ 4000 characters, ≤ 200 rules. The hidden checks must cover every id |
 | `rules_version`, `rules_source` | no | The product's own version of the rules and their provenance; recorded, never interpreted |
 | `instructions` | no | Build/test guidance shown to the builder only |
+| `high_risk(rules)` | no | Ids of the rules whose failure is costly: their cases run at least twice (section 6). Unknown ids refuse the build (`bad_risk`) |
 | `constraints` | no | `budget_seconds`, `budget_agent_runs`: can only **tighten** the harness's budget |
 | `tools` | no | Which world tools mutate, are *consequential* (success must be confirmed by their payload), or are shape-recorded |
 | `app` (`module:function`) | no | The entry point the **built** code must provide (the product's `instructions`/rules say so). With `PIPELINE=1` the released snapshot is run as a process and gets every delivery, event and change order instead of the desk: `function(message, world) -> dict` (section 5) |
@@ -107,7 +108,13 @@ Hidden checks are data (`call`, `args`, `expect` or `raises`, `covers`, optional
 model from the rules alone, stored at once in the bot's private checks repository and read back into memory only to evaluate. Each case runs in a
 **new** process against a read-only copy of the frozen snapshot with an empty environment and resource limits; the expectation never enters that
 process; the harness compares. `repeat` runs a case N times in N new processes and requires every run to pass (the examiner sets it, from the
-client's rules, for results that must not vary; it detects nondeterminism only, not a repeated side effect). Coverage is checked: every rule id has a case and every case names a known rule. The
+client's rules, for results that must not vary; it detects nondeterminism only, not a repeated side effect).
+
+**High-risk rules.** A product may name rules high-risk (`high_risk`, section 3). Every case covering one runs at least twice (more if `repeat` asks),
+each execution with its own process, working directory and copy of the code, and all run even after a failure. Each is a `check_execution` ledger line
+and part of the verdict evidence (case index, rule id, execution id, outcome; never case content). The release gate re-reads the stored record and
+refuses unless every such case has two distinct executions and all passed. The harness gives the label no domain meaning. The executions are
+separate processes on one machine: files the code writes outside its case directory and code copy are not reset between them. Coverage is checked: every rule id has a case and every case names a known rule. The
 planted-bug record shows which of the product's planted bugs the checks catch; it never gates a release.
 
 **Release integrity.** `freeze` copies the builder's tree to a harness-owned snapshot and records its `tree_digest`. The same digest must hold at
@@ -174,7 +181,7 @@ that actually ran and starts its child with `agent_env()`. New transport: relay 
   credential separation only, and the bridge verdict is `bounded` unless the owner attests the personal account has no access to the checks repository.
 - The examiner runs Python `module:function` cases only; other stacks need a new case runner. The visible-test command is pytest.
 - `repeat` detects only a result that changes between identical calls; it cannot observe repeated side effects (each run is a new process).
-- No live Sim Hours or model run has been recorded for this version; everything is verified against fakes (CLAIMS.md).
+- No Sim Hours run of the pipeline has been recorded. Real-model runs exist only against a local stand-in world (CLAIMS.md).
 - One harness process per database; one pipeline run at a time per process.
 
 ## 13. Disagreements found and how they were resolved
@@ -186,6 +193,6 @@ that actually ran and starts its child with `agent_env()`. New transport: relay 
 | README: "no product defines `rules()`"; default `NullProduct` silently selected | Fixed: no default; contract and two demonstration products; fail closed |
 | Store and world client used the first product's vocabulary (`tickets`, `money`, `policy_schedule`) | Renamed to factory vocabulary with a column/table migration |
 | Hidden-check smoke task lived inside `harness/smoke.py` | Moved to `examples/temperature`; smoke reads the product through the seam |
-| Assignment rubric: "money-moving checks are run more than once" | Partly: generic `repeat` re-runs a case in fresh processes (nondeterminism only). A true repeated-side-effect check needs a stateful runner and is **not built** (CLAIMS gap 9) |
+| Assignment rubric: "money-moving checks are run more than once" | Partly: rules the product names high-risk run at least twice and release needs both (section 6); nothing forces a product to name them. A true repeated-side-effect check needs a stateful runner and is **not built** (CLAIMS gap 5) |
 | Assignment requires running, health-checked, switchable versions; the harness answered from an in-process desk | Built for products that declare `app` (section 5, `tests/test_deploy.py`); tested with real processes against fakes only |
 | Assignment requires `ledger/`, `conversations/`, `deliveries/` in the repository | Produced by live runs; none exist here (CLAIMS.md, gaps) |

@@ -1,65 +1,49 @@
 # Claims
 
-Each claim about the harness, its status and the file that backs it. The intended system is [TECHNICAL_SPEC.md](TECHNICAL_SPEC.md); this file says how
-much of it is shown to be true. **Status words:** *implemented* (code exists, no test of its own); *tested* (an automated test with fakes passes);
-*externally verified* (evidence from a real external system, in the cited file); *inferred* (follows from other facts, not itself exercised);
-*unverified* (not shown). Tests run against fakes: no live Sim Hours run, live model run or GitHub write has been made for this version.
+Each claim, the file that backs it, what kind of proof that file is, and its limits. **Implementation** = code and automated tests with fakes.
+**Execution** = a record of something that actually ran. A test passing does not show a production capability.
 
-| # | Claim | Status | Backing |
-|---|---|---|---|
-| C1 | The harness contains no product vocabulary and imports no product or test code | tested | `tests/test_factory_contract.py::test_no_domain_vocabulary_in_the_generic_harness`, `::test_the_harness_imports_no_product_or_test_code` |
-| C2 | Two unrelated products are built, gated and released by the same harness code, each recorded against its own rules digest | tested | `tests/test_factory_contract.py` (examples/temperature, examples/slugify) |
-| C3 | There is no default product; unset, unknown or malformed products refuse to start | tested | `tests/test_product_seam.py` |
-| C4 | Absent or malformed rules, constraints and a resume with changed rules fail closed before or at the start of a run | tested | `tests/test_product_seam.py`, `tests/test_factory_contract.py`, `tests/test_pipeline_core.py` |
-| C5 | Product constraints can only tighten the harness budget | tested | `tests/test_factory_contract.py::test_product_constraints_can_only_tighten_the_harness_budget` |
-| C6 | Agents are started without harness credentials (Antigravity, Claude Code, Desktop bridge); a token file must be `0600`; a loose `.env` naming a secret stops startup | tested | `tests/test_credentials.py` |
-| C7 | The released files are the frozen and examined files (same digest at freeze, evaluate and release; the pushed commit's tree equals it) | tested | `tests/test_factory_contract.py`, `tests/test_pipeline_seam.py`, `tests/test_pipeline_guards.py` |
-| C8 | Nothing releases without a passing verdict for the same snapshot and stored checks | tested | `tests/test_pipeline_happy.py`, `tests/test_pipeline_guards.py` |
-| C9 | The examiner cannot be forged by the code under test; repeated cases (`repeat`) must pass every time (nondeterminism only) | tested | `tests/test_examiner.py` (uid-separated cases run only in the Linux image) |
-| C10 | The model that ran must match the route, and the check-writer differs from every other role | tested | `tests/test_router.py`, `tests/test_build.py` |
-| C11 | The checks are written only after the builder's tree is frozen and are never in a workspace, prompt, ledger or issue | tested | `tests/test_pipeline_happy.py`, `tests/test_pipeline_seam.py` |
-| C12 | Kill switch, budgets, resume without repeating steps, and idempotent effects (request cache, webhook dedupe, step keys) | tested | `tests/test_pipeline_guards.py`, `tests/test_store.py`, `tests/test_release_and_retries.py`, `tests/test_resilience.py` |
-| C13 | An old database is migrated to the factory vocabulary | tested | `tests/test_store.py::test_a_database_made_before_the_baseline_column_rename_is_migrated` |
-| C14 | A coding agent (Antigravity) wrote code, the harness's own re-run passed, 27 hidden checks passed on a different model, and the commit was pushed to a **local bare repository** and read back | externally verified (local only) | `evidence/e2e/smoke.json` (239.39 s, `isolated: false`, `checks_store: memory`) |
-| C15 | Repository creation by the bot account works with the fine-grained permission described | externally verified (one probe) | `evidence/step3/repo-create-probe.json` |
-| C16 | Wrong code stays failed in the Linux image with uid separation | externally verified (earlier, local Docker; later image runs were intermittent under emulation, cause not established) | `evidence/step4/container-examiner-tests.txt`, `docs/STEPS_2_5.md` |
-| C17 | Claude Code works headless from this machine | **not shown**: the one recorded check failed (`no_credential`) | `evidence/agent-checks/20261217T155430Z-claude-code-haiku-low.json` |
-| C18 | The Claude Desktop bridge decides what happened only from the app's own files and records a time-ordering confidentiality verdict, `bounded` unless the owner attests | tested (against a fake app); live behaviour unverified | `tests/test_bridge_*.py`, `docs/BRIDGE_RUNBOOK.md` |
-| C19 | Checks are kept from builders by ordering and by no agent holding the GitHub credential | tested as ordering; **not** operating-system isolation | TECHNICAL_SPEC.md section 10 |
-| C20 | The harness serves a Sim Hours run end to end (relay, front door, discovery, release record, change order) | tested against fakes; the Wednesday run used the same core but its record is not in this repository | `tests/test_relay*.py`, `tests/test_core_lifecycle.py` |
-| C22 | Released versions run, are health-checked, and a change order starts the new one beside the old and switches with no delivery dropped or duplicated; each delivery records its version and commit | tested with real app processes against fakes; no live run | `tests/test_deploy.py` |
-| C21 | Cost per stage and per delivery | **unverified**: Antigravity and the bridge report no cost; the ledger holds `null`, never an estimate | `harness/agent.py`, RESULTS.md |
+| # | Claim | Backing file | Proves | Limits |
+|---|---|---|---|---|
+| C1 | No product vocabulary in the generic harness; no default product | `tests/test_factory_contract.py`, `tests/test_product_seam.py` | implementation | |
+| C2 | Two unrelated products are built, gated and released by the same code | `tests/test_factory_contract.py` | implementation | fixtures and doubles |
+| C3 | Released files are the frozen and examined files | `tests/test_pipeline_seam.py`, `tests/test_pipeline_guards.py` | implementation | |
+| C4 | Nothing releases through the pipeline without a passing verdict | `tests/test_pipeline_guards.py`; `evidence/e2e-api/run-20261218T160915Z-2f3bd2.jsonl` (refused) | both (local run) | `PIPELINE=0` releases without a gate |
+| C5 | The check-writer's model differs from the builders' | `tests/test_router.py`; `evidence/e2e-api/*.jsonl` | both (local run) | |
+| C6 | Checks are written after the freeze and never reach a builder prompt, workspace, ledger or issue | `tests/test_pipeline_happy.py`, `tests/test_pipeline_seam.py` | implementation | ordering only, no OS isolation |
+| C7 | A real-model run built, passed 6 hidden checks and pushed a product commit | `evidence/e2e-api/run-20261218T163051Z-3823fa.*` | execution (stand-in world) | **the released app then failed the client check** (lost response never retried); `isolated: false` |
+| C8 | Harness repeat requests, budgets, kill switch and resume | `tests/test_pipeline_guards.py`, `tests/test_store.py`, `tests/test_resilience.py`; `evidence/e2e-doubles/` | implementation; scripted-agent execution | |
+| C9 | A change order deploys beside the old version and switches without dropping or doubling a delivery | `tests/test_deploy.py`, `evidence/e2e-doubles/` | implementation; scripted-agent execution | never run on Sim Hours; the one real-model change order was refused (`bad_checks`) |
+| C10 | Ledger records time, model, tokens and cost per stage, and discovery | `tests/test_record_capture.py`, `tests/test_pipeline_happy.py` | implementation | no run has produced these records yet; older ledgers lack several fields |
+| C11 | Every answer, including repeats and rejections, is recorded with run, product and version | `tests/test_record_capture.py`, `tests/test_deploy.py` | implementation | a request refused before it reaches `deliver` handling is not recorded |
+| C12 | The mold marks each decision discovered, derived or default with a reason | `tests/test_record_capture.py`; `evidence/discovery-run/mold.md` | implementation (scripted example) | no real client has been interviewed by this version |
+| C13 | The Wednesday run served 47 deliveries (two versions) | `deliveries/01a27fbb-d6f7-73c6-84a5-ebc392364ec0.jsonl` | execution (Sim Hours) | hand-written product, no pipeline, no ledger; the reported score of 83 has no record in this repository |
+| C14 | A bot account can create product repositories with the described permission | `evidence/step3/repo-create-probe.json` | execution (one probe) | |
+| C16 | Every case of a rule the product names high-risk runs at least twice, separately, and release needs both passes on record | `harness/examiner.py`, `harness/pipeline.py`, `tests/test_high_risk_checks.py` | implementation | the product chooses the rules; a discovered product names all; no run has produced this record yet; separate processes on one machine, side effects not observed |
+| C15 | Wrong code stays failed under uid separation in the Linux image | `evidence/step4/container-examiner-tests.txt` | execution (earlier local Docker) | later image runs were intermittent under emulation |
 
-## Known gaps (grading may look for these; none is hidden)
+## Gaps
 
-1. **Deployment is unproven live.** For a product that declares `app`, the released commit is run (one local process per version, empty environment), health-checked, switched side by side on a change order, and `deliveries/` records the serving version and commit (C22). Not shown: any live run; isolation of the app beyond its environment; recovery of an app's own half-done work. A product without `app` is still answered by its in-process desk.
-2. **No OS-level confidentiality.** Coding agents run as the harness's user. The same-user channels in TECHNICAL_SPEC.md section 10 are open; time
-   ordering, canaries, permissions, scrubs and scans are detective or ordering controls, not isolation. The assignment's requirement that builders
-   cannot read the checks is **met only to that bounded extent**.
-3. **No successful model-backed pipeline run.** A smoke test ran against a local stand-in world (`docs/E2E_SMOKE.md`, `evidence/e2e-smoke/`, `evidence/e2e-doubles/`). The stand-in world is not Sim Hours.
-   - **Pipeline off:** passed end to end.
-   - **Pipeline on, deterministic agent and GitHub doubles:** every stage, release, app deploy, change-over, kill switch, budgets, deadline and resume behaved as specified. These are **simulated agents**.
-   - **Pipeline on, real models:**
-     - the desktop bridge was refused by the app, which allows starts only from owner-started turns;
-     - the CLI is not logged in;
-     - one Antigravity run on Gemini Flash Lite passed discovery and preflight, but its analyse agent did not finish (`agent_unfinished`).
+**From the previous audit, and still true:**
+1. **Wednesday has no stage records.** No ledger, cost, or timing for any stage; this cannot be recovered.
+2. **No harness-created Halden repository or issues.** The product was hand-written inside this repository. The Wednesday mold is hand-written, gives
+   no reason for its defaults, and labels some clear client answers DEFAULT.
+3. **No Sim Hours run of the pipeline** has been recorded.
+4. **No planted-bug record** for any product exists. The report runs for products that define planted bugs (the fixtures), or by hand with
+   `scripts/planted.py`; a discovery-built product defines none.
+5. **Repeated execution is only as good as the product's labels.** A hand-written product that omits `high_risk` gets no forced repeat, the factory
+   cannot tell that a rule moves money, and neither run observes side effects. The runs are separate processes, not separate machines: code that
+   writes outside its own directory (for example to `/tmp`) can see that file on the second run.
+6. **No OS-level confidentiality** between builders and checks on a single-user machine.
+7. **Without `PIPELINE=1`** a release is ungated.
 
-   No model-built version was examined, released or deployed. `RELEASES.md` and `RESULTS.md` in the repository root hold no live pipeline figures.
-4. **Check completeness.** Every rule is covered by at least one case (enforced), but the quality of the cases depends on the examiner model; no
-   mutation-testing record exists for a real product. The planted bugs for the demonstration products exist only in fixtures.
-5. **Examiner scope.** Python `module:function` cases and pytest only; side effects outside the examined process cannot be observed.
-6. **Product inputs not supplied.** No real client product exists in this repository; the Halden Trail and Friday products must supply their own
-   rules, versions and provenance through the contract (TECHNICAL_SPEC.md section 3). The demonstration products are fixtures, not those clients.
-7. **Same-user credentials.** The harness token is protected by file mode and environment hygiene, not from other processes of the same user.
-9. **Repeated side effects are not checked.** The assignment's "money-moving checks are run more than once" is only partly met: `repeat` re-runs a case in new processes and so detects nondeterminism, not a duplicated side effect.
-8. **Known failing test in a long checkout path.** `tests/test_release_and_retries.py::test_a_mismatched_worker_fails_the_build_and_reports_no_hash`
-   fails when the repository path is long enough to truncate the order note (200 characters) before the asserted phrase; it fails identically on the
-   unmodified base and passes in a short path. It is an environmental assertion, not a behavioural defect.
+**Also:** examined cases are Python `module:function` only; the `claude-code` adapter is unverified live; one harness process per database; app
+processes have no OS isolation; after `run_ended` only that code is recognised as an expired run; `describe` reports no harnesses or models;
+`tests/test_release_and_retries.py::test_a_mismatched_worker_fails_the_build_and_reports_no_hash` fails in a very long checkout path.
 
 ## Note to a client: what you would need to trust this
 
-You would need to decide four things for yourself. (1) Supply your own rules and check that they are what you mean: the factory builds and judges
-against exactly the rules you give it and records their digest, but it cannot tell you they are complete. (2) Run it where agents cannot read the
-harness's files and credentials: on a single-user machine they can, and the checks' confidentiality then rests on ordering, not on a barrier.
-(3) Read a sample of the hidden checks yourself, and ask for the planted-bug record on your product. (4) Do not rely on it to run your product live:
-deployment and traffic switching are built but have never run live. Everything here has been exercised against fakes; ask to see a live run before you rely on it.
+Do not rely on it to run your product unattended yet. (1) Read your mold: every line marked DEFAULT is our choice, not yours. (2) The factory judges
+against those rules and nothing else; it cannot tell you they are complete. (3) Ask to see the hidden checks for your money rules, how many times they
+ran, and whether they catch deliberately planted bugs. (4) Run it where the builders cannot read the harness's files. (5) Ask to see a recorded live run
+on your own case: the one local real-model release passed its hidden checks and still lost a credit that it should have retried.

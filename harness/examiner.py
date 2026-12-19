@@ -8,6 +8,9 @@ A case may carry "repeat": N (1 to MAX_REPEAT, default 1): it is then run N time
 does not know which operations matter: the examiner sets it from the client's rules for any operation that must be safe to repeat (an idempotent or
 side-effecting operation), so a result that changes between identical calls fails the gate. It detects nondeterminism only: every run is a new process on a fresh copy, so
 a repeated side effect cannot be observed.
+Separately from `repeat`, a product may name rules high-risk. Every case covering one then runs at least HIGH_RISK_RUNS times whatever the examiner
+asked, each run with its own copy of the code as well, all runs happen even after a failure, and unproven_high_risk() is the release gate's test of the
+record. The harness gives the label no other meaning.
 Every case names the client rule it covers; coverage() refuses a set that leaves a rule uncovered or names an unknown one.
 written by write_checks() in a scratch directory outside any product workspace, then held by the harness (in memory,
 and in the checks store, gitops.checks_put/checks_get), never in the builder's workspace or prompt.
@@ -19,8 +22,8 @@ expected value, and answers one JSON line. The harness compares that answer with
 
 So nothing the code does can produce a pass except returning the expected values: there is no report, exit code or
 file to forge. Writing a fake answer line is the same as returning that value. After every case all `subject`
-processes and its SysV IPC objects are removed and its directory deleted, so no case and no evaluation can leave state
-for the next. The builder learns only {passed, cases, failed, isolated}.
+processes and its SysV IPC objects are removed and its directory deleted. That resets the case directory and the processes, NOT the rest of
+the machine: a file the code writes elsewhere (an absolute path such as /tmp) survives into later executions. The builder learns only {passed, cases, failed, isolated}.
 
 Not prevented: the subject sees the ARGUMENTS of each case (code must receive its inputs) and, if the container has
 outbound network, could send them out; a kernel or container escape. On a machine where the harness is not root,
@@ -71,6 +74,7 @@ LIMITS = {resource.RLIMIT_CPU: 10, resource.RLIMIT_AS: 512 << 20, resource.RLIMI
           resource.RLIMIT_FSIZE: 1 << 20, resource.RLIMIT_NOFILE: 64, resource.RLIMIT_CORE: 0}
 MAX_ANSWER = 1 << 20
 MAX_REPEAT = 5
+HIGH_RISK_RUNS = 2                                     # the fewest executions of any case covering a rule the product names high-risk
 
 
 def _limits():
@@ -136,8 +140,8 @@ def _copy_readonly(ws: str, dst: str):
             os.chmod(os.path.join(dirpath, f), 0o644)
 
 
-def run_case(case: dict, code_dir: str, timeout: float = 15) -> bytes:
-    """One case in a fresh subject process; returns what it wrote on stdout (bounded)."""
+def run_case(case: dict, code_dir: str, timeout: float = 15, meta: dict | None = None) -> bytes:
+    """One case in a fresh subject process; returns what it wrote on stdout (bounded). `meta` receives the execution's own id and process id."""
     u = iso._user(iso.SUBJECT) if iso.enforced() else None
     case_dir = os.path.join(iso.root_dir(), "subject", "c-" + uuid.uuid4().hex)
     os.makedirs(case_dir, mode=0o700)
@@ -150,6 +154,8 @@ def run_case(case: dict, code_dir: str, timeout: float = 15) -> bytes:
         p = subprocess.Popen([sys.executable, "-I", "-S", "-c", RUNNER], cwd=case_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "HOME": case_dir, "TMPDIR": case_dir},
                              close_fds=True, start_new_session=True, preexec_fn=_limits, **kw)
+        if meta is not None:
+            meta.update(execution=os.path.basename(case_dir), pid=p.pid)
         try:
             p.stdin.write(req.encode()); p.stdin.close()
         except BrokenPipeError:
@@ -268,22 +274,70 @@ def write_checks(rules, agent, builder_models=None, scratch: str | None = None, 
         shutil.rmtree(d, ignore_errors=True)
 
 
-def examine(cases: list, ws: str, timeout: float = 15, detail: bool = False) -> dict:
-    """The verdict on the builder's workspace against the cases. Counts only, unless detail=True (harness evidence only, never builder-visible)."""
+def _code_copy(ws: str) -> str:
+    d = os.path.join(iso.root_dir(), "subject", "code-" + uuid.uuid4().hex)
+    os.makedirs(d)
+    _copy_readonly(ws, d)
+    return d
+
+
+def _execute_high_risk(case: dict, ws: str, timeout: float) -> list:
+    """Every execution of a high-risk case, each with its own process, working directory and copy of the code, so none can read what an
+    earlier one left there. All of them run even after a failure: the record holds every outcome."""
+    runs = []
+    for _ in range(max(HIGH_RISK_RUNS, case.get("repeat", 1))):
+        code_dir, meta = _code_copy(ws), {}
+        try:
+            passed = _judged(case, run_case(case, code_dir, timeout, meta))
+        finally:
+            shutil.rmtree(code_dir, ignore_errors=True)
+        runs.append({**meta, "passed": passed})
+    return runs
+
+
+def examine(cases: list, ws: str, timeout: float = 15, detail: bool = False, high_risk=()) -> dict:
+    """The verdict on the builder's workspace against the cases. Counts only, unless detail=True (harness evidence only, never builder-visible).
+    With `high_risk` rule ids, `executions` lists each of their cases' runs: case index, rule id, execution id and outcome, never case content."""
     iso.kill_role(iso.BUILDER)                        # nothing of the builder is alive while its code is evaluated
-    cases = validate_cases(cases)
-    code_dir = os.path.join(iso.root_dir(), "subject", "code-" + uuid.uuid4().hex)
-    os.makedirs(code_dir)
+    cases, risky = validate_cases(cases), set(high_risk)
+    flags, executions = [], []
+    code_dir = _code_copy(ws)
     try:
-        _copy_readonly(ws, code_dir)
-        flags = [not all(_judged(c, run_case(c, code_dir, timeout)) for _ in range(c.get("repeat", 1))) for c in cases]    # all(): a failing run ends the case
+        for i, c in enumerate(cases):
+            if c["covers"] in risky:
+                runs = _execute_high_risk(c, ws, timeout)
+                executions.append({"case": i, "rule": c["covers"], "runs": runs})
+                flags.append(not all(r["passed"] for r in runs))
+            else:                                     # all(): a failing run ends the case
+                flags.append(not all(_judged(c, run_case(c, code_dir, timeout)) for _ in range(c.get("repeat", 1))))
     finally:
         shutil.rmtree(code_dir, ignore_errors=True)
     failed = sum(flags)
     out = {"passed": failed == 0 and len(cases) > 0, "cases": len(cases), "failed": failed, "isolated": iso.enforced()}
     if detail:
         out["failed_rules"] = failed_rules(cases, flags)
+    if risky:
+        out["executions"] = executions
     return out
+
+
+def unproven_high_risk(executions, high_risk, expected_cases: int) -> list:
+    """Why the recorded executions do not show every high-risk case passing at least HIGH_RISK_RUNS separate times; [] when they do.
+    The release gate calls this on the stored record and does not rely on the verdict's own `passed`."""
+    if not high_risk:
+        return []
+    entries = executions or []
+    problems = [f"no execution of rule {r}" for r in sorted(set(high_risk) - {e.get("rule") for e in entries})]
+    if len({e.get("case") for e in entries}) != expected_cases:
+        problems.append("a high-risk case has no record")
+    ids = [r.get("execution") for e in entries for r in e.get("runs", [])]
+    if None in ids or len(set(ids)) != len(ids):
+        problems.append("executions are not distinct")
+    for e in entries:
+        runs = e.get("runs", [])
+        if len(runs) < HIGH_RISK_RUNS or not all(r.get("passed") is True for r in runs):
+            problems.append(f"case {e.get('case')} did not pass {HIGH_RISK_RUNS} executions")
+    return problems
 
 
 def _mutant_problem(m, rule_ids, copy_dir):

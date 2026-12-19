@@ -1,30 +1,62 @@
 # Design
 
-Short design note for the code submission. The authoritative description of the system is [TECHNICAL_SPEC.md](TECHNICAL_SPEC.md); this note says why it
-is shaped as it is and points to the sections, so the two cannot drift apart.
+A short note on how the factory is shaped and why. The detail is in [TECHNICAL_SPEC.md](TECHNICAL_SPEC.md); section numbers below point there.
 
-**Front door.** An MCP server implementing Factory contract v1 (`describe`, `submit_order`, `order_status`, `deliver`) over the Sim Hours relay or
-signed HTTPS, both feeding one `Core`. Orders and deliveries are deduplicated by id, so a retry returns the first result (spec section 9).
+## Front door and request handling
 
-**Discovery and the mold.** With `DISCOVERY=1` a model with no tools asks the client's people, one question at a time, within a question and time
-budget, and keeps a ledger of confirmed items (with a verbatim quote), assumptions, unresolved items and conflicts. The product turns findings into
-its mold and its rules; the harness records both and marks nothing a default on its own.
+One `Core` serves the Factory contract (`describe`, `submit_order`, `order_status`, `deliver`) over either of two transports: the Sim Hours relay
+(the default: the harness connects out, persists each item, acknowledges, handles, persists the reply, then replies) or signed HTTPS. Orders and
+deliveries are keyed by id, so a repeat returns the first answer. Each answer given, including repeats, rejections and timeouts, is one line in
+`deliveries/<run>.jsonl`. When the world answers `run_ended`, that run's world tokens are not used again and its retry loop stops; the relay keeps
+polling, because its key belongs to the endpoint, not to a run. Other token-expiry answers have not been observed and are not specially handled (§9).
 
-**The product seam.** The factory knows a product only through a small contract (spec section 3): identity, rules with a version and provenance,
-optional instructions and budget constraints, and a desk that serves deliveries. There is no default product, and absent or invalid inputs refuse the
-build. This is the whole answer to "what does the factory assume about software": nothing beyond that contract.
+## Discovery and the mold
 
-**Stages and routing.** `preflight → analyse → plan → implement → freeze → checks → evaluate → planted bugs → release`. Each role is routed to an
-agent and model by configuration; the router judges the model that actually ran, not the one requested. The check-writer must differ from every
-other role, so the examiner is a second opinion, not a copy. Why this order: the checks are written only after the builder's tree is frozen, so
-no examiner content exists while a builder-side session can run.
+With `DISCOVERY=1` a model with no tools asks the client's registered people one question at a time, within a question and time budget, keeping a
+ledger of confirmed items (with a verbatim quote), assumptions, unresolved items and conflicts. The harness, not the model, then classes each
+requirement; only client-stated, evidenced and unflagged derived items become rules. The mold (`mold/<product>.md`) is the product's own sections plus
+that record, each line marked DISCOVERED, DERIVED or DEFAULT with its reason. `conversations/` keeps every question and answer.
 
-**Where the checks live and how builders are kept from them.** Written by the examiner agent from the rules alone, stored at once in the bot's
-private checks repository, read back into memory only to evaluate; never in a workspace, prompt, ledger or issue. No agent receives the GitHub
-credential. What this does and does not give is stated in spec section 10: an ordering and credential separation on a single-user machine, not
-operating-system isolation.
+## Pipeline, routing and why
 
-**Gate and release.** The examiner runs each case in a new process against a read-only copy of the frozen snapshot and compares in the harness. The
-digest of that snapshot must still hold at release, and the pushed commit is made from it: what was judged is what ships (spec section 6).
+`preflight → analyse → plan → implement → freeze → checks → evaluate → planted bugs → release`. Each role is routed to an agent and model by
+configuration (`HARNESS_ROUTES`); there is no default and no automatic choice of a cheaper or stronger model, except one optional, bounded
+escalation of `implement`. The router judges the model that actually ran. The check-writer must be a different model from every other role, so the
+examiner is a second opinion. Checks are written only after the builder's tree is frozen, so no examiner content exists while a builder runs. (§4–§7)
 
-**Deployment, traffic and change.** A product that declares an `app` entry point has each released snapshot run as its own process; the harness health-checks it, records which version is live (and restores it after a restart), hands every delivery to the live version, and attributes each answer to the version and commit that served it. A change order rebuilds from the mold, starts the new version beside the old, switches only when it is healthy, and lets the old one finish what it accepted before stopping it. The app reaches the world only through the harness (no credentials in its process), so idempotency keys and write-ahead stay in one place. A product without `app` keeps the in-process desk and the version schedule. Unverified: any live run; process isolation beyond an empty environment (CLAIMS.md gap 1).
+## Where the checks live, and what keeps builders from them
+
+The examiner writes checks from the rules alone. They are stored at once in the **bot account's private checks repository**, named by
+`HARNESS_CHECKS_REPO` (`verified-delivery-bot-dev/vdh-hidden-checks` in the current setup, `docs/SIM_HOURS_READINESS.md`), and read back into memory only
+to evaluate. They are never written to a workspace, prompt, ledger or issue, and no agent is given the GitHub credential. **This is ordering and
+credential separation, not operating-system isolation:** agents run as the harness's user and could read what that user can read. (§10)
+
+Every rule must be covered by at least one case. A product may name rules **high-risk** (`high_risk`, the only risk label): the harness attaches no
+domain meaning to it, so "moves money" is the product's judgement. Every case of such a rule runs at least twice, each execution in its own process,
+working directory and copy of the code; both outcomes are recorded, and release is refused unless every case has two distinct executions that passed. A
+discovered product names all its rules high-risk, since nothing in the factory can rank an unseen client's rules. Other cases run once unless the
+examiner asks for up to five. This detects a result that varies between identical calls; it cannot observe a repeated side effect. (§6)
+
+## Gate, release and ledger
+
+The examiner runs each case in a new process against a read-only copy of the frozen snapshot and compares in the harness. A release needs a passing
+verdict, and the pushed commit is built from that same snapshot (§8). Stages, including failed agent, check and verdict stages, and each discovery write ledger lines:
+time, the model that ran, tokens and cost only as the provider reported them. With `PIPELINE=0` there is no gate and no pipeline ledger.
+
+## Deployment and the traffic channel
+
+A product that declares an `app` entry point has each released snapshot run as its own local process. The harness health-checks it, records which
+version is live, and passes every delivery to the live version over its own channel, attributing each answer to the version and commit that served it.
+The app holds no world credentials: its world calls go back through the harness, which keeps idempotency keys and write-ahead in one place. A product
+without `app` is answered by an in-process desk.
+
+## Version routing and going live
+
+A change order either activates a new version at a virtual time on the same code (version schedule), or rebuilds from the mold, starts the new
+version beside the old, switches only when it is healthy, and lets the old one finish what it accepted before stopping it. Process isolation is an
+empty environment only, and no Sim Hours run has exercised this path.
+
+## What the factory assumes about software
+
+Only the product contract (§3): identity, rules with version and provenance, optional instructions and budget limits, and something that serves
+deliveries. There is no default product, and absent or invalid inputs refuse the build.
