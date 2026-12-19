@@ -39,6 +39,24 @@ SYNTHETIC_NOTE = "synthetic world (Check contract): no background work"
 IN_PROGRESS = ("queued", "discovering", "building", "deploying")
 
 
+def _supplied(cfg) -> tuple:
+    """(ledger items for the carried client answers, reference text). Missing or malformed input raises: a rule must not silently disappear."""
+    items = []
+    if cfg.carried_answers_file:
+        with open(cfg.carried_answers_file, encoding="utf-8") as fh:
+            answers = json.load(fh)
+        if not isinstance(answers, list) or not answers or not all(
+                isinstance(a, dict) and all(isinstance(a.get(k), str) and a[k].strip() for k in ("who", "quote")) for a in answers):
+            raise ValueError('carried answers must be a non-empty list of {"who", "quote"}')
+        items = [{"id": f"carried-{n}", "kind": "confirmed", "text": a["quote"], "sources": [{"ref": f"d{n}", "quote": a["quote"]}],
+                  "note": f"answered by {a['who']} in an earlier interview, carried by the operator"} for n, a in enumerate(answers, 1)]
+    reference = ""
+    if cfg.reference_file:
+        with open(cfg.reference_file, encoding="utf-8") as fh:
+            reference = fh.read()
+    return items, reference
+
+
 class PipelineStopped(Exception):
     """The pipeline did not release; the message is `<state>: <reason code>`."""
 
@@ -70,6 +88,7 @@ class RunWorld:
 class Core:
     def __init__(self, cfg: Config, store: Store, product, world_factory=None, commit_fn=None, evidence: Evidence | None = None, model=None, pipeline=None):
         self.cfg, self.s, self.product = cfg, store, product
+        self.carried, self.reference = _supplied(cfg)      # read once; a named file that cannot be used refuses the start
         self.pipeline = pipeline                           # harness.pipeline.Pipeline, or None: the brief-only build (default)
         self.tools = getattr(product, "tools", Tools())          # which world tools mutate, are consequential, or are shape-recorded
         self.discovery_sleep = time.sleep                 # waits between model retries; tests replace it
@@ -384,6 +403,8 @@ class Core:
             brief = payload.get("request_text") if isinstance(payload.get("request_text"), str) else ""
         if found:
             brief += "\n\nInterview findings:\n" + render_discovery(found)
+        if self.reference:
+            brief += "\n\nOperator reference from earlier attempts (context only, never a client rule; build to the client rules):\n" + self.reference
         brief += self._service_tools(order_id, run_id)
         try:                                                       # fail closed: no pipeline run is started on absent or malformed product inputs
             inputs = resolve_inputs(self.product, brief, found)
@@ -457,6 +478,7 @@ class Core:
         def done(res):
             self._own(order_id, run_id)                   # a superseded run's thread writes no evidence over the new run's
             res = {**res, "providers": {**(res.get("providers") or {}), **meta}} if meta else res
+            res = {**res, "items": [*self.carried, *(res.get("items") or [])]}
             res = {**res, "requirements": freeze(res)}    # frozen here, once, and stored with the result: a resume reads it back and never recomputes it
             account(res, bool((saved or {}).get("turns")))
             self.s.kv_set(key, {"items": res["items"], "turns": [{k: v for k, v in t.items() if k != "n"} for t in res["transcript"]], "done": res})
@@ -507,7 +529,7 @@ class Core:
                                  state=state, save=lambda st: self.s.kv_set(key, st),
                                  check=lambda: self._own(order_id, run_id), passthrough=(Superseded,), sleep=self.discovery_sleep, omission=True,
                                  model_retries=2 if hasattr(m, "fallback") else 4,          # with a fallback each attempt already tried two providers
-                                 usage=usage)
+                                 usage=usage, reference=self.reference)
             res = disc(model, saved).run() if model is not None else \
                 {**empty, "status": "skipped", "stop_reason": f"no model configured ({need})"}
             if plan_fn is not None and (res["status"] != "complete" or not res.get("informative_answers")):   # models failed or learned nothing

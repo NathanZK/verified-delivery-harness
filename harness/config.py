@@ -41,6 +41,8 @@ class Config:
     discovery_deadline_s: float = 600.0
     discovery_model_source: str = "agent"   # DISCOVERY_MODEL_SOURCE=agent|api. Default `agent` (no harness key). GEMINI_API_KEY alone does NOT select `api`: set it explicitly
     discovery_agent_model: str = ""      # DISCOVERY_AGENT_MODEL: the model the coding agent is asked for; unset means no discovery model on the agent source
+    carried_answers_file: str = ""       # HARNESS_CARRIED_ANSWERS_FILE: JSON [{"who", "quote"}], client answers from an earlier interview; each is a checked rule
+    reference_file: str = ""             # HARNESS_REFERENCE_FILE: operator context for discovery and the builder; never quotable, never a rule
     pipeline: bool = False               # PIPELINE=1: build through harness/pipeline.py (routed agents, hidden checks, gated release); off = brief-only behaviour
 
     @classmethod
@@ -57,4 +59,5 @@ class Config:
             transport=e.get("TRANSPORT", "relay").strip().lower() or "relay", relay_url=e.get("SIMHOURS_RELAY_URL", "").strip(),
             relay_key=e.get("SIMHOURS_RELAY_KEY", "").strip(), relay_pollers=_clamp(e.get("RELAY_POLLERS"), 2, 1, 4),
             relay_wait_s=_clamp(e.get("RELAY_WAIT_S"), 20, 0, 25), discovery=e.get("DISCOVERY") == "1", discovery_model_source=source, discovery_agent_model=(e.get("DISCOVERY_AGENT_MODEL") or "").strip(),
-            discovery_max_questions=_clamp(e.get("DISCOVERY_MAX_QUESTIONS"), 20, 0, 60), discovery_deadline_s=float(e.get("DISCOVERY_DEADLINE_S") or 600), pipeline=e.get("PIPELINE") == "1")
+            discovery_max_questions=_clamp(e.get("DISCOVERY_MAX_QUESTIONS"), 20, 0, 60), discovery_deadline_s=float(e.get("DISCOVERY_DEADLINE_S") or 600), pipeline=e.get("PIPELINE") == "1",
+            carried_answers_file=e.get("HARNESS_CARRIED_ANSWERS_FILE", ""), reference_file=e.get("HARNESS_REFERENCE_FILE", ""))
